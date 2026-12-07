@@ -26,6 +26,32 @@ fn writer_new_save_reopen_and_errors() {
 }
 
 #[test]
+fn failed_open_or_new_keeps_current_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let ok_file = dir.path().join("ok.krf");
+    let bad_file = dir.path().join("bad.krf");
+    std::fs::write(&bad_file, "これはプロジェクトではありません".repeat(20)).unwrap();
+
+    let w = Writer::spawn().unwrap();
+    let info = w.new_project(ok_file.clone(), "既存".into(), Some(1)).unwrap();
+
+    // 既存ファイルへの新規作成に失敗しても、開いているプロジェクトは維持される
+    assert_eq!(w.new_project(ok_file.clone(), "上書き".into(), None).unwrap_err().code, "E-DAT-008");
+    assert_eq!(w.current().unwrap().unwrap().meta.uuid, info.meta.uuid);
+    assert!(w.save().unwrap().meta.saved_at.is_some());
+
+    // 壊れたファイル・存在しないファイルを開いて失敗しても、元のプロジェクトは維持される
+    assert_eq!(w.open_project(bad_file).unwrap_err().code, "E-DAT-001");
+    assert_eq!(w.open_project(dir.path().join("missing.krf")).unwrap_err().code, "E-DAT-008");
+    assert_eq!(w.current().unwrap().unwrap().meta.uuid, info.meta.uuid);
+    assert!(w.save().unwrap().meta.saved_at.is_some());
+
+    // 同じファイルを開き直すことはできる
+    let reopened = w.open_project(ok_file).unwrap();
+    assert_eq!(reopened.meta.uuid, info.meta.uuid);
+}
+
+#[test]
 fn calc_runs_off_thread_reports_progress_and_cancels() {
     let pool = CalcPool::new();
     let events: Arc<Mutex<Vec<Progress>>> = Arc::default();

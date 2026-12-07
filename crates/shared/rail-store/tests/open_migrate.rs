@@ -145,6 +145,20 @@ fn refuse_newer_file_without_touching_it() {
         other => panic!("{other:?}"),
     }
     assert_eq!(std::fs::read(&f).unwrap(), before, "拒否したファイルは変更しない");
+
+    // 非 WAL（DELETE モード）の新版ファイルでも、拒否時にヘッダや -wal が作られないこと
+    {
+        let c = rusqlite::Connection::open(&f).unwrap();
+        c.pragma_update(None, "journal_mode", "DELETE").unwrap();
+        let mode: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+    }
+    let before_delete = std::fs::read(&f).unwrap();
+    let r = Store::open(&f, profile("KRF1", EXT_V1), 0, None);
+    assert!(matches!(r, Err(StoreError::TooNew { file: 2, supported: 1, .. })), "{r:?}");
+    assert_eq!(std::fs::read(&f).unwrap(), before_delete, "非 WAL の新版ファイルも拒否時に変更しない");
+    assert!(!dir.path().join("new.krf-wal").exists());
+
     let e = StoreError::TooNew {
         component: "freight".into(),
         file: 2,

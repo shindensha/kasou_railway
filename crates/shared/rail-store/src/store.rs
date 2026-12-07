@@ -171,9 +171,8 @@ impl Store {
         if qc != "ok" {
             return Err(StoreError::Corrupt(qc));
         }
-        apply_pragmas(&conn)?;
 
-        // 3. 版
+        // 3. 版（書き込みを伴う PRAGMA 変更より前に検査し、拒否時はファイルに触れない）
         let has_versions: bool = conn
             .query_row(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions'",
@@ -221,6 +220,9 @@ impl Store {
             }
             None => return Err(StoreError::MissingComponent("project_meta".into())),
         }
+
+        // すべての検査を通過してから WAL・外部キー等を有効化する
+        apply_pragmas(&conn)?;
 
         let mut report = OpenReport::default();
         if !plan.is_empty() {

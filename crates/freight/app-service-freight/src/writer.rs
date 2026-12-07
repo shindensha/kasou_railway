@@ -79,11 +79,11 @@ impl Writer {
 
     pub fn new_project(&self, path: PathBuf, name: String, seed: Option<u64>) -> ApiResult<ProjectInfo> {
         self.call(move |st| {
-            close_current(st)?;
             let now = crate::now_ms();
             let seed = seed.unwrap_or_else(|| now as u64 ^ ((std::process::id() as u64) << 32));
             let mut rng = rail_core::rng::SeedTree::new(seed ^ now as u64).derive("project-uuid");
             let uuid = StableId::v7_from_rng(now.max(0) as u64, &mut rng).to_string();
+            // 作成に成功してから既存プロジェクトを閉じる（失敗時に元のプロジェクトを失わない）
             let s = Store::create(
                 &path,
                 freight_profile(),
@@ -96,20 +96,22 @@ impl Writer {
             )?;
             let info = info_of(&s, None)?;
             tracing::info!(project = %info.meta.name, "プロジェクトを作成しました");
-            st.store = Some(s);
-            st.history.clear();
+            replace_store(st, s);
             Ok(info)
         })?
     }
 
     pub fn open_project(&self, path: PathBuf) -> ApiResult<ProjectInfo> {
         self.call(move |st| {
-            close_current(st)?;
+            // 同じファイルを開き直す場合のみ、WAL チェックポイント競合を避けるため先に閉じる
+            let reopening_same = st.store.as_ref().is_some_and(|cur| is_same_path(cur.path(), &path));
+            if reopening_same {
+                close_current(st)?;
+            }
             let (s, rep) = Store::open(&path, freight_profile(), crate::now_ms(), None)?;
             let info = info_of(&s, Some(rep))?;
             tracing::info!(project = %info.meta.name, "プロジェクトを開きました");
-            st.store = Some(s);
-            st.history.clear();
+            replace_store(st, s);
             Ok(info)
         })?
     }
@@ -169,6 +171,25 @@ fn close_current(st: &mut WriterState) -> ApiResult<()> {
     }
     st.history.clear();
     Ok(())
+}
+
+fn replace_store(st: &mut WriterState, next: Store) {
+    if let Some(old) = st.store.replace(next) {
+        if let Err(e) = old.close() {
+            tracing::warn!(error = %e, "切り替え前のプロジェクトのクローズに失敗");
+        }
+    }
+    st.history.clear();
+}
+
+fn is_same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 fn info_of(s: &Store, rep: Option<OpenReport>) -> ApiResult<ProjectInfo> {
