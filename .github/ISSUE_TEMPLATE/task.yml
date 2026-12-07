@@ -1,0 +1,28 @@
+name: タスク
+description: 工程表（F19）のタスクの実装
+title: "[T-xxx] "
+labels: ["task"]
+body:
+  - type: input
+    id: task
+    attributes:
+      label: タスクID
+      placeholder: T-101 / FT-201
+    validations:
+      required: true
+  - type: input
+    id: reqs
+    attributes:
+      label: 要件ID
+      placeholder: MAP-002, MAP-005
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 受け入れ条件
+      description: tasks.csv の acceptance 列をそのまま貼る
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 補足

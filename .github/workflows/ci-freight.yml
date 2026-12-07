@@ -1,0 +1,72 @@
+# 創造貨物鉄路のアプリのビルドと起動確認（T-002, T-003, FT-008）
+# trace: T-002, FT-008
+name: ci-freight
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: アプリのビルド（NSIS インストーラ）
+        run: pnpm --filter @kasou/freight tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freight-windows
+          path: |
+            target/release/sozo-freight.exe
+            target/release/bundle/nsis/*.exe
+
+  e2e-smoke:
+    # 起動スモーク：WebDriver（tauri-driver + Microsoft Edge Driver）でトップ画面を開き、画面写真を保存する。
+    # 初回は環境合わせが必要になりやすいので、安定するまで失敗してもCI全体は止めない。
+    needs: build
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: freight-windows
+          path: target/release
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cargo install tauri-driver --locked
+      - name: Edge Driver（WebView2 と同じ版）
+        shell: pwsh
+        run: |
+          $v = (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}").pv
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
+          Expand-Archive edgedriver.zip -DestinationPath edgedriver
+          echo "$PWD\edgedriver" >> $env:GITHUB_PATH
+      - name: 起動スモーク
+        run: pnpm --filter @kasou/freight e2e
+        env:
+          FREIGHT_APP: ${{ github.workspace }}\target\release\sozo-freight.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: apps/freight/e2e/screenshots/

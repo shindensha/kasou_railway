@@ -1,0 +1,18 @@
+[package]
+name = "rail-opt"
+description = "共有コア：最適化（MILP ソルバの抽象と HiGHS 実装）。M1 は技術スパイク（T-012）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+highs = "2"
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+.home { max-width: 720px; margin: 48px auto; padding: 0 16px; }
+.home h1 { font-size: 28px; margin: 0 0 4px; }
+.home .sub { color: var(--kr-muted); margin: 0 0 24px; }
+.home .actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0 24px; }
+.home .actions button { padding: 10px 18px; }
+.card { background: var(--kr-panel); border: 1px solid var(--kr-line); border-radius: 6px; padding: 14px 16px; margin-bottom: 14px; }
+.card h2 { font-size: 15px; margin: 0 0 8px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.placeholder { display: grid; place-items: center; height: 100%; color: var(--kr-muted); text-align: center; padding: 24px; }
+.placeholder strong { color: var(--kr-text); font-size: 18px; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 0; }
+dl.kv dt { color: var(--kr-muted); }
+dl.kv dd { margin: 0; word-break: break-all; }
+progress { width: 260px; }
+.ok { color: var(--kr-ok); } .ng { color: var(--kr-err); }
+input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr-line); border-radius: 4px; min-width: 240px; }

@@ -1,0 +1,18 @@
+[package]
+name = "freight-world"
+description = "創造貨物鉄路：産業・品目・レシピ（M1 では保存形式の貨物拡張スキーマのみ）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-core.workspace = true
+rail-store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

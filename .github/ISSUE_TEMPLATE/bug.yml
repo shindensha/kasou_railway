@@ -1,0 +1,33 @@
+name: 不具合
+description: 動作の不具合（検証・試遊びで見つけたもの）
+title: "[不具合] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: "1. …\n2. …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動作と実際の動作
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: アプリの版・コミット
+  - type: textarea
+    id: logs
+    attributes:
+      label: ログ
+      description: "%LOCALAPPDATA%\\kasou_railway\\freight\\logs のファイル、またはクラッシュ記録（crash-*.json）の該当部分"
+      render: json
+  - type: dropdown
+    id: severity
+    attributes:
+      label: 重大度
+      options: ["致命的（落ちる・データが壊れる）", "重大（機能が使えない）", "中（回避策あり）", "軽微（表示など）"]

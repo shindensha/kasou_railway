@@ -1,0 +1,59 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/shared/rail-core",
+  "crates/shared/rail-store",
+  "crates/shared/rail-net",
+  "crates/shared/rail-opt",
+  "crates/shared/rail-app-support",
+  "crates/freight/freight-world",
+  "crates/freight/app-service-freight",
+  "crates/tools/railsim-cli",
+  "apps/freight/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+rail-core = { path = "crates/shared/rail-core" }
+rail-store = { path = "crates/shared/rail-store" }
+rail-net = { path = "crates/shared/rail-net" }
+rail-opt = { path = "crates/shared/rail-opt" }
+rail-app-support = { path = "crates/shared/rail-app-support" }
+freight-world = { path = "crates/freight/freight-world" }
+app-service-freight = { path = "crates/freight/app-service-freight" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand_core = "0.9"
+rand_chacha = "0.9"
+uuid = { version = "1", features = ["v7", "serde"] }
+url = "2"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+sha2 = "0.10"
+hex = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "fmt"] }
+tracing-appender = "0.2"
+crossbeam-channel = "0.5"
+proptest = "1"
+tempfile = "3"
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+dbg_macro = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

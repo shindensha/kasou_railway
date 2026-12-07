@@ -1,0 +1,35 @@
+[package]
+name = "sozo-freight"
+description = "創造貨物鉄路（Tauri アプリ本体）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sozo_freight_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "sozo-freight"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# WebView に外部通信・ファイル・シェルの手段を渡さない（02章 §8）。http/fs/shell プラグインは使わない。
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+rail-core.workspace = true
+rail-net.workspace = true
+rail-app-support.workspace = true
+app-service-freight.workspace = true
+
+[lints]
+workspace = true

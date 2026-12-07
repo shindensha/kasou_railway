@@ -1,0 +1,79 @@
+import { useNavigate, useParams } from "react-router-dom";
+import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
+import { ATTRIBUTION, MODES } from "../modes";
+import { api } from "../ipc";
+import { useApp } from "../store";
+
+function fmtTime(ms: number | null | undefined) {
+  if (!ms) return "未保存";
+  return new Date(ms).toLocaleString("ja-JP");
+}
+
+/** ワークスペースの骨格（F10 §1）。各モードの中身は工程表 F19 の各段階で作る。 */
+export function Workspace() {
+  const { mode = "industry" } = useParams();
+  const nav = useNavigate();
+  const { project, setProject } = useApp();
+  const m = MODES.find((x) => x.id === mode) ?? MODES[0];
+
+  const act = (f: () => Promise<unknown>) => () =>
+    void f().catch((e: ApiError) => toast.error(formatApiError(e)));
+
+  return (
+    <AppShell
+      title={project ? `創造貨物鉄路 — ${project.meta.name}` : "創造貨物鉄路"}
+      modes={MODES}
+      current={m?.id ?? "industry"}
+      onSelect={(id) => nav(`/ws/${id}`)}
+      toolbar={
+        <>
+          <button type="button" onClick={() => nav("/")}>
+            ホーム
+          </button>
+          <button
+            type="button"
+            disabled={!project}
+            onClick={act(async () => {
+              setProject(await api.projectSave());
+              toast.success("保存しました");
+            })}
+          >
+            保存
+          </button>
+          <button type="button" disabled={!project} onClick={act(async () => toast.info(`元に戻しました：${await api.editUndo()}`))}>
+            元に戻す
+          </button>
+          <button type="button" disabled={!project} onClick={act(async () => toast.info(`やり直しました：${await api.editRedo()}`))}>
+            やり直す
+          </button>
+        </>
+      }
+      right={
+        project ? (
+          <dl className="kv">
+            <dt>名前</dt>
+            <dd>{project.meta.name}</dd>
+            <dt>ファイル</dt>
+            <dd>{project.path}</dd>
+            <dt>シード</dt>
+            <dd>{project.meta.seed}</dd>
+            <dt>形式</dt>
+            <dd>{project.schema_versions.map(([c, v]) => `${c} v${v}`).join("、")}</dd>
+          </dl>
+        ) : (
+          <p className="kr-muted">プロジェクトが開かれていません。ホームから作成するか開いてください。</p>
+        )
+      }
+      dock={<p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>}
+      status={project ? `最終保存：${fmtTime(project.meta.saved_at)}` : "プロジェクトなし"}
+      attribution={ATTRIBUTION}
+    >
+      <div className="placeholder">
+        <div>
+          <strong>{m?.label}</strong>
+          <p>この画面は {m?.milestone} で作ります（工程表 F19）。</p>
+        </div>
+      </div>
+    </AppShell>
+  );
+}

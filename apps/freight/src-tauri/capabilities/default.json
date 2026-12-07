@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "メインウィンドウの最小権限。ファイル選択・フォルダを開く操作は Rust 側のコマンドで行い、WebView には渡さない（02章 §8.3）",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

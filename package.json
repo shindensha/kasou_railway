@@ -1,0 +1,15 @@
+{
+  "name": "kasou-railway",
+  "private": true,
+  "description": "創造鉄路・創造貨物鉄路のモノレポ（pnpm workspace + Cargo workspace）",
+  "packageManager": "pnpm@10.0.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "freight:dev": "pnpm --filter @kasou/freight tauri dev",
+    "freight:build": "pnpm --filter @kasou/freight tauri build",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "trace": "python tools/trace/trace_check.py"
+  }
+}

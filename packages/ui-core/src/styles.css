@@ -1,0 +1,59 @@
+/* 共有の画面骨格（09章）。色は色覚配慮のため明度差で区別する（NFR-011 は T-903 で詳細化） */
+:root {
+  --kr-bg: #f6f7f8;
+  --kr-panel: #ffffff;
+  --kr-line: #d5d9de;
+  --kr-text: #1d2329;
+  --kr-muted: #5c6670;
+  --kr-accent: #1f5fae;
+  --kr-accent-weak: #e6eef8;
+  --kr-ok: #1d7a4a;
+  --kr-warn: #9a6200;
+  --kr-err: #b3261e;
+  font-family: "BIZ UDPGothic", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--kr-text);
+  background: var(--kr-bg);
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+button { font: inherit; padding: 6px 12px; border: 1px solid var(--kr-line); background: var(--kr-panel); border-radius: 4px; cursor: pointer; }
+button:hover { border-color: var(--kr-accent); }
+button:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 1px; }
+button:disabled { opacity: .5; cursor: default; }
+.kr-primary { background: var(--kr-accent); color: #fff; border-color: var(--kr-accent); }
+.kr-muted { color: var(--kr-muted); }
+
+.kr-shell {
+  display: grid; height: 100%;
+  grid-template-columns: 72px 1fr 300px;
+  grid-template-rows: 40px 1fr 160px 26px;
+  grid-template-areas: "top top top" "modes center right" "modes dock right" "status status status";
+}
+.kr-top { grid-area: top; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: var(--kr-panel); border-bottom: 1px solid var(--kr-line); }
+.kr-title { font-weight: 700; }
+.kr-toolbar { display: flex; gap: 6px; align-items: center; flex: 1; }
+.kr-modes { grid-area: modes; display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; background: var(--kr-panel); border-right: 1px solid var(--kr-line); overflow-y: auto; }
+.kr-mode { display: flex; flex-direction: column; align-items: center; gap: 2px; border: none; padding: 6px 2px; font-size: 11px; }
+.kr-mode.is-active { background: var(--kr-accent-weak); color: var(--kr-accent); font-weight: 700; }
+.kr-glyph { font-size: 18px; }
+.kr-center { grid-area: center; overflow: auto; position: relative; }
+.kr-right { grid-area: right; background: var(--kr-panel); border-left: 1px solid var(--kr-line); overflow: auto; padding: 10px; }
+.kr-dock { grid-area: dock; background: var(--kr-panel); border-top: 1px solid var(--kr-line); overflow: auto; padding: 8px; }
+.kr-status { grid-area: status; display: flex; justify-content: space-between; align-items: center; padding: 0 10px; font-size: 12px; background: #eceff2; border-top: 1px solid var(--kr-line); }
+.kr-attribution { color: var(--kr-muted); }
+
+.kr-toasts { position: fixed; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 6px; z-index: 50; }
+.kr-toast { display: flex; gap: 10px; align-items: center; min-width: 260px; padding: 8px 10px; background: var(--kr-panel); border: 1px solid var(--kr-line); border-left-width: 5px; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+.kr-toast > span { flex: 1; }
+.kr-toast button { border: none; padding: 0 4px; }
+.kr-toast-info { border-left-color: var(--kr-accent); }
+.kr-toast-success { border-left-color: var(--kr-ok); }
+.kr-toast-warn { border-left-color: var(--kr-warn); }
+.kr-toast-error { border-left-color: var(--kr-err); }
+
+.kr-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: grid; place-items: center; z-index: 100; }
+.kr-modal { width: min(560px, 92vw); background: var(--kr-panel); border-radius: 6px; padding: 18px 20px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.kr-modal h2 { margin: 0 0 8px; color: var(--kr-err); font-size: 18px; }
+.kr-fatal-msg { background: #f3f4f6; padding: 8px; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.kr-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

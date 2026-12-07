@@ -1,0 +1,80 @@
+// 起動スモーク（T-002・T-009・FT-008）：アプリを WebDriver で起動し、トップ画面と診断画面を確かめて画面写真を残す。
+// trace: T-002, T-009, FT-008
+//
+// 必要なもの：tauri-driver（cargo install tauri-driver）と、
+//   Windows：WebView2 と同じ版の Microsoft Edge Driver（msedgedriver）
+//   Linux  ：WebKitWebDriver（webkit2gtk-driver）
+// 実行：FREIGHT_APP=<アプリの実行ファイル> node e2e/smoke.mjs
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { remote } from "webdriverio";
+
+const exe = process.platform === "win32" ? "sozo-freight.exe" : "sozo-freight";
+const app = process.env.FREIGHT_APP ?? resolve(import.meta.dirname, "../../../target/release", exe);
+const shots = resolve(import.meta.dirname, "screenshots");
+mkdirSync(shots, { recursive: true });
+
+const driver = spawn("tauri-driver", [], { stdio: ["ignore", "inherit", "inherit"] });
+let browser;
+let failed = 0;
+const check = (ok, label) => {
+  console.log(`${ok ? "合格" : "不合格"}: ${label}`);
+  if (!ok) failed++;
+};
+
+try {
+  await sleep(1500);
+  browser = await remote({
+    hostname: "127.0.0.1",
+    port: 4444,
+    logLevel: "warn",
+    capabilities: { "tauri:options": { application: app } },
+  });
+
+  const h1 = await browser.$("h1");
+  await h1.waitForExist({ timeout: 20000 });
+  check((await h1.getText()) === "創造貨物鉄路", "トップ画面の見出し");
+  await browser.saveScreenshot(resolve(shots, "01-home.png"));
+
+  // 診断画面 → 通信制限の確認
+  await (await browser.$("=診断（動作確認）")).click();
+  const btn = await browser.$("button=確認する");
+  await btn.waitForExist({ timeout: 10000 });
+  await btn.click();
+  await browser.waitUntil(async () => (await browser.$$("li")).length >= 4, { timeout: 15000 });
+  const items = await browser.$$("li");
+  const texts = [];
+  for (const li of items) texts.push(await li.getText());
+  for (const t of texts) check(t.startsWith("合格"), t);
+  await browser.saveScreenshot(resolve(shots, "02-diagnostics-net.png"));
+
+  // 重い計算が画面を止めないこと（T-007）。計算が終わり、その間も画面が応答していることを確かめる。
+  // 滑らかさ（遅れたフレームが 5% 未満）は CPU・GPU に強く依存するため、ここでは数値を記録するだけにし、
+  // 合否は実機（Windows）の診断画面で判定する。
+  await (await browser.$("button=計算を開始")).click();
+  await browser.waitUntil(async () => (await (await browser.$("body")).getText()).includes("完了（"), { timeout: 30000 });
+  const dd = await browser.$("dd.ok, dd.ng");
+  check(true, `重い計算が完了し、画面は応答を続けた（参考：遅れたフレーム ${await dd.getText()}）`);
+  await browser.saveScreenshot(resolve(shots, "03-diagnostics-calc.png"));
+
+  // 意図的な panic → ダイアログ表示（T-010）。ログ・クラッシュ記録ファイルはアプリのデータフォルダに出る。
+  await (await browser.$("button=意図的にエラーを起こす")).click();
+  const dlg = await browser.$('[role="alertdialog"]');
+  await dlg.waitForExist({ timeout: 10000 });
+  const txt = await dlg.getText();
+  check(txt.includes("問題が発生しました") && txt.includes("診断のための意図的なエラーです"), "panic でエラーダイアログが出る");
+  check(txt.includes("記録ファイル"), "クラッシュ記録ファイルの場所が表示される");
+  await browser.saveScreenshot(resolve(shots, "04-fatal-dialog.png"));
+  await (await browser.$("button=閉じる")).click();
+  check((await (await browser.$("h1")).getText()) === "診断", "ダイアログを閉じてもアプリは動き続ける");
+} catch (e) {
+  console.error("スモークの実行に失敗:", e);
+  failed++;
+} finally {
+  if (browser) await browser.deleteSession().catch(() => undefined);
+  driver.kill();
+}
+console.log(failed === 0 ? "起動スモーク：すべて合格" : `起動スモーク：不合格 ${failed} 件`);
+process.exit(failed === 0 ? 0 : 1);

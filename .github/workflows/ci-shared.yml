@@ -1,0 +1,88 @@
+# 共有コアと全製品の検査（T-003、FSH-005：共有部の変更は両製品のテストを通すまでマージしない）
+# trace: T-003, T-001
+name: ci-shared
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust（rust-toolchain.toml の版）
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: 整形
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: テスト（JUnit XML を出力）
+        run: cargo nextest run --workspace --profile ci
+      - name: ドキュメントのテスト
+        run: cargo test --workspace --doc
+      - name: 依存の向き（共有 → 製品の一方向）
+        run: python tools/ci/check_deps.py
+      - name: 決定論（同じ入力で2回実行して一致、期待値とも一致）
+        shell: pwsh
+        run: |
+          cargo run -q -p railsim-cli -- run fixtures/freight/mini.krf --json > run1.json
+          cargo run -q -p railsim-cli -- run fixtures/freight/mini.krf --json > run2.json
+          if ((Get-FileHash run1.json).Hash -ne (Get-FileHash run2.json).Hash) { throw "2回の出力が一致しません" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-test-results
+          path: |
+            target/nextest/ci/junit.xml
+            run1.json
+
+  web:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 型検査
+        run: pnpm -r typecheck
+      - name: Vitest（JUnit XML を出力）
+        run: pnpm -r exec vitest run --reporter=default --reporter=junit --outputFile.junit=junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-test-results
+          path: "**/junit.xml"
+
+  trace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: トレーサビリティ（要件→タスク→テストの欠落）
+        run: python tools/trace/trace_check.py --report reports/trace.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trace-report
+          path: reports/trace.md

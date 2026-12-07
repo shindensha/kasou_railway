@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.krf binary
+*.krw binary
+*.sqlite binary
+*.png binary

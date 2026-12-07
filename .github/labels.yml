@@ -1,0 +1,16 @@
+# ラベル定義（GitHub の設定に手で反映するか、ラベル同期のツールで使う）
+- { name: task, color: "1f5fae", description: "工程表のタスク" }
+- { name: bug, color: "b3261e", description: "不具合" }
+- { name: "area:shared", color: "5c6670", description: "共有コア（両製品に影響）" }
+- { name: "area:freight", color: "9a6200", description: "創造貨物鉄路" }
+- { name: "area:passenger", color: "1d7a4a", description: "創造鉄路（後回し）" }
+- { name: "stage:M1", color: "d5d9de" }
+- { name: "stage:M2", color: "d5d9de" }
+- { name: "stage:M3", color: "d5d9de" }
+- { name: "stage:M4", color: "d5d9de" }
+- { name: "stage:M5", color: "d5d9de" }
+- { name: "stage:M6", color: "d5d9de" }
+- { name: "stage:M7", color: "d5d9de" }
+- { name: "stage:M8", color: "d5d9de" }
+- { name: "needs-decision", color: "e4a000", description: "ユーザーの判断が必要" }
+- { name: "verify:gemini", color: "6f42c1", description: "検証担当の確認待ち" }

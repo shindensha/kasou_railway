@@ -1,0 +1,26 @@
+[package]
+name = "app-service-freight"
+description = "創造貨物鉄路：ユースケース層（書き込みスレッド・計算ワーカー・API エラー）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-core.workspace = true
+rail-store.workspace = true
+rail-net.workspace = true
+freight-world.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+crossbeam-channel.workspace = true
+rand_core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

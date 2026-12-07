@@ -1,0 +1,114 @@
+//! 創造貨物鉄路のアプリ本体（Tauri）。
+//!
+//! trace: T-002, T-007, T-009, T-010, FT-008
+
+mod commands;
+
+use app_service_freight::{CalcPool, Writer};
+use rail_app_support::{app_data_dir, init_logging, install_panic_hook, LogConfig};
+use serde::Serialize;
+use std::sync::{Arc, OnceLock};
+use tauri::{Emitter, Manager};
+
+pub const PRODUCT: &str = "freight";
+
+/// アプリ全体の状態（Tauri の managed state）。
+pub struct AppState {
+    pub writer: Writer,
+    pub calc: CalcPool,
+    pub log_dir: std::path::PathBuf,
+}
+
+/// panic を画面に知らせるための通知内容。
+#[derive(Clone, Serialize)]
+struct FatalPayload {
+    message: String,
+    location: Option<String>,
+    crash_file: Option<String>,
+}
+
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn run() {
+    let data_dir = app_data_dir(PRODUCT);
+    let log_dir = data_dir.join("logs");
+    // ログの初期化に失敗してもアプリは起動する（標準エラーに出すだけ）
+    let _log_guard = match init_logging(&LogConfig::new(log_dir.clone(), PRODUCT)) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            eprintln!("ログを初期化できません: {e}");
+            None
+        }
+    };
+    install_panic_hook(
+        data_dir.join("crash"),
+        PRODUCT,
+        env!("CARGO_PKG_VERSION"),
+        Some(Arc::new(|r| {
+            // 緊急保存は M1 では不要（編集データがまだ無い）。T-807 で自動保存と合わせて実装する。
+            if let Some(app) = APP_HANDLE.get() {
+                let _ = app.emit(
+                    "app://fatal",
+                    FatalPayload {
+                        message: r.message.clone(),
+                        location: r.location.clone(),
+                        crash_file: r
+                            .file
+                            .as_ref()
+                            .map(|p| rail_app_support::sanitize(&p.display().to_string())),
+                    },
+                );
+            }
+        })),
+    );
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "創造貨物鉄路を起動します");
+
+    let writer = match Writer::spawn() {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::error!(error = %e, "svc-writer を起動できません");
+            return;
+        }
+    };
+
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState {
+            writer,
+            calc: CalcPool::new(),
+            log_dir,
+        })
+        .setup(|app| {
+            let _ = APP_HANDLE.set(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::project_new,
+            commands::project_open,
+            commands::project_close,
+            commands::project_current,
+            commands::project_save,
+            commands::edit_undo,
+            commands::edit_redo,
+            commands::diag_heavy_calc,
+            commands::diag_cancel,
+            commands::diag_check_url,
+            commands::diag_panic,
+            commands::log_frontend,
+            commands::open_log_dir,
+        ])
+        .on_window_event(|w, ev| {
+            if let tauri::WindowEvent::Destroyed = ev {
+                if let Some(st) = w.app_handle().try_state::<AppState>() {
+                    let _ = st.writer.close_project();
+                }
+            }
+        })
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        tracing::error!(error = %e, "アプリの実行に失敗しました");
+    }
+    tracing::info!("終了しました");
+}

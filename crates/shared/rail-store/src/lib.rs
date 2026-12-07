@@ -1,0 +1,34 @@
+//! # rail-store
+//!
+//! プロジェクトファイル（SQLite）の作成・オープン・スキーマ移行（T-006、FT-006/CR-09）。
+//!
+//! - ファイルは **共通スキーマ（`shared`）＋製品拡張（例 `freight`）** の部品で構成する。
+//! - 製品ごとに `PRAGMA application_id` を変え、他製品・他アプリのファイルを誤って開かない。
+//! - 版は `schema_versions(component, version)`。移行は共通→製品の順に1版ずつ、各版をトランザクションで。
+//! - ファイルの版が本アプリより新しければ開かない（読取専用でも開かない）。
+//!
+//! trace: T-006, FT-006
+
+mod dump;
+mod error;
+mod profile;
+mod store;
+
+pub use dump::content_hash;
+pub use error::StoreError;
+pub use profile::{app_id_from_tag, app_id_to_tag, known_file_kind, Component, Migration, Profile};
+pub use store::{NewProject, OpenReport, ProjectMeta, Store};
+
+/// 共通スキーマ部品。
+pub fn shared_component() -> Component {
+    Component {
+        name: "shared",
+        migrations: SHARED_MIGRATIONS,
+    }
+}
+
+static SHARED_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "init",
+    sql: include_str!("../migrations/shared/V1__init.sql"),
+}];

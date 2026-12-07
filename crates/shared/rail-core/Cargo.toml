@@ -1,0 +1,22 @@
+[package]
+name = "rail-core"
+description = "共有コア：ID・時刻・距離・エラー型・決定論的乱数・コマンド（Undo/Redo）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand_core.workspace = true
+rand_chacha.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

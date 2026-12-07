@@ -1,0 +1,24 @@
+{
+  "name": "@kasou/ui-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "共有UI：画面骨格・トースト・エラー表示・IPC の型・フレーム計測（F02 §2）",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

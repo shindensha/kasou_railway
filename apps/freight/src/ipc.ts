@@ -1,0 +1,62 @@
+// Rust（src-tauri/src/commands.rs）のコマンドの型付き呼び出し。命名は <domain>_<verb>（02章 §4.2）。
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { call, type InvokeFn } from "@kasou/ui-core";
+
+const inv: InvokeFn = (cmd, args) => invoke(cmd, args);
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  log_dir: string;
+  debug: boolean;
+}
+
+export interface ProjectMeta {
+  uuid: string;
+  name: string;
+  product: string;
+  created_at: number;
+  saved_at: number | null;
+  app_version: string;
+  seed: number;
+}
+
+export interface ProjectInfo {
+  path: string;
+  meta: ProjectMeta;
+  schema_versions: [string, number][];
+  opened_report: { migrated: [string, number, number][]; backup: string | null } | null;
+}
+
+export type Progress =
+  | { kind: "started"; job: number; name: string }
+  | { kind: "step"; job: number; done: number; total: number }
+  | { kind: "finished"; job: number; result: unknown; elapsed_ms: number }
+  | { kind: "cancelled"; job: number }
+  | { kind: "failed"; job: number; error: { code: string; message_ja: string } };
+
+export interface UrlCheck {
+  allowed: boolean;
+  reason: string | null;
+}
+
+export const api = {
+  appInfo: () => call<AppInfo>(inv, "app_info"),
+  projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
+  projectOpen: () => call<ProjectInfo | null>(inv, "project_open"),
+  projectClose: () => call<void>(inv, "project_close"),
+  projectCurrent: () => call<ProjectInfo | null>(inv, "project_current"),
+  projectSave: () => call<ProjectInfo>(inv, "project_save"),
+  editUndo: () => call<string>(inv, "edit_undo"),
+  editRedo: () => call<string>(inv, "edit_redo"),
+  diagHeavyCalc: (durationMs: number, onProgress: (p: Progress) => void) => {
+    const ch = new Channel<Progress>();
+    ch.onmessage = onProgress;
+    return call<number>(inv, "diag_heavy_calc", { durationMs, onProgress: ch });
+  },
+  diagCancel: (job: number) => call<boolean>(inv, "diag_cancel", { job }),
+  diagCheckUrl: (url: string) => call<UrlCheck>(inv, "diag_check_url", { url }),
+  diagPanic: () => call<void>(inv, "diag_panic"),
+  logFrontend: (level: "info" | "warn" | "error", message: string) => call<void>(inv, "log_frontend", { level, message }),
+  openLogDir: () => call<void>(inv, "open_log_dir"),
+};

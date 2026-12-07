@@ -1,0 +1,22 @@
+{
+  "content_hash": "8be6c6d7619793d80b021c19777513ef1e6864eb0ef4699fbc3ecc87e8a2d1b6",
+  "migrated_on_load": [],
+  "output_format": 1,
+  "product": "freight",
+  "project": {
+    "created_at": 1798761600000,
+    "name": "ミニ",
+    "seed": 1,
+    "uuid": "01a2ce8b-d400-7672-9d8e-295d0c3ce4c4"
+  },
+  "schema_versions": {
+    "freight": 1,
+    "shared": 1
+  },
+  "sim": {
+    "engine": "m1-placeholder",
+    "rng_digest": "adc17983e01acfc2406537ee5dffee8a032825992a63257da7e6ef2ad9a168ff",
+    "steps": 1000
+  },
+  "tool": "railsim-cli"
+}
