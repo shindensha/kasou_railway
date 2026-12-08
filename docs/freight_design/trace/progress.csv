@@ -18,4 +18,8 @@ T-101,実装済み,2026-12-07,crates/shared/rail-terrain、rail-net の取得ク
 T-103,実装済み,2026-12-07,apps/freight/src/map、src-tauri/src/tiles.rs,淡色・標準の2レイヤ。写真・陰影起伏は出典の確認後に追加。Linux の起動スモークで出典表示を確認（タイルは通信不可の環境のため未表示） ／ Windows の起動スモークで出典表示を確認
 T-104,実装済み,2026-12-07,crates/shared/rail-track,接続・分岐・ループ（バルーン・三角線・行き違い）の到達可能性、孤立端点などの検証 ／ Windows CI でテスト合格
 T-105,実装済み,2026-12-08,crates/shared/rail-geo、app-service-freight/src/align.rs、apps/freight/src/track,平面線形（直線・緩和曲線・円曲線）の計算と地図上の下書きエディタ。IP の確定（線路網への反映）と Undo は T-111 と合わせて行う
+T-106,実装済み,2026-12-08,rail-geo/src/vertical.rs、app-service-freight/src/profile.rs、apps/freight/src/track/ProfilePanel.tsx,地表標高と計画高（VIP）を別々に保持し、勾配を毎回計算。縦曲線（放物線）、地表からの自動縦断（平滑化→許容勾配→間引き）、縦断図と VIP の数値編集。VIP のドラッグと立体交差相手に合わせた修正（手順4）は T-109 で
+T-107,実装済み,2026-12-08,rail-geo/src/constraints.rs,最小半径・最大勾配（駅部・側線）・縦曲線半径・反向曲線間の直線長。エラーは確定不可、制約無視モードあり。確定ボタンは線路の確定（T-111）で使う
+T-108,実装済み,2026-12-08,rail-geo/src/structure.rs,高低差による自動区分（トンネル・切土・地平・盛土・高架・橋梁・取付け）、短い区分の吸収、手動指定の優先。手動指定の画面操作は線路の確定と合わせて
+T-110,実装済み,2026-12-08,rail-geo/src/speed.rs,曲線（設定カント・カント不足）・分岐器の番数・下り勾配・手動の最小値の包絡。§6.1 の例（R600・C90・Cd70 → 100km/h）と一致
 T-115,実装済み,2026-12-08,crates/shared/rail-track/src/attrs.rs,軌間・電化方式・デッドセクション・三線軌条の属性と、車両に合わない線路を除いた経路探索（route_for）。画面での設定は線路の確定と合わせて行う

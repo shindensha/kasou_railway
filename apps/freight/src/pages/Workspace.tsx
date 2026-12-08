@@ -7,7 +7,9 @@ import { api } from "../ipc";
 import { useApp } from "../store";
 import { draftReducer, overlayGeoJson } from "../track/draft";
 import { TrackPanel } from "../track/TrackPanel";
-import type { AlignView } from "../ipc";
+import { ProfilePanel } from "../track/ProfilePanel";
+import { VipList } from "../track/VipList";
+import type { AlignView, ProfileView, VipInput } from "../ipc";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -60,6 +62,45 @@ export function Workspace() {
   }, [ips]);
   const overlay = useMemo(() => overlayGeoJson(ips, view?.line ?? []), [ips, view]);
 
+  // 縦断（T-106〜T-110）。平面の IP が変わったら、編集した VIP は捨てて地表から作り直す
+  const [vips, setVips] = useState<VipInput[] | null>(null);
+  const [lineClass, setLineClass] = useState<"main" | "submain" | "siding">("main");
+  const [relaxed, setRelaxed] = useState(false);
+  const [profile, setProfile] = useState<ProfileView | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
+  useEffect(() => setVips(null), [ips]);
+  useEffect(() => {
+    if (!isTrack || ips.length < 2) {
+      setProfile(null);
+      setProfileErr(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      setProfileBusy(true);
+      api
+        .profileCompute({ ips, vips, manual_structures: [], class: lineClass, relaxed })
+        .then(
+          (v) => {
+            if (!live) return;
+            setProfile(v);
+            setProfileErr(null);
+          },
+          (e: ApiError) => {
+            if (!live) return;
+            setProfile(null);
+            setProfileErr(formatApiError(e));
+          },
+        )
+        .finally(() => live && setProfileBusy(false));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [isTrack, ips, vips, lineClass, relaxed]);
+
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
 
@@ -94,7 +135,10 @@ export function Workspace() {
       }
       right={
         isTrack ? (
-          <TrackPanel ips={ips} view={view} error={alignErr} dispatch={dispatch} />
+          <>
+            <TrackPanel ips={ips} view={view} error={alignErr} dispatch={dispatch} />
+            <VipList view={profile} onChange={setVips} />
+          </>
         ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
@@ -110,7 +154,23 @@ export function Workspace() {
           <p className="kr-muted">プロジェクトが開かれていません。ホームから作成するか開いてください。</p>
         )
       }
-      dock={<p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>}
+      dock={
+        isTrack ? (
+          <ProfilePanel
+            view={profile}
+            busy={profileBusy}
+            error={profileErr}
+            lineClass={lineClass}
+            relaxed={relaxed}
+            edited={vips !== null}
+            onClass={setLineClass}
+            onRelaxed={setRelaxed}
+            onReset={() => setVips(null)}
+          />
+        ) : (
+          <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
+        )
+      }
       status={project ? `最終保存：${fmtTime(project.meta.saved_at)}` : "プロジェクトなし"}
       attribution={attribution}
     >

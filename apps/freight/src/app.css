@@ -31,3 +31,18 @@ input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr
 .kr-radius[aria-invalid="true"] { border-color: var(--kr-err) !important; }
 .kr-issues { margin: 6px 0; padding-left: 18px; font-size: 12px; }
 .kr-warn { color: var(--kr-warn); }
+.kr-small { font-size: 12px; margin: 4px 0; }
+.kr-profile { display: flex; flex-direction: column; height: 100%; gap: 4px; }
+.kr-profile-bar { display: flex; gap: 12px; align-items: center; font-size: 12px; flex-wrap: wrap; }
+.kr-profile-bar select { font: inherit; }
+.kr-profile-chart { flex: 1; min-height: 0; overflow: hidden; }
+.kr-profile-chart svg { display: block; }
+.kr-grid { stroke: var(--kr-line); stroke-width: 1; }
+.kr-tick { font-size: 10px; fill: var(--kr-muted); }
+.kr-band-text { font-size: 10px; fill: #fff; }
+.kr-ground { fill: none; stroke: #8a7a5c; stroke-width: 1.2; }
+.kr-rail { fill: none; stroke: #c0392b; stroke-width: 2; }
+.kr-vip { fill: #fff; stroke: #1f4e79; stroke-width: 1.5; }
+.kr-viol-err { fill: rgba(192, 57, 43, .15); }
+.kr-viol-warn { fill: rgba(154, 98, 0, .10); }
+.kr-speed { fill: #eef3f8; stroke: #c8d3de; stroke-width: .5; }

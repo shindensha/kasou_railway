@@ -1,6 +1,6 @@
 [package]
 name = "rail-geo"
-description = "共有コア：線形（局所平面 ENU、平面線形：直線・円曲線・クロソイド、半径の自動計算）"
+description = "共有コア：線形（局所平面 ENU、平面線形、縦断線形、線形制約、構造物の判定、制限速度）"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 proptest.workspace = true
 
 [lints]

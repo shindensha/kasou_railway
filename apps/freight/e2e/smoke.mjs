@@ -90,6 +90,12 @@ try {
   await browser.saveScreenshot(resolve(shots, "06-map-std.png"));
 
   // 線形の下書き（T-105）：地図を3回クリックすると、線形が計算されて一覧に出る
+  // 実際の線路の距離（数十 km）になるよう拡大してから置く
+  for (let i = 0; i < 6; i++) {
+    await (await browser.$(".maplibregl-ctrl-zoom-in")).click();
+    await browser.pause(150);
+  }
+  await browser.pause(800);
   const canvas = await browser.$(".maplibregl-canvas");
   for (const [x, y] of [
     [-300, 60],
@@ -106,6 +112,13 @@ try {
   const ptxt = await panel.getText();
   check(computed && ptxt.includes("起点") && ptxt.includes("終点") && /°/.test(ptxt), "地図のクリックで IP を置くと線形が計算される");
   await browser.saveScreenshot(resolve(shots, "07-align-draft.png"));
+
+  // 縦断（T-106〜T-110）：下ドックに縦断図と、確定できるかどうかが出る。通信できない環境では地表なしで出る
+  const status = await browser.$('[data-testid="profile-status"]');
+  const profiled = await status.waitForExist({ timeout: 60000 }).then(() => true, () => false);
+  const chart = await browser.$('[data-testid="profile-chart"]');
+  check(profiled && (await chart.isExisting()), "縦断図と確定の可否が表示される");
+  await browser.saveScreenshot(resolve(shots, "08-profile.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;
