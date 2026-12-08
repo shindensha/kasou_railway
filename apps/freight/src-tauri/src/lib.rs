@@ -32,6 +32,32 @@ struct FatalPayload {
 
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// wry が WebView2 に既定で渡す引数（wry 0.5x の値。これを上書きすると既定の無効化が外れるので、足すときは含める）
+const WRY_DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// メインウィンドウを作る。
+///
+/// 起動スモーク（WebDriver）では Edge Driver が環境変数 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`・
+/// `WEBVIEW2_USER_DATA_FOLDER` で WebView2 に接続の設定を渡す。wry はブラウザ引数とデータフォルダを
+/// 明示的に指定するため、これらの環境変数があるときは、その値を引き継いでウィンドウを作る。
+fn create_main_window(app: &mut tauri::App) -> tauri::Result<()> {
+    let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("創造貨物鉄路")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1024.0, 640.0);
+    if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        if !extra.trim().is_empty() {
+            tracing::info!("WebView2 の追加引数を引き継ぎます（自動テスト）");
+            b = b.additional_browser_args(&format!("{WRY_DEFAULT_BROWSER_ARGS} {extra}"));
+        }
+    }
+    if let Some(dir) = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER") {
+        b = b.data_directory(std::path::PathBuf::from(dir));
+    }
+    b.build()?;
+    Ok(())
+}
+
 pub fn run() {
     let data_dir = app_data_dir(PRODUCT);
     let log_dir = data_dir.join("logs");
@@ -96,6 +122,7 @@ pub fn run() {
         })
         .setup(|app| {
             let _ = APP_HANDLE.set(app.handle().clone());
+            create_main_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
