@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import json
 import math
 import time
@@ -69,7 +70,17 @@ def solve(model_json: dict, time_limit: float, workers: int, seed: int) -> dict:
     return {"status": name, "objective": obj_v, "bound": s.BestObjectiveBound(), "seconds": dt}
 
 
+
+def _utf8_console() -> None:
+    # Windows の CI（cp1252）や日本語版 Windows（cp932）でも日本語を出力できるようにする
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> None:
+    _utf8_console()
     ap = argparse.ArgumentParser()
     ap.add_argument("dir", type=Path)
     ap.add_argument("--time-limit", type=float, default=30.0)

@@ -16,7 +16,9 @@ const app = process.env.FREIGHT_APP ?? resolve(import.meta.dirname, "../../../ta
 const shots = resolve(import.meta.dirname, "screenshots");
 mkdirSync(shots, { recursive: true });
 
-const driver = spawn("tauri-driver", [], { stdio: ["ignore", "inherit", "inherit"] });
+// Windows では Edge Driver の場所を明示できる（CI では MSEDGEDRIVER に入れる）
+const driverArgs = process.env.MSEDGEDRIVER ? ["--native-driver", process.env.MSEDGEDRIVER] : [];
+const driver = spawn("tauri-driver", driverArgs, { stdio: ["ignore", "inherit", "inherit"] });
 let browser;
 let failed = 0;
 const check = (ok, label) => {

@@ -16,7 +16,17 @@ import sys
 from pathlib import PurePath
 
 
+
+def _utf8_console() -> None:
+    # Windows の CI（cp1252）や日本語版 Windows（cp932）でも日本語を出力できるようにする
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_console()
     meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--no-deps"]))
     pkgs = {p["name"]: p for p in meta["packages"]}
     root = PurePath(meta["workspace_root"].replace("\\", "/"))

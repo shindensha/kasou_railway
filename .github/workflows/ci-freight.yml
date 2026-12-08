@@ -58,9 +58,17 @@ jobs:
         shell: pwsh
         run: |
           $v = (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}").pv
+          Write-Host "WebView2 runtime: $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
-          echo "$PWD\edgedriver" >> $env:GITHUB_PATH
+          & .\edgedriver\msedgedriver.exe --version
+          echo "MSEDGEDRIVER=$PWD\edgedriver\msedgedriver.exe" >> $env:GITHUB_ENV
+      - name: アプリ単体で起動できるか（診断）
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "target\release\sozo-freight.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { Write-Host "アプリが終了しました（終了コード $($p.ExitCode)）"; Get-ChildItem "$env:LOCALAPPDATA\kasou_railway\freight" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName } else { Write-Host "アプリは起動を続けています"; Stop-Process -Id $p.Id }
       - name: 起動スモーク
         run: pnpm --filter @kasou/freight e2e
         env:

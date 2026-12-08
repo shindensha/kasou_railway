@@ -42,7 +42,17 @@ def read_csv(p: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+
+def _utf8_console() -> None:
+    # Windows の CI（cp1252）や日本語版 Windows（cp932）でも日本語を出力できるようにする
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_console()
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=Path(__file__).resolve().parents[2], type=Path)
     ap.add_argument("--report", type=Path)
