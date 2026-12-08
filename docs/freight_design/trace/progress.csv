@@ -17,3 +17,5 @@ FT-008,実装済み,2026-12-07,apps/freight（ホーム・ワークスペース�
 T-101,実装済み,2026-12-07,crates/shared/rail-terrain、rail-net の取得クライアント、railsim-cli elev,デコード・優先合成・補間は合成タイルで検証。実データ（地理院）での標高確認は通信できる環境で（M2.md） ／ Windows CI でテスト合格（実データの確認は未実施）
 T-103,実装済み,2026-12-07,apps/freight/src/map、src-tauri/src/tiles.rs,淡色・標準の2レイヤ。写真・陰影起伏は出典の確認後に追加。Linux の起動スモークで出典表示を確認（タイルは通信不可の環境のため未表示） ／ Windows の起動スモークで出典表示を確認
 T-104,実装済み,2026-12-07,crates/shared/rail-track,接続・分岐・ループ（バルーン・三角線・行き違い）の到達可能性、孤立端点などの検証 ／ Windows CI でテスト合格
+T-105,実装済み,2026-12-08,crates/shared/rail-geo、app-service-freight/src/align.rs、apps/freight/src/track,平面線形（直線・緩和曲線・円曲線）の計算と地図上の下書きエディタ。IP の確定（線路網への反映）と Undo は T-111 と合わせて行う
+T-115,実装済み,2026-12-08,crates/shared/rail-track/src/attrs.rs,軌間・電化方式・デッドセクション・三線軌条の属性と、車両に合わない線路を除いた経路探索（route_for）。画面での設定は線路の確定と合わせて行う

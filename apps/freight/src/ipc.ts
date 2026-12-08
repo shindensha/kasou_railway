@@ -46,6 +46,31 @@ export interface MapAttribution {
   processed_note: string;
 }
 
+export interface AlignIpInput {
+  lon: number;
+  lat: number;
+  radius_m: number | null;
+  transition: boolean;
+}
+
+export interface AlignCurve {
+  ip: number;
+  deflection_deg: number;
+  radius_m: number;
+  auto: boolean;
+  transition_m: number;
+  tangent_len_m: number;
+  curve_len_m: number;
+}
+
+export interface AlignView {
+  valid: boolean;
+  total_len_m: number;
+  curves: AlignCurve[];
+  issues: { error: boolean; message: string }[];
+  line: [number, number][];
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -67,4 +92,5 @@ export const api = {
   openLogDir: () => call<void>(inv, "open_log_dir"),
   mapAttribution: () => call<MapAttribution>(inv, "map_attribution"),
   openAttributionLink: () => call<void>(inv, "open_attribution_link"),
+  alignCompute: (ips: AlignIpInput[]) => call<AlignView>(inv, "align_compute", { ips }),
 };

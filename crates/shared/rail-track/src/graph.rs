@@ -1,3 +1,4 @@
+use crate::attrs::{TrackAttrs, VehicleCompat};
 use crate::{NodeId, SegmentId};
 use rail_core::geo::LonLat;
 use rail_core::id::IdGen;
@@ -54,6 +55,9 @@ pub struct Segment {
     pub b: NodeId,
     /// 実長 [m]（平面線形から計算した値のキャッシュ）
     pub length_m: f64,
+    /// 軌間・電化などの属性（T-115）
+    #[serde(default)]
+    pub attrs: TrackAttrs,
 }
 
 impl Segment {
@@ -144,10 +148,25 @@ impl TrackGraph {
             return Err(TrackError::BadLength(length_m));
         }
         let id = SegmentId::new(self.seg_ids.next_raw());
-        self.segments.insert(id, Segment { id, a, b, length_m });
+        self.segments.insert(
+            id,
+            Segment {
+                id,
+                a,
+                b,
+                length_m,
+                attrs: TrackAttrs::default(),
+            },
+        );
         self.incident.entry(a).or_default().insert(id);
         self.incident.entry(b).or_default().insert(id);
         Ok(id)
+    }
+
+    /// 線路の属性を変える（T-115）。
+    pub fn set_attrs(&mut self, s: SegmentId, attrs: TrackAttrs) -> Result<(), TrackError> {
+        self.segments.get_mut(&s).ok_or(TrackError::NoSegment(s))?.attrs = attrs;
+        Ok(())
     }
 
     pub fn set_kind(&mut self, n: NodeId, kind: NodeKind) -> Result<(), TrackError> {
@@ -228,16 +247,49 @@ impl TrackGraph {
         out
     }
 
+    /// 車両 `v` が進入できる線路だけに絞った [`Self::next`]（T-115）。
+    pub fn next_for(&self, t: Travel, v: &VehicleCompat) -> Vec<Travel> {
+        self.next(t)
+            .into_iter()
+            .filter(|n| self.segments.get(&n.seg).is_some_and(|s| s.attrs.admits(v)))
+            .collect()
+    }
+
+    fn admits(&self, s: SegmentId, v: Option<&VehicleCompat>) -> bool {
+        match (self.segments.get(&s), v) {
+            (Some(seg), Some(v)) => seg.attrs.admits(v),
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    fn step(&self, t: Travel, v: Option<&VehicleCompat>) -> Vec<Travel> {
+        match v {
+            Some(v) => self.next_for(t, v),
+            None => self.next(t),
+        }
+    }
+
     /// `start` から（向きを変えずに）たどり着ける状態の集合。`start` 自身を含む。
     pub fn reachable(&self, start: Travel) -> BTreeSet<Travel> {
+        self.reachable_impl(start, None)
+    }
+
+    /// 車両 `v` が進入できる線路だけを通って、たどり着ける状態の集合（T-115）。
+    /// `start` 自体に進入できなければ空。
+    pub fn reachable_for(&self, start: Travel, v: &VehicleCompat) -> BTreeSet<Travel> {
+        self.reachable_impl(start, Some(v))
+    }
+
+    fn reachable_impl(&self, start: Travel, v: Option<&VehicleCompat>) -> BTreeSet<Travel> {
         let mut seen = BTreeSet::new();
         let mut q = VecDeque::new();
-        if self.segments.contains_key(&start.seg) {
+        if self.admits(start.seg, v) {
             seen.insert(start);
             q.push_back(start);
         }
         while let Some(t) = q.pop_front() {
-            for n in self.next(t) {
+            for n in self.step(t, v) {
                 if seen.insert(n) {
                     q.push_back(n);
                 }
@@ -253,6 +305,19 @@ impl TrackGraph {
 
     /// `from` から `to` の線路までの最短（線路の本数が最少）の経路。見つからなければ None。
     pub fn route(&self, from: Travel, to: SegmentId) -> Option<Vec<Travel>> {
+        self.route_impl(from, to, None)
+    }
+
+    /// 車両 `v` が進入できる線路だけを通る最短経路（T-115）。軌間・電化方式・デッドセクションが
+    /// 合わない線路は除外する。
+    pub fn route_for(&self, from: Travel, to: SegmentId, v: &VehicleCompat) -> Option<Vec<Travel>> {
+        self.route_impl(from, to, Some(v))
+    }
+
+    fn route_impl(&self, from: Travel, to: SegmentId, v: Option<&VehicleCompat>) -> Option<Vec<Travel>> {
+        if !self.admits(from.seg, v) {
+            return None;
+        }
         let mut prev: BTreeMap<Travel, Option<Travel>> = BTreeMap::new();
         let mut q = VecDeque::new();
         prev.insert(from, None);
@@ -268,7 +333,7 @@ impl TrackGraph {
                 path.reverse();
                 return Some(path);
             }
-            for n in self.next(t) {
+            for n in self.step(t, v) {
                 if let std::collections::btree_map::Entry::Vacant(e) = prev.entry(n) {
                     e.insert(Some(t));
                     q.push_back(n);

@@ -322,3 +322,146 @@ mod prop {
         }
     }
 }
+
+// ---- 属性（T-115）----
+
+mod attrs {
+    use rail_core::geo::LonLat;
+    use rail_track::*;
+
+    fn p(x: f64) -> LonLat {
+        LonLat::new(139.0 + x * 0.01, 35.0)
+    }
+
+    /// A ─s1─ B ─s2─ C（B は分岐器）、B ─s3─ D。s2 は交流、s3 は直流。
+    fn net() -> (TrackGraph, [SegmentId; 3]) {
+        let mut g = TrackGraph::new();
+        let a = g.add_node(p(0.0), NodeKind::BufferStop);
+        let b = g.add_node(p(1.0), NodeKind::Plain);
+        let c = g.add_node(p(2.0), NodeKind::BufferStop);
+        let d = g.add_node(p(3.0), NodeKind::BufferStop);
+        let s1 = g.add_segment(a, b, 1000.0).unwrap_or_else(|e| panic!("{e}"));
+        let s2 = g.add_segment(b, c, 1000.0).unwrap_or_else(|e| panic!("{e}"));
+        let s3 = g.add_segment(b, d, 1200.0).unwrap_or_else(|e| panic!("{e}"));
+        g.set_kind(
+            b,
+            NodeKind::Switch(SwitchLegs {
+                toe: s1,
+                branches: vec![s2, s3],
+            }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let ac = TrackAttrs {
+            electrification: Electrification::AC20K_50,
+            dead_section: Some(DeadSection::DcAc),
+            ..TrackAttrs::default()
+        };
+        g.set_attrs(s2, ac).unwrap_or_else(|e| panic!("{e}"));
+        (g, [s1, s2, s3])
+    }
+
+    #[test]
+    fn incompatible_vehicles_are_excluded_from_routes() {
+        let (g, [s1, s2, s3]) = net();
+        let from = Travel {
+            seg: s1,
+            dir: Dir::AtoB,
+        };
+        // 属性を見ない経路探索では両方へ行ける
+        assert!(g.route(from, s2).is_some() && g.route(from, s3).is_some());
+        // 直流電気機関車は交流区間に入れない
+        let dc = VehicleCompat::dc_electric_narrow();
+        assert!(g.route_for(from, s3, &dc).is_some());
+        assert_eq!(g.route_for(from, s2, &dc), None);
+        assert!(!g.reachable_for(from, &dc).iter().any(|t| t.seg == s2));
+        // ディーゼル機関車はどちらへも行ける
+        let dsl = VehicleCompat::diesel_narrow();
+        assert!(g.route_for(from, s2, &dsl).is_some());
+        // 交直両用ならデッドセクションを越えて行ける
+        let both = VehicleCompat {
+            power: vec![Electrification::DC1500, Electrification::AC20K_50],
+            dead_sections: vec![DeadSection::DcAc],
+            ..VehicleCompat::dc_electric_narrow()
+        };
+        assert_eq!(g.route_for(from, s2, &both).map(|r| r.len()), Some(2));
+        // 標準軌の車両は出発地点にも入れない
+        let std = VehicleCompat {
+            gauges: GaugeSet::STANDARD,
+            ..VehicleCompat::diesel_narrow()
+        };
+        assert_eq!(g.route_for(from, s3, &std), None);
+        assert!(g.reachable_for(from, &std).is_empty());
+    }
+
+    #[test]
+    fn dual_gauge_lets_both_gauges_through() {
+        let (mut g, [s1, _, s3]) = net();
+        let dual = TrackAttrs {
+            gauges: GaugeSet::DUAL_1067_1435,
+            ..TrackAttrs::default()
+        };
+        g.set_attrs(s1, dual).unwrap_or_else(|e| panic!("{e}"));
+        let std_attrs = TrackAttrs {
+            gauges: GaugeSet::STANDARD,
+            ..TrackAttrs::default()
+        };
+        g.set_attrs(s3, std_attrs).unwrap_or_else(|e| panic!("{e}"));
+        let from = Travel {
+            seg: s1,
+            dir: Dir::AtoB,
+        };
+        let std = VehicleCompat {
+            gauges: GaugeSet::STANDARD,
+            ..VehicleCompat::diesel_narrow()
+        };
+        assert!(g.route_for(from, s3, &std).is_some(), "三線軌条から標準軌へ");
+        assert!(g.route_for(from, s3, &VehicleCompat::diesel_narrow()).is_none());
+        // 三線軌条を挟めば軌間の断絶ではない
+        assert!(!g.validate().iter().any(|i| i.kind == IssueKind::GaugeBreak));
+    }
+
+    #[test]
+    fn validation_of_attribute_boundaries() {
+        let (mut g, [s1, s2, s3]) = net();
+        assert!(g.validate().is_empty(), "{:?}", g.validate());
+        // デッドセクションを外すと、交直の境目が警告になる
+        let ac = TrackAttrs {
+            electrification: Electrification::AC20K_50,
+            ..TrackAttrs::default()
+        };
+        g.set_attrs(s2, ac).unwrap_or_else(|e| panic!("{e}"));
+        let v = g.validate();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, IssueKind::PowerChangeWithoutDeadSection);
+        assert_eq!(v[0].segments, vec![s1, s2]);
+        assert_eq!(v[0].code().to_string(), "E-TRK-110");
+        // 軌間の断絶と、非電化のデッドセクション
+        let bad = TrackAttrs {
+            gauges: GaugeSet::STANDARD,
+            electrification: Electrification::None,
+            dead_section: Some(DeadSection::AcPhase),
+            ..TrackAttrs::default()
+        };
+        g.set_attrs(s3, bad).unwrap_or_else(|e| panic!("{e}"));
+        let kinds: Vec<IssueKind> = g.validate().into_iter().map(|i| i.kind).collect();
+        assert!(
+            kinds.contains(&IssueKind::GaugeBreak) && kinds.contains(&IssueKind::DeadSectionNotElectrified)
+        );
+        // 分岐器の定位と反位の間は通り抜けないので、比べない
+        assert!(!g
+            .validate()
+            .iter()
+            .any(|i| i.kind == IssueKind::GaugeBreak && i.segments == vec![s2, s3]));
+    }
+
+    #[test]
+    fn attrs_default_when_missing_in_saved_data() {
+        let (g, [s1, ..]) = net();
+        let mut j = serde_json::to_value(g.segment(s1)).unwrap_or_default();
+        if let Some(o) = j.as_object_mut() {
+            o.remove("attrs");
+        }
+        let seg: Segment = serde_json::from_value(j).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(seg.attrs, TrackAttrs::default());
+    }
+}

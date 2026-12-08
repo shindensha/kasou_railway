@@ -21,3 +21,13 @@ input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr
 .kr-map-layers button { border-radius: 0; }
 .kr-map-layers button.is-active { background: var(--kr-accent); color: #fff; border-color: var(--kr-accent); }
 .kr-map-attribution { position: absolute; left: 10px; bottom: 34px; z-index: 2; background: rgba(255,255,255,.92); padding: 2px 8px; border-radius: 3px; font-size: 12px; }
+.kr-track h2 { font-size: 15px; margin: 0 0 6px; }
+.kr-ip-table { border-collapse: collapse; width: 100%; font-size: 11px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.kr-ip-table th, .kr-ip-table td { border-bottom: 1px solid var(--kr-line); padding: 2px 3px; text-align: right; white-space: nowrap; }
+.kr-ip-table th:first-child, .kr-ip-table td:first-child { text-align: left; }
+.kr-radius { width: 44px; min-width: 0 !important; padding: 2px 4px !important; }
+.kr-ip-table button { padding: 0 5px; }
+.kr-radius::placeholder { color: var(--kr-muted); }
+.kr-radius[aria-invalid="true"] { border-color: var(--kr-err) !important; }
+.kr-issues { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.kr-warn { color: var(--kr-warn); }

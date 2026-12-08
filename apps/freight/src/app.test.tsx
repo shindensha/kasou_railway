@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("maplibre-gl", () => {
@@ -11,7 +11,7 @@ vi.mock("maplibre-gl", () => {
       throw new Error("WebGL は使えません（テスト環境）");
     }
   }
-  return { Map: Fake, AttributionControl: Fake, NavigationControl: Fake, ScaleControl: Fake };
+  return { Map: Fake, AttributionControl: Fake, NavigationControl: Fake, ScaleControl: Fake, setWorkerUrl: () => undefined };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -117,5 +117,20 @@ describe("画面側の安全網（T-009・T-010）", () => {
     Object.assign(ev, { violatedDirective: "connect-src", blockedURI: "https://example.com" });
     window.dispatchEvent(ev);
     expect(log).toHaveBeenCalledWith("warn", "CSP違反: connect-src https://example.com");
+  });
+});
+
+describe("線形の下書きの一覧（T-105）", () => {
+  it("（前のテストの描画を片付ける）", () => cleanup());
+  it("線路モードでは右に IP の一覧を出す", () => {
+    render(
+      <MemoryRouter initialEntries={["/ws/track"]}>
+        <Routes>
+          <Route path="/ws/:mode" element={<Workspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("region", { name: "線形の下書き" })).toBeTruthy();
+    expect(screen.getByText("IP がありません。")).toBeTruthy();
   });
 });

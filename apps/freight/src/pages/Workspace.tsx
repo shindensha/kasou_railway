@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { MapView } from "../map/MapView";
 import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { ATTRIBUTION, MODES } from "../modes";
 import { api } from "../ipc";
 import { useApp } from "../store";
+import { draftReducer, overlayGeoJson } from "../track/draft";
+import { TrackPanel } from "../track/TrackPanel";
+import type { AlignView } from "../ipc";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -23,6 +26,39 @@ export function Workspace() {
   }, []);
   // 地図を使うモード（M2 で地図を表示し、線路・産業の編集は各段階で足す）
   const usesMap = m?.id === "industry" || m?.id === "track";
+  const isTrack = m?.id === "track";
+
+  // 線形の下書き（T-105）。IP が変わるたびに Rust 側で計算し直す
+  const [ips, dispatch] = useReducer(draftReducer, []);
+  const [view, setView] = useState<AlignView | null>(null);
+  const [alignErr, setAlignErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (ips.length < 2) {
+      setView(null);
+      setAlignErr(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      api.alignCompute(ips).then(
+        (v) => {
+          if (!live) return;
+          setView(v);
+          setAlignErr(null);
+        },
+        (e: ApiError) => {
+          if (!live) return;
+          setView(null);
+          setAlignErr(formatApiError(e));
+        },
+      );
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [ips]);
+  const overlay = useMemo(() => overlayGeoJson(ips, view?.line ?? []), [ips, view]);
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -57,7 +93,9 @@ export function Workspace() {
         </>
       }
       right={
-        project ? (
+        isTrack ? (
+          <TrackPanel ips={ips} view={view} error={alignErr} dispatch={dispatch} />
+        ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
             <dd>{project.meta.name}</dd>
@@ -80,14 +118,16 @@ export function Workspace() {
         <MapView
           attribution={attribution}
           onOpenAttribution={() => void api.openAttributionLink().catch((e: ApiError) => toast.error(formatApiError(e)))}
+          overlay={isTrack ? overlay : undefined}
+          onMapClick={isTrack ? (lon, lat) => dispatch({ type: "add", lon, lat }) : undefined}
         />
       ) : (
-      <div className="placeholder">
-        <div>
-          <strong>{m?.label}</strong>
-          <p>この画面は {m?.milestone} で作ります（工程表 F19）。</p>
+        <div className="placeholder">
+          <div>
+            <strong>{m?.label}</strong>
+            <p>この画面は {m?.milestone} で作ります（工程表 F19）。</p>
+          </div>
         </div>
-      </div>
       )}
     </AppShell>
   );
