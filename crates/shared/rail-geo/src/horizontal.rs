@@ -391,7 +391,8 @@ pub(crate) fn solve_planar(enu: Enu, ips: &[LocalIp], spec: &AlignSpec) -> Resul
     let trans_len = |i: usize, r: f64| -> f64 {
         match ips[i].transition {
             Transition::None => 0.0,
-            Transition::Fixed(l) => l.max(0.0),
+            Transition::Fixed(l) if l.is_finite() => l.max(0.0),
+            Transition::Fixed(_) => 0.0,
             Transition::Auto => spec.cant.transition_length(spec.design_speed_kmh, r),
         }
     };
@@ -426,7 +427,11 @@ pub(crate) fn solve_planar(enu: Enu, ips: &[LocalIp], spec: &AlignSpec) -> Resul
     let mut radius = vec![0.0; n];
     for i in 0..n {
         radius[i] = match ips[i].mode {
-            RadiusMode::Manual => ips[i].radius.unwrap_or(spec.min_radius_m).max(1.0),
+            RadiusMode::Manual => ips[i]
+                .radius
+                .filter(|r| r.is_finite())
+                .unwrap_or(spec.min_radius_m)
+                .max(1.0),
             RadiusMode::Auto => radii_list[0],
         };
     }
@@ -526,57 +531,75 @@ pub(crate) fn solve_planar(enu: Enu, ips: &[LocalIp], spec: &AlignSpec) -> Resul
                 *s += len;
             }
         };
-    for c in &curves {
-        let i = c.ip;
-        let (ax, ay, _) = dir(i - 1, i);
-        let (bx, by, _) = dir(i, i + 1);
-        let h_in = ay.atan2(ax);
-        let (tsx, tsy) = (ips[i].x - c.tangent_len * ax, ips[i].y - c.tangent_len * ay);
-        let line_len = ((tsx - cx) * ax + (tsy - cy) * ay).max(0.0);
-        push(&mut elements, &mut s, ElementKind::Line, line_len, cx, cy, h_in);
-        let k = c.deflection.signum() / c.radius_m;
-        let mut st = (tsx, tsy, h_in);
-        if c.transition_m > 0.0 {
-            let e = Element {
-                kind: ElementKind::Clothoid { k0: 0.0, k1: k },
-                len: c.transition_m,
+    let mut curve_idx = 0;
+    for i in 1..n - 1 {
+        if let Some(c) = curves.get(curve_idx).filter(|c| c.ip == i) {
+            curve_idx += 1;
+            let (ax, ay, _) = dir(i - 1, i);
+            let (bx, by, _) = dir(i, i + 1);
+            let h_in = ay.atan2(ax);
+            let (tsx, tsy) = (ips[i].x - c.tangent_len * ax, ips[i].y - c.tangent_len * ay);
+            let line_len = ((tsx - cx) * ax + (tsy - cy) * ay).max(0.0);
+            push(&mut elements, &mut s, ElementKind::Line, line_len, cx, cy, h_in);
+            let k = c.deflection.signum() / c.radius_m;
+            let mut st = (tsx, tsy, h_in);
+            if c.transition_m > 0.0 {
+                let e = Element {
+                    kind: ElementKind::Clothoid { k0: 0.0, k1: k },
+                    len: c.transition_m,
+                    s0: s,
+                    x0: st.0,
+                    y0: st.1,
+                    h0: st.2,
+                };
+                elements.push(e);
+                s += e.len;
+                st = eval(&e, e.len);
+            }
+            let arc_e = Element {
+                kind: ElementKind::Arc { k },
+                len: c.arc_len,
                 s0: s,
                 x0: st.0,
                 y0: st.1,
                 h0: st.2,
             };
-            elements.push(e);
-            s += e.len;
-            st = eval(&e, e.len);
+            if arc_e.len > 1e-9 {
+                elements.push(arc_e);
+                s += arc_e.len;
+                st = eval(&arc_e, arc_e.len);
+            }
+            if c.transition_m > 0.0 {
+                let e = Element {
+                    kind: ElementKind::Clothoid { k0: k, k1: 0.0 },
+                    len: c.transition_m,
+                    s0: s,
+                    x0: st.0,
+                    y0: st.1,
+                    h0: st.2,
+                };
+                elements.push(e);
+                s += e.len;
+            }
+            // 次の直線は理論上の ST から始める（数値積分の誤差を持ち越さない）
+            cx = ips[i].x + c.tangent_len * bx;
+            cy = ips[i].y + c.tangent_len * by;
+        } else if defl[i].abs() > 170f64.to_radians() {
+            // 折り返しエラー時も折れ線が消えないよう、当該 IP まで直線でつなぐ
+            let (ax, ay, _) = dir(i - 1, i);
+            let line_len = ((ips[i].x - cx) * ax + (ips[i].y - cy) * ay).max(0.0);
+            push(
+                &mut elements,
+                &mut s,
+                ElementKind::Line,
+                line_len,
+                cx,
+                cy,
+                ay.atan2(ax),
+            );
+            cx = ips[i].x;
+            cy = ips[i].y;
         }
-        let arc_e = Element {
-            kind: ElementKind::Arc { k },
-            len: c.arc_len,
-            s0: s,
-            x0: st.0,
-            y0: st.1,
-            h0: st.2,
-        };
-        if arc_e.len > 1e-9 {
-            elements.push(arc_e);
-            s += arc_e.len;
-            st = eval(&arc_e, arc_e.len);
-        }
-        if c.transition_m > 0.0 {
-            let e = Element {
-                kind: ElementKind::Clothoid { k0: k, k1: 0.0 },
-                len: c.transition_m,
-                s0: s,
-                x0: st.0,
-                y0: st.1,
-                h0: st.2,
-            };
-            elements.push(e);
-            s += e.len;
-        }
-        // 次の直線は理論上の ST から始める（数値積分の誤差を持ち越さない）
-        cx = ips[i].x + c.tangent_len * bx;
-        cy = ips[i].y + c.tangent_len * by;
     }
     let (ax, ay, _) = dir(n - 2, n - 1);
     let last_len = ((ips[n - 1].x - cx) * ax + (ips[n - 1].y - cy) * ay).max(0.0);
@@ -800,7 +823,7 @@ mod tests {
             .iter()
             .any(|i| matches!(i, AlignIssue::TransitionDropped { ip: 1, .. })));
         assert!(s.is_valid());
-        // 折り返し
+        // 折り返し（エラーだが要素列・終点が破綻しない）
         let ips = [
             lip(0.0, 0.0, RadiusMode::Auto, None, Transition::None),
             lip(1000.0, 0.0, RadiusMode::Auto, None, Transition::None),
@@ -811,6 +834,24 @@ mod tests {
             .issues
             .iter()
             .any(|i| matches!(i, AlignIssue::Reversal { ip: 1 })));
+        assert!(s.total_len > 1900.0, "{}", s.total_len);
+        let (rx, ry, _) = s.pose_at(s.total_len);
+        assert!(close(rx, 0.0, 1e-6) && close(ry, 10.0, 1e-6), "{rx},{ry}");
+        // 非有限の半径・緩和長でも NaN / inf に破綻しない
+        let non_finite = [
+            lip(0.0, 0.0, RadiusMode::Auto, None, Transition::None),
+            lip(
+                1000.0,
+                0.0,
+                RadiusMode::Manual,
+                Some(f64::INFINITY),
+                Transition::Fixed(f64::INFINITY),
+            ),
+            lip(1000.0, 1000.0, RadiusMode::Auto, None, Transition::None),
+        ];
+        let nf = solve_planar(origin(), &non_finite, &spec()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(nf.total_len.is_finite());
+        assert!(nf.polyline(10.0).iter().all(LonLat::is_valid));
         // 入力の誤り
         assert_eq!(
             solve_planar(origin(), &ips[..1], &spec()).err(),

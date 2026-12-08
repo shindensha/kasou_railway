@@ -1,6 +1,6 @@
 // 線形の下書きの IP 一覧（T-105）。半径（自動・手動）・緩和曲線・接線長・曲線長と問題を表示する。
 // trace: T-105
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AlignView } from "../ipc";
 import { parseRadius, type DraftAction, type DraftIp } from "./draft";
 
@@ -23,6 +23,10 @@ function RadiusInput({
 }) {
   const [text, setText] = useState(value === null ? "" : String(value));
   const [bad, setBad] = useState(false);
+  useEffect(() => {
+    setText(value === null ? "" : String(value));
+    setBad(false);
+  }, [value]);
   const commit = () => {
     const r = parseRadius(text);
     if (r === undefined) {

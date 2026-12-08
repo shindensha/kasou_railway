@@ -66,6 +66,10 @@ function setOverlay(m: MlMap, ov: Overlay | undefined) {
   }
 }
 
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 export function buildStyle(base: string, attribution: string): StyleSpecification {
   const sources: StyleSpecification["sources"] = {};
   const layers: StyleSpecification["layers"] = [{ id: "bg", type: "background", paint: { "background-color": "#eef1f4" } }];
@@ -77,7 +81,7 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
       minzoom: l.minzoom,
       maxzoom: l.maxzoom,
       // 出典は全レイヤ同じ文言（地図表示中は常に表示）
-      attribution: `<a href="#" data-kr-attribution="1">${attribution}</a>`,
+      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>`,
     };
     layers.push({
       id: `base-${l.id}`,
@@ -146,8 +150,14 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
     const apply = () => {
       for (const l of LAYERS) m.setLayoutProperty(`base-${l.id}`, "visibility", l.id === layer ? "visible" : "none");
     };
-    if (m.isStyleLoaded()) apply();
-    else m.once("load", apply);
+    if (m.isStyleLoaded()) {
+      apply();
+      return;
+    }
+    m.once("load", apply);
+    return () => {
+      m.off("load", apply);
+    };
   }, [layer]);
 
   useEffect(() => {

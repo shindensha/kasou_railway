@@ -65,6 +65,15 @@ pub fn compute(ips: &[IpInput]) -> ApiResult<AlignView> {
             "IP が多すぎます（500 点まで）",
         ));
     }
+    if ips
+        .iter()
+        .any(|p| p.radius_m.is_some_and(|r| !(r.is_finite() && r > 0.0)))
+    {
+        return Err(ApiError::new(
+            ErrorCode::new("TRK", 202),
+            "半径は正の数で指定してください",
+        ));
+    }
     let spec = AlignSpec::narrow_main();
     let points: Vec<IntersectionPoint> = ips
         .iter()
@@ -194,5 +203,17 @@ mod tests {
             compute(&[ip(139.7, 35.6, None)]).err().map(|e| e.code),
             Some("E-TRK-202".into())
         );
+        for bad_r in [0.0, -100.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                compute(&[
+                    ip(139.70, 35.68, None),
+                    ip(139.73, 35.68, Some(bad_r)),
+                    ip(139.75, 35.70, None),
+                ])
+                .err()
+                .map(|e| e.code),
+                Some("E-TRK-202".into())
+            );
+        }
     }
 }
