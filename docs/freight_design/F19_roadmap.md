@@ -366,7 +366,7 @@ M1 の15タスクのうち13を実装し、残る2つ（T-003 の CI の実行�
 | T-009 | 実装済み | rail-net、tauri.conf.json の CSP、capabilities | 起動スモークで example.com への fetch 遮断と CSP 違反のログ記録を確認 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows の起動スモークで通信遮断の確認合格 |
 | T-010 | 実装済み | rail-app-support、ErrorDialog | 起動スモークで panic→ダイアログ→ログ・クラッシュ記録を確認。緊急保存は T-807 で ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows の起動スモークで panic ダイアログ合格 |
 | T-011 | 実装済み | rail-core::command、rail-store/tests/undo_hash.rs | プロパティテスト（64 通りの操作列）で Undo 全戻し後の DB ハッシュ一致 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI でプロパティテスト合格 |
-| T-012 | 実装中 | crates/shared/rail-opt、tools/spikes/cpsat_compare.py、docs/spikes/T-012_solver_spike.md | HiGHS は検証済み。OR-Tools CP-SAT との比較を実施（同じ例題で CP-SAT が大きい問題ほど良い解を出した。docs/spikes/T-012_solver_spike.md）。Windows での計測と、既定ソルバの決定（OI-07）が残り |
+| T-012 | 実装中 | crates/shared/rail-opt、tools/spikes/cpsat_compare.py、docs/spikes/T-012_solver_spike.md | HiGHS は検証済み。OR-Tools CP-SAT との比較を実施（同じ例題で CP-SAT が大きい問題ほど良い解を出した。docs/spikes/T-012_solver_spike.md）。既定のソルバは CP-SAT に決定（2026-12-08、OI-07）。Windows での計測とサイドカー（T-506 まで）が残り |
 | T-101 | 実装済み | crates/shared/rail-terrain、rail-net の取得クライアント、railsim-cli elev | デコード・優先合成・補間は合成タイルで検証。実データ（地理院）での標高確認は通信できる環境で（M2.md） ／ Windows CI でテスト合格（実データの確認は未実施） |
 | T-103 | 実装済み | apps/freight/src/map、src-tauri/src/tiles.rs | 淡色・標準の2レイヤ。写真・陰影起伏は出典の確認後に追加。Linux の起動スモークで出典表示を確認（タイルは通信不可の環境のため未表示） ／ Windows の起動スモークで出典表示を確認 |
 | T-104 | 実装済み | crates/shared/rail-track | 接続・分岐・ループ（バルーン・三角線・行き違い）の到達可能性、孤立端点などの検証 ／ Windows CI でテスト合格 |
