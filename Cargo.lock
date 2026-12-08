@@ -3179,6 +3179,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rail-geo"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rail-core",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rail-net"
 version = "0.1.0"
 dependencies = [
