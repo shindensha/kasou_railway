@@ -37,7 +37,7 @@ jobs:
         run: cargo test --workspace --doc
       - name: 依存の向き（共有 → 製品の一方向）
         run: python tools/ci/check_deps.py
-      - name: 決定論（同じ入力で2回実行して一致、期待値とも一致）
+      - name: 決定論（同じ入力で2回実行して出力が一致。期待値との一致は railsim-cli のテストで確認）
         shell: pwsh
         run: |
           cargo run -q -p railsim-cli -- run fixtures/freight/mini.krf --json > run1.json
