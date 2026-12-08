@@ -104,7 +104,10 @@ impl Writer {
     pub fn open_project(&self, path: PathBuf) -> ApiResult<ProjectInfo> {
         self.call(move |st| {
             // 同じファイルを開き直す場合のみ、WAL チェックポイント競合を避けるため先に閉じる
-            let reopening_same = st.store.as_ref().is_some_and(|cur| is_same_path(cur.path(), &path));
+            let reopening_same = st
+                .store
+                .as_ref()
+                .is_some_and(|cur| is_same_path(cur.path(), &path));
             if reopening_same {
                 close_current(st)?;
             }

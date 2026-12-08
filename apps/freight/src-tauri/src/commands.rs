@@ -3,7 +3,7 @@
 
 use crate::AppState;
 use app_service_freight::calc::{diag_heavy_calc as heavy, Progress};
-use app_service_freight::{ApiError, ApiResult, JobId, ProjectInfo};
+use app_service_freight::{ApiError, ApiResult, JobId, ProjectInfo, Writer};
 use rail_core::ErrorCode;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -51,18 +51,40 @@ fn pick_open(app: &tauri::AppHandle) -> Option<PathBuf> {
         .and_then(|p| p.into_path().ok())
 }
 
+/// ファイル名に使えない文字・Windows の予約名（CON・NUL・COM1 など）・末尾のドットと空白を除く。
 fn sanitize_name(name: &str) -> String {
     let n: String = name
         .chars()
         .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
         .take(80)
         .collect();
-    let n = n.trim().to_string();
+    let n = n.trim().trim_end_matches(['.', ' ']).to_string();
     if n.is_empty() {
-        "新しい貨物鉄道".into()
+        return "新しい貨物鉄道".into();
+    }
+    let stem = n.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    if reserved {
+        format!("_{n}")
     } else {
         n
     }
+}
+
+/// svc-writer への呼び出しは待ち時間があり得るので、IPC・画面のスレッドを塞がないよう別スレッドで待つ。
+async fn on_writer<T, F>(st: &State<'_, AppState>, f: F) -> ApiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Writer) -> ApiResult<T> + Send + 'static,
+{
+    let w = st.writer.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&w))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -88,7 +110,9 @@ pub async fn project_new(
             "同じ名前のファイルが既にあります。別の名前を指定してください。",
         ));
     }
-    st.writer.new_project(path, name, None).map(Some)
+    on_writer(&st, move |w| w.new_project(path, name, None))
+        .await
+        .map(Some)
 }
 
 #[tauri::command]
@@ -97,34 +121,34 @@ pub async fn project_open(app: tauri::AppHandle, st: State<'_, AppState>) -> Api
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     match path {
-        Some(p) => st.writer.open_project(p).map(Some),
+        Some(p) => on_writer(&st, move |w| w.open_project(p)).await.map(Some),
         None => Ok(None),
     }
 }
 
 #[tauri::command]
-pub fn project_close(st: State<'_, AppState>) -> ApiResult<()> {
-    st.writer.close_project()
+pub async fn project_close(st: State<'_, AppState>) -> ApiResult<()> {
+    on_writer(&st, |w| w.close_project()).await
 }
 
 #[tauri::command]
-pub fn project_current(st: State<'_, AppState>) -> ApiResult<Option<ProjectInfo>> {
-    st.writer.current()
+pub async fn project_current(st: State<'_, AppState>) -> ApiResult<Option<ProjectInfo>> {
+    on_writer(&st, |w| w.current()).await
 }
 
 #[tauri::command]
-pub fn project_save(st: State<'_, AppState>) -> ApiResult<ProjectInfo> {
-    st.writer.save()
+pub async fn project_save(st: State<'_, AppState>) -> ApiResult<ProjectInfo> {
+    on_writer(&st, |w| w.save()).await
 }
 
 #[tauri::command]
-pub fn edit_undo(st: State<'_, AppState>) -> ApiResult<String> {
-    st.writer.undo()
+pub async fn edit_undo(st: State<'_, AppState>) -> ApiResult<String> {
+    on_writer(&st, |w| w.undo()).await
 }
 
 #[tauri::command]
-pub fn edit_redo(st: State<'_, AppState>) -> ApiResult<String> {
-    st.writer.redo()
+pub async fn edit_redo(st: State<'_, AppState>) -> ApiResult<String> {
+    on_writer(&st, |w| w.redo()).await
 }
 
 /// 診断用の重い計算。進捗は Channel で返す（02章 §4.2）。
@@ -196,4 +220,36 @@ pub fn open_log_dir(app: tauri::AppHandle, st: State<'_, AppState>) -> ApiResult
     app.opener()
         .open_path(st.log_dir.display().to_string(), None::<&str>)
         .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+/// 地図の出典（MAP-003）。文言とリンク先は Rust 側の定義を使う。
+#[tauri::command]
+pub fn map_attribution(st: State<'_, AppState>) -> rail_terrain::Attribution {
+    st.terrain.attribution()
+}
+
+/// 出典のリンクを既定のブラウザで開く。開けるのは出典のページだけ（任意の URL は受け取らない）。
+#[tauri::command]
+pub fn open_attribution_link(app: tauri::AppHandle, st: State<'_, AppState>) -> ApiResult<()> {
+    let url = st.terrain.attribution().url;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_name;
+
+    #[test]
+    fn names_are_safe_for_windows() {
+        assert_eq!(sanitize_name("九州/貨物:線*"), "九州貨物線");
+        assert_eq!(sanitize_name("  "), "新しい貨物鉄道");
+        assert_eq!(sanitize_name("CON"), "_CON");
+        assert_eq!(sanitize_name("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_name("com3"), "_com3");
+        assert_eq!(sanitize_name("COM0"), "COM0");
+        assert_eq!(sanitize_name("CONSOLE"), "CONSOLE");
+        assert_eq!(sanitize_name("貨物線. . "), "貨物線");
+    }
 }

@@ -1,8 +1,9 @@
 //! 創造貨物鉄路のアプリ本体（Tauri）。
 //!
-//! trace: T-002, T-007, T-009, T-010, FT-008
+//! trace: T-002, T-007, T-009, T-010, T-103, FT-008
 
 mod commands;
+mod tiles;
 
 use app_service_freight::{CalcPool, Writer};
 use rail_app_support::{app_data_dir, init_logging, install_panic_hook, LogConfig};
@@ -14,7 +15,9 @@ pub const PRODUCT: &str = "freight";
 
 /// アプリ全体の状態（Tauri の managed state）。
 pub struct AppState {
-    pub writer: Writer,
+    pub writer: Arc<Writer>,
+    /// 地形・地図タイル（国土地理院）。取得したタイルは保存しない。
+    pub terrain: Arc<dyn rail_terrain::TerrainProvider>,
     pub calc: CalcPool,
     pub log_dir: std::path::PathBuf,
 }
@@ -71,13 +74,25 @@ pub fn run() {
         }
     };
 
+    let client = Arc::new(rail_net::NetClient::gsi(env!("CARGO_PKG_VERSION")));
+    let terrain: Arc<dyn rail_terrain::TerrainProvider> = Arc::new(rail_terrain::GsiTerrain::new(Box::new(
+        rail_terrain::NetTileSource::new(client),
+    )));
+    let tiles_terrain = terrain.clone();
+
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
-            writer,
+            writer: Arc::new(writer),
+            terrain,
             calc: CalcPool::new(),
             log_dir,
+        })
+        .register_asynchronous_uri_scheme_protocol("gsi", move |_ctx, request, responder| {
+            let t = tiles_terrain.clone();
+            // 取得は時間がかかるので、IPC・画面のスレッドを塞がないよう別スレッドで行う
+            tauri::async_runtime::spawn_blocking(move || responder.respond(tiles::handle(&t, &request)));
         })
         .setup(|app| {
             let _ = APP_HANDLE.set(app.handle().clone());
@@ -98,6 +113,8 @@ pub fn run() {
             commands::diag_panic,
             commands::log_frontend,
             commands::open_log_dir,
+            commands::map_attribution,
+            commands::open_attribution_link,
         ])
         .on_window_event(|w, ev| {
             if let tauri::WindowEvent::Destroyed = ev {

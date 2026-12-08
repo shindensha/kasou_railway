@@ -19,8 +19,14 @@ from pathlib import PurePath
 def main() -> int:
     meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--no-deps"]))
     pkgs = {p["name"]: p for p in meta["packages"]}
+    root = PurePath(meta["workspace_root"].replace("\\", "/"))
+
+    def rel_parts(p: dict) -> tuple:
+        # ワークスペースのルートからの相対パスで判定する（上位フォルダ名に左右されない）
+        return PurePath(p["manifest_path"].replace("\\", "/")).relative_to(root).parts
+
     def area(p: dict) -> str:
-        parts = PurePath(p["manifest_path"].replace("\\", "/")).parts
+        parts = rel_parts(p)
         if "shared" in parts:
             return "shared"
         if "freight" in parts:
@@ -40,7 +46,7 @@ def main() -> int:
                 errors.append(f"共有 crate {name} が {b} の {dn} に依存しています")
             if {a, b} == {"freight", "passenger"}:
                 errors.append(f"製品をまたぐ依存：{name}（{a}）→ {dn}（{b}）")
-        is_app = "src-tauri" in p["manifest_path"].replace("\\", "/")
+        is_app = "src-tauri" in rel_parts(p)
         for d in p["dependencies"]:
             dn = d["name"]
             if not is_app and (dn == "tauri" or dn.startswith("tauri-") or dn == "web-sys"):

@@ -4,6 +4,7 @@
 //! railsim-cli new  fixtures/freight/mini.krf --name ミニ --seed 1 --created-at 1798761600000
 //! railsim-cli info fixtures/freight/mini.krf
 //! railsim-cli run  fixtures/freight/mini.krf --json [--steps 1000]
+//! railsim-cli elev --lon 138.7274 --lat 35.3606      # 国土地理院の標高タイルから標高を読む（要インターネット）
 //! ```
 //!
 //! `run` は入力ファイルを変更しない（一時コピーを開く）。出力には時刻など実行ごとに変わる値を含めない。
@@ -42,6 +43,13 @@ enum Cmd {
     },
     /// プロジェクトの概要を表示する
     Info { path: PathBuf },
+    /// 指定した地点の標高を国土地理院の標高タイルから読む（T-101 の実データ確認用。通信は国土地理院のみ）
+    Elev {
+        #[arg(long, allow_hyphen_values = true)]
+        lon: f64,
+        #[arg(long, allow_hyphen_values = true)]
+        lat: f64,
+    },
     /// 読み込み・計算・シミュレーションを行い、結果を出力する
     Run {
         path: PathBuf,
@@ -70,6 +78,7 @@ fn main() -> ExitCode {
             created_at,
         } => cmd_new(&path, name, seed, created_at),
         Cmd::Info { path } => cmd_run(&path, true, 0, true),
+        Cmd::Elev { lon, lat } => cmd_elev(lon, lat),
         Cmd::Run { path, json, steps } => cmd_run(&path, json, steps, false),
     };
     match r {
@@ -110,6 +119,24 @@ fn cmd_new(path: &Path, name: String, seed: u64, created_at: Option<i64>) -> Res
     .map_err(|e| CliError::Input(e.to_domain().to_string()))?;
     s.close().map_err(|e| CliError::Other(e.to_string()))?;
     Ok(format!("作成しました: {}", path.display()))
+}
+
+fn cmd_elev(lon: f64, lat: f64) -> Result<String, CliError> {
+    use rail_terrain::TerrainProvider;
+    let client = std::sync::Arc::new(rail_net::NetClient::gsi(env!("CARGO_PKG_VERSION")));
+    let terrain = rail_terrain::GsiTerrain::new(Box::new(rail_terrain::NetTileSource::new(client)));
+    let p = rail_core::geo::LonLat::new(lon, lat);
+    let h = terrain
+        .elevation_at(p)
+        .map_err(|e| CliError::Input(e.to_domain().to_string()))?;
+    let out = serde_json::json!({
+        "lon": lon,
+        "lat": lat,
+        "elev_m": h.map(|v| (v * 100.0).round() / 100.0),
+        "provider": terrain.id(),
+        "attribution": terrain.attribution().text,
+    });
+    serde_json::to_string_pretty(&out).map_err(|e| CliError::Other(e.to_string()))
 }
 
 fn cmd_run(path: &Path, json: bool, steps: u64, info_only: bool) -> Result<String, CliError> {

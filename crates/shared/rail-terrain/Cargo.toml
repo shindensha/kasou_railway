@@ -1,0 +1,19 @@
+[package]
+name = "rail-terrain"
+description = "共有コア：地形（TerrainProvider と国土地理院の標高タイル実装）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-core.workspace = true
+rail-net.workspace = true
+png.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

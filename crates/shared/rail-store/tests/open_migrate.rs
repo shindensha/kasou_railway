@@ -155,8 +155,22 @@ fn refuse_newer_file_without_touching_it() {
     }
     let before_delete = std::fs::read(&f).unwrap();
     let r = Store::open(&f, profile("KRF1", EXT_V1), 0, None);
-    assert!(matches!(r, Err(StoreError::TooNew { file: 2, supported: 1, .. })), "{r:?}");
-    assert_eq!(std::fs::read(&f).unwrap(), before_delete, "非 WAL の新版ファイルも拒否時に変更しない");
+    assert!(
+        matches!(
+            r,
+            Err(StoreError::TooNew {
+                file: 2,
+                supported: 1,
+                ..
+            })
+        ),
+        "{r:?}"
+    );
+    assert_eq!(
+        std::fs::read(&f).unwrap(),
+        before_delete,
+        "非 WAL の新版ファイルも拒否時に変更しない"
+    );
     assert!(!dir.path().join("new.krf-wal").exists());
 
     let e = StoreError::TooNew {

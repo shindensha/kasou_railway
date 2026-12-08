@@ -40,6 +40,12 @@ export interface UrlCheck {
   reason: string | null;
 }
 
+export interface MapAttribution {
+  text: string;
+  url: string;
+  processed_note: string;
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -59,4 +65,6 @@ export const api = {
   diagPanic: () => call<void>(inv, "diag_panic"),
   logFrontend: (level: "info" | "warn" | "error", message: string) => call<void>(inv, "log_frontend", { level, message }),
   openLogDir: () => call<void>(inv, "open_log_dir"),
+  mapAttribution: () => call<MapAttribution>(inv, "map_attribution"),
+  openAttributionLink: () => call<void>(inv, "open_attribution_link"),
 };

@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' gsi: data: blob:; connect-src 'self' ipc: http://ipc.localhost gsi:; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'",
+      "csp": "default-src 'self'; img-src 'self' gsi: http://gsi.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost gsi: http://gsi.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'",
       "freezePrototype": true
     }
   },

@@ -1,6 +1,6 @@
 [package]
 name = "rail-net"
-description = "共有コア：外部通信の許可リスト（国土地理院のタイルのみ、GEN-006〜008・SEC-003）"
+description = "共有コア：外部通信の許可リストと、許可先だけに接続する HTTP 取得（国土地理院のタイルのみ、GEN-006〜008・SEC-003）"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,8 @@ publish.workspace = true
 url.workspace = true
 thiserror.workspace = true
 rail-core.workspace = true
+ureq.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

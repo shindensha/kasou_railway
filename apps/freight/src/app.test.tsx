@@ -5,6 +5,15 @@ import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
+vi.mock("maplibre-gl", () => {
+  class Fake {
+    constructor() {
+      throw new Error("WebGL は使えません（テスト環境）");
+    }
+  }
+  return { Map: Fake, AttributionControl: Fake, NavigationControl: Fake, ScaleControl: Fake };
+});
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(() => Promise.resolve(null)),
   Channel: class {
@@ -13,6 +22,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { Workspace } from "./pages/Workspace";
+import { buildStyle } from "./map/MapView";
+import { LAYERS, gsiBase, isWindowsUA } from "./map/layers";
 import { MODES, ATTRIBUTION } from "./modes";
 import { installGlobalGuards, resetGuardsForTest } from "./guards";
 
@@ -21,7 +32,7 @@ const root = resolve(import.meta.dirname, "..");
 describe("ワークスペースの骨格（FT-008）", () => {
   it("8つのモードと出典を常に表示する", () => {
     render(
-      <MemoryRouter initialEntries={["/ws/track"]}>
+      <MemoryRouter initialEntries={["/ws/plan"]}>
         <Routes>
           <Route path="/ws/:mode" element={<Workspace />} />
         </Routes>
@@ -29,8 +40,37 @@ describe("ワークスペースの骨格（FT-008）", () => {
     );
     for (const m of MODES) expect(screen.getByRole("button", { name: new RegExp(m.label) })).toBeTruthy();
     expect(screen.getByText(ATTRIBUTION)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /線路/ }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByText(/M2 で作ります/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /輸送計画/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByText(/M6 で作ります/)).toBeTruthy();
+  });
+});
+
+describe("地図（T-103）", () => {
+  it("地図のモードでは地図と出典を出し、描画できなくても出典は消えない", () => {
+    render(
+      <MemoryRouter initialEntries={["/ws/track"]}>
+        <Routes>
+          <Route path="/ws/:mode" element={<Workspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("map-attribution").textContent).toContain("出典：国土地理院");
+    expect(screen.getByRole("alert").textContent).toContain("地図を表示できません");
+    expect(screen.getByRole("radio", { name: "淡色地図" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("タイルは gsi プロトコル経由で、全レイヤに出典を付ける", () => {
+    expect(gsiBase(true)).toBe("http://gsi.localhost/");
+    expect(gsiBase(false)).toBe("gsi://localhost/");
+    expect(isWindowsUA("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131")).toBe(true);
+    const style = buildStyle("gsi://localhost/", "出典：国土地理院（地理院タイル）");
+    for (const l of LAYERS) {
+      const src = style.sources[l.id] as { tiles: string[]; attribution: string };
+      expect(src.tiles).toEqual([`gsi://localhost/${l.id}/{z}/{x}/{y}`]);
+      expect(src.attribution).toContain("出典：国土地理院（地理院タイル）");
+    }
+    // 外部の URL を直接指定しない
+    expect(JSON.stringify(style)).not.toMatch(/https?:\/\//);
   });
 });
 
@@ -45,12 +85,13 @@ describe("通信制限の設定（T-009）", () => {
 
   it("CSP は設計どおりで、外部への接続元を含まない", () => {
     expect(dir("default-src")).toBe("default-src 'self'");
-    expect(dir("connect-src")).toBe("connect-src 'self' ipc: http://ipc.localhost gsi:");
+    // gsi: は Windows 以外、http://gsi.localhost は Windows（WebView2）での地図タイルの取得元（Rust 側の処理）
+    expect(dir("connect-src")).toBe("connect-src 'self' ipc: http://ipc.localhost gsi: http://gsi.localhost");
     expect(dir("script-src")).toBe("script-src 'self'");
     expect(dir("object-src")).toBe("object-src 'none'");
     expect(dir("frame-src")).toBe("frame-src 'none'");
     expect(csp).not.toMatch(/unsafe-eval/);
-    expect(csp).not.toMatch(/https?:\/\/(?!ipc\.localhost)/);
+    expect(csp).not.toMatch(/https?:\/\/(?!ipc\.localhost|gsi\.localhost)/);
     expect(csp).not.toMatch(/\*/);
   });
 

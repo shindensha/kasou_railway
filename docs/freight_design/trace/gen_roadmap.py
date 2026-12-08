@@ -125,7 +125,7 @@ def end_date(n):  # n 作業日終了時点の日付（最後の作業日）
 
 os.makedirs(f"{DOCS}/freight_design/trace", exist_ok=True)
 with open(f"{DOCS}/freight_design/trace/schedule.csv", "w", encoding="utf-8-sig", newline="") as fp:
-    w = csv.writer(fp)
+    w = csv.writer(fp, lineterminator="\n")
     w.writerow(["task_id","source","stage","title","days","est_days","depends_on","start_day","end_day","start_date","end_date","lane","status"])
     for k in sorted(T, key=lambda k: (start[k], k)):
         w.writerow([k, T[k]["src"], T[k]["stage"], T[k]["title"], T[k]["days"], T[k]["est_days"], " ".join(T[k]["deps"]), start[k], done[k],

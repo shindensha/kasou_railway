@@ -27,8 +27,12 @@ DONE = {"実装済み", "完了"}
 STATUSES = {"未着手", "実装中", "実装済み", "完了", "後回し", "対象外"}
 TRACE_RE = re.compile(r"trace:\s*((?:(?:FT|T)-\d{3}[,\s]*)+)")
 ID_RE = re.compile(r"(?:FT|T)-\d{3}")
-CODE_GLOBS = ("crates/**/*.rs", "apps/**/*.rs", "apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "packages/**/*.tsx", "tools/**/*.py", ".github/**/*.yml")
-SKIP_DIRS = ("node_modules", "target", "dist", "/gen/")
+CODE_GLOBS = (
+    "crates/**/*.rs", "apps/**/*.rs", "apps/**/*.ts", "apps/**/*.tsx", "apps/**/*.mjs",
+    "packages/**/*.ts", "packages/**/*.tsx", "tools/**/*.py", ".github/**/*.yml",
+)
+# パスの「フォルダ名」として一致したときだけ除外する（ファイル名の一部に含まれても除外しない）
+SKIP_DIRS = {"node_modules", "target", "dist", "gen", ".git"}
 
 
 def read_csv(p: Path) -> list[dict[str, str]]:
@@ -73,17 +77,16 @@ def main() -> int:
             if dep not in tasks:
                 errors.append(f"{tid}: 存在しない依存タスク {dep}")
 
-    # 2. 取りこぼし（参照のない要件）
+    # 2. 取りこぼし（参照のない要件）は CI を失敗させる
     for rid in sorted(reqs):
         if rid not in referenced and not reqs[rid].get("tasks", "").strip():
-            warns.append(f"{rid}: どのタスクにも割り当てられていない要件")
+            errors.append(f"{rid}: どのタスクにも割り当てられていない要件")
 
     # 3・4. コード中の印
     marks: dict[str, list[str]] = {}
     for g in CODE_GLOBS:
         for f in root.glob(g):
-            s = str(f).replace("\\", "/")
-            if any(x in s for x in SKIP_DIRS):
+            if any(part in SKIP_DIRS for part in f.relative_to(root).parts[:-1]):
                 continue
             try:
                 text = f.read_text(encoding="utf-8")
