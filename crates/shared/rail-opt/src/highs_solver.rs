@@ -62,7 +62,7 @@ impl MilpSolver for HighsSolver {
         if let Some(n) = limits.node_limit {
             model.set_option("mip_max_nodes", n.min(i32::MAX as u64) as i32);
         }
-        // 注：HiGHS の割り込みコールバックは highs クレート 1.x では公開されていない。
+        // 注：HiGHS の割り込みコールバックは highs クレート 2.x では公開されていない。
         // 中断は時間制限で代用し、M5（T-506）で LNS の各反復の間に CancelToken を確認する設計とする。
         let solved = model.solve();
         let elapsed_ms = t0.elapsed().as_millis() as u64;
@@ -84,7 +84,9 @@ impl MilpSolver for HighsSolver {
                 elapsed_ms,
             },
             HighsModelStatus::ReachedTimeLimit | HighsModelStatus::ReachedIterationLimit => {
-                if values.len() == m.vars.len() && !values.is_empty() {
+                if solved.primal_solution_status() == highs::HighsSolutionStatus::Feasible
+                    && values.len() == m.vars.len()
+                {
                     SolveOutcome {
                         status: SolveStatus::Feasible,
                         objective: Some(objective(&values)),

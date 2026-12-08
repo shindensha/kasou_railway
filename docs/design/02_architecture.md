@@ -276,9 +276,11 @@ Scenario: EventConfig, Objectives ; SimRun, EventLog, Snapshot
 3. **CSP**（`tauri.conf.json`）：
 
 ```text
-default-src 'self'; img-src 'self' gsi: data: blob:; connect-src 'self' ipc: http://ipc.localhost gsi:;
+default-src 'self'; img-src 'self' gsi: http://gsi.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost gsi: http://gsi.localhost;
 script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'
 ```
+
+`http://gsi.localhost` は、Windows（WebView2）がカスタムプロトコル `gsi` を見せるときの形（Tauri の仕様。他の OS では `gsi://localhost`）。中身は同じ Rust 側の処理で、外部への接続ではない（2026-12-07 追記、T-103）。
 
 `unsafe-inline` はMapLibre/Konvaのスタイル属性のため style のみ許可。`script-src` に `unsafe-eval` を入れない。
 

@@ -4,10 +4,13 @@
 //! **国土地理院のタイル配信（`https://cyberjapandata.gsi.go.jp/xyz/…`）だけ** である。
 //!
 //! すべての HTTP 取得は、接続前と **リダイレクトのたび** に [`NetPolicy::check`] を通す。
-//! 地図タイルはキャッシュしない（創造鉄路 OI-02）。
+//! 地図タイルはキャッシュしない（創造鉄路 OI-02）。取得は [`client::NetClient`]。
 //!
-//! trace: T-009
+//! trace: T-009, T-101
 
+pub mod client;
+
+pub use client::{FetchError, Fetched, NetClient};
 use rail_core::{DomainError, ErrorCode};
 use url::Url;
 
@@ -83,7 +86,7 @@ impl NetPolicy {
             None => return Err(Blocked::Host(String::new())),
         };
         // 末尾のドット（FQDN 表記）も別ホストとして扱わない
-        let host = host.trim_end_matches('.').to_string();
+        let host = host.strip_suffix('.').unwrap_or(&host).to_string();
         let Some(rule) = self.rules.iter().find(|r| r.host == host) else {
             return Err(Blocked::Host(host));
         };
@@ -142,6 +145,7 @@ mod tests {
             ("file:///C:/Windows/win.ini", "scheme"),
             ("ftp://cyberjapandata.gsi.go.jp/xyz/", "scheme"),
             ("not a url", "malformed"),
+            ("https://cyberjapandata.gsi.go.jp../xyz/a.png", "host"),
         ];
         for (u, why) in cases {
             let r = p.check(u);

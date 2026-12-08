@@ -27,7 +27,8 @@ impl LonLat {
         let dp = p2 - p1;
         let dl = (o.lon - self.lon).to_radians();
         let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-        Meters(2.0 * R * a.sqrt().asin())
+        // 対蹠点付近で丸め誤差により a が 1 をわずかに超えると asin が NaN になるため、0〜1 に収める
+        Meters(2.0 * R * a.clamp(0.0, 1.0).sqrt().asin())
     }
 }
 
@@ -71,6 +72,9 @@ mod tests {
         assert!(tokyo.is_valid());
         assert!(!LonLat::new(200.0, 0.0).is_valid());
         assert!(!LonLat::new(f64::NAN, 0.0).is_valid());
+        // 対蹠点でも NaN にならない（半周 ≒ 20,015km）
+        let d = LonLat::new(0.0, 0.0).haversine(&LonLat::new(180.0, 0.0)).as_km();
+        assert!((20_000.0..20_030.0).contains(&d), "{d}");
     }
 
     #[test]

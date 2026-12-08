@@ -14,6 +14,14 @@ fn main() {
             trains_each_way: n,
             seed: 1,
         });
+        // 他のソルバ（OR-Tools CP-SAT）と同じ問題で比べるため、モデルを JSON で書き出せるようにする
+        if let Ok(dir) = std::env::var("SPIKE_EXPORT_DIR") {
+            let path = std::path::Path::new(&dir).join(format!("single_track_s{s}_n{}.json", n * 2));
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(json) = serde_json::to_string(&m) {
+                let _ = std::fs::write(&path, json);
+            }
+        }
         let limits = SolveLimits {
             time_limit_s: Some(30.0),
             ..Default::default()

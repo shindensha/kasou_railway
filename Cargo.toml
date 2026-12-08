@@ -5,6 +5,8 @@ members = [
   "crates/shared/rail-store",
   "crates/shared/rail-net",
   "crates/shared/rail-opt",
+  "crates/shared/rail-terrain",
+  "crates/shared/rail-track",
   "crates/shared/rail-app-support",
   "crates/freight/freight-world",
   "crates/freight/app-service-freight",
@@ -24,6 +26,8 @@ rail-core = { path = "crates/shared/rail-core" }
 rail-store = { path = "crates/shared/rail-store" }
 rail-net = { path = "crates/shared/rail-net" }
 rail-opt = { path = "crates/shared/rail-opt" }
+rail-terrain = { path = "crates/shared/rail-terrain" }
+rail-track = { path = "crates/shared/rail-track" }
 rail-app-support = { path = "crates/shared/rail-app-support" }
 freight-world = { path = "crates/freight/freight-world" }
 app-service-freight = { path = "crates/freight/app-service-freight" }
@@ -45,6 +49,8 @@ crossbeam-channel = "0.5"
 proptest = "1"
 tempfile = "3"
 clap = { version = "4", features = ["derive"] }
+ureq = "3"
+png = "0.18"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

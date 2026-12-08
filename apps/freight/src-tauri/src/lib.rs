@@ -1,8 +1,9 @@
 //! 創造貨物鉄路のアプリ本体（Tauri）。
 //!
-//! trace: T-002, T-007, T-009, T-010, FT-008
+//! trace: T-002, T-007, T-009, T-010, T-103, FT-008
 
 mod commands;
+mod tiles;
 
 use app_service_freight::{CalcPool, Writer};
 use rail_app_support::{app_data_dir, init_logging, install_panic_hook, LogConfig};
@@ -14,7 +15,9 @@ pub const PRODUCT: &str = "freight";
 
 /// アプリ全体の状態（Tauri の managed state）。
 pub struct AppState {
-    pub writer: Writer,
+    pub writer: Arc<Writer>,
+    /// 地形・地図タイル（国土地理院）。取得したタイルは保存しない。
+    pub terrain: Arc<dyn rail_terrain::TerrainProvider>,
     pub calc: CalcPool,
     pub log_dir: std::path::PathBuf,
 }
@@ -28,6 +31,32 @@ struct FatalPayload {
 }
 
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// wry が WebView2 に既定で渡す引数（wry 0.5x の値。これを上書きすると既定の無効化が外れるので、足すときは含める）
+const WRY_DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// メインウィンドウを作る。
+///
+/// 起動スモーク（WebDriver）では Edge Driver が環境変数 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`・
+/// `WEBVIEW2_USER_DATA_FOLDER` で WebView2 に接続の設定を渡す。wry はブラウザ引数とデータフォルダを
+/// 明示的に指定するため、これらの環境変数があるときは、その値を引き継いでウィンドウを作る。
+fn create_main_window(app: &mut tauri::App) -> tauri::Result<()> {
+    let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("創造貨物鉄路")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1024.0, 640.0);
+    if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        if !extra.trim().is_empty() {
+            tracing::info!("WebView2 の追加引数を引き継ぎます（自動テスト）");
+            b = b.additional_browser_args(&format!("{WRY_DEFAULT_BROWSER_ARGS} {extra}"));
+        }
+    }
+    if let Some(dir) = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER") {
+        b = b.data_directory(std::path::PathBuf::from(dir));
+    }
+    b.build()?;
+    Ok(())
+}
 
 pub fn run() {
     let data_dir = app_data_dir(PRODUCT);
@@ -71,16 +100,29 @@ pub fn run() {
         }
     };
 
+    let client = Arc::new(rail_net::NetClient::gsi(env!("CARGO_PKG_VERSION")));
+    let terrain: Arc<dyn rail_terrain::TerrainProvider> = Arc::new(rail_terrain::GsiTerrain::new(Box::new(
+        rail_terrain::NetTileSource::new(client),
+    )));
+    let tiles_terrain = terrain.clone();
+
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
-            writer,
+            writer: Arc::new(writer),
+            terrain,
             calc: CalcPool::new(),
             log_dir,
         })
+        .register_asynchronous_uri_scheme_protocol("gsi", move |_ctx, request, responder| {
+            let t = tiles_terrain.clone();
+            // 取得は時間がかかるので、IPC・画面のスレッドを塞がないよう別スレッドで行う
+            tauri::async_runtime::spawn_blocking(move || responder.respond(tiles::handle(&t, &request)));
+        })
         .setup(|app| {
             let _ = APP_HANDLE.set(app.handle().clone());
+            create_main_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -98,6 +140,8 @@ pub fn run() {
             commands::diag_panic,
             commands::log_frontend,
             commands::open_log_dir,
+            commands::map_attribution,
+            commands::open_attribution_link,
         ])
         .on_window_event(|w, ev| {
             if let tauri::WindowEvent::Destroyed = ev {

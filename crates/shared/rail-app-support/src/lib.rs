@@ -33,12 +33,31 @@ pub fn sanitize(text: &str) -> String {
         if let Some(home) = std::env::var_os(var) {
             let h = home.to_string_lossy().to_string();
             if h.len() > 3 {
-                out = out.replace(&h, "%USERPROFILE%");
-                // Windows のパスは / 区切りでも現れる
-                out = out.replace(&h.replace('\\', "/"), "%USERPROFILE%");
+                // Windows のパスは大文字小文字を区別せず、/ 区切りでも現れる
+                out = replace_ignore_ascii_case(&out, &h, "%USERPROFILE%");
+                out = replace_ignore_ascii_case(&out, &h.replace('\\', "/"), "%USERPROFILE%");
             }
         }
     }
+    out
+}
+
+/// ASCII の大文字小文字を区別せずに置き換える（`C:\Users\Name` と `c:\users\name` を同一視）。
+pub fn replace_ignore_ascii_case(text: &str, from: &str, to: &str) -> String {
+    if from.is_empty() {
+        return text.to_string();
+    }
+    let lower_text = text.to_ascii_lowercase();
+    let lower_from = from.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    // to_ascii_lowercase はバイト位置を変えないので、位置はそのまま元の文字列に使える
+    while let Some(pos) = lower_text[i..].find(&lower_from) {
+        out.push_str(&text[i..i + pos]);
+        out.push_str(to);
+        i += pos + from.len();
+    }
+    out.push_str(&text[i..]);
     out
 }
 
@@ -233,6 +252,21 @@ mod tests {
         assert_eq!(left.len(), 3, "{left:?}");
         assert!(!left.iter().any(|n| n.contains(".a.jsonl")));
         assert!(left.iter().any(|n| n == "other.txt"));
+    }
+
+    #[test]
+    fn replace_ignores_ascii_case() {
+        let s = replace_ignore_ascii_case(
+            r"c:\users\Taro\a.krf と C:\Users\TARO\b",
+            r"C:\Users\taro",
+            "%USERPROFILE%",
+        );
+        assert_eq!(s, r"%USERPROFILE%\a.krf と %USERPROFILE%\b");
+        assert_eq!(
+            replace_ignore_ascii_case("日本語 ABC abc", "abc", "x"),
+            "日本語 x x"
+        );
+        assert_eq!(replace_ignore_ascii_case("abc", "", "x"), "abc");
     }
 
     #[test]

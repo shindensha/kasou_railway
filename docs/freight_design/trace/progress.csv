@@ -1,16 +1,19 @@
 ﻿task_id,status,date,evidence,note
-T-001,実装済み,2026-12-07,Cargo/pnpm ワークスペース、tools/ci/check_deps.py,Linux で全ビルド・テスト合格。Windows CI は未実行（リポジトリ未作成）
-T-002,実装済み,2026-12-07,apps/freight、e2e/smoke.mjs,Linux（WebKit）で起動スモーク合格・画面写真取得。Windows（WebView2）は未確認
-T-003,実装中,2026-12-07,.github/workflows/ci-shared.yml・ci-freight.yml,ワークフローを .github/ に配置済み。リポジトリ shindensha/kasou_railway は作成済みだが、最初のプッシュ前のため未実行
-T-004,実装済み,2026-12-07,.github/ のテンプレート・labels.yml、tools/trace/trace_check.py,
-T-005,実装済み,2026-12-07,crates/shared/rail-core,単体テスト 23 件（時刻のプロパティテスト・乱数の固定値を含む）
-T-006,実装済み,2026-12-07,crates/shared/rail-store,v1→v2 移行・新版の拒否・誤ったファイルの拒否・移行失敗時に元のまま、のテスト合格
-T-007,実装済み,2026-12-07,app-service-freight（svc-writer・計算ワーカー）、診断画面,合格基準を「25ms超（1フレーム以上の遅れ）が5%未満」に変更（2026-12-07 決定）。実機での計測待ち
-T-008,実装済み,2026-12-07,crates/tools/railsim-cli、fixtures/freight/mini.krf・mini.expected.json,シミュレーション本体は M7 で置き換え（現在は乱数系列の再現のみ）
-T-009,実装済み,2026-12-07,rail-net、tauri.conf.json の CSP、capabilities,起動スモークで example.com への fetch 遮断と CSP 違反のログ記録を確認
-T-010,実装済み,2026-12-07,rail-app-support、ErrorDialog,起動スモークで panic→ダイアログ→ログ・クラッシュ記録を確認。緊急保存は T-807 で
-T-011,実装済み,2026-12-07,rail-core::command、rail-store/tests/undo_hash.rs,プロパティテスト（64 通りの操作列）で Undo 全戻し後の DB ハッシュ一致
-T-012,実装中,2026-12-07,crates/shared/rail-opt、docs/spikes/T-012_solver_spike.md,HiGHS は検証済み。OR-Tools サイドカーとの比較は M2 と並行して行う（2026-12-07 決定）。Windows での計測が残り
-FT-001,実装済み,2026-12-07,crates/shared・crates/freight・apps/freight,旅客アプリ（apps/sozo-tetsuro）は後回しのため未作成
-FT-006,実装済み,2026-12-07,freight-world、rail-store,application_id KRF1、schema_versions（shared・freight）。両製品のファイルを互いに開けないテスト合格
-FT-008,実装済み,2026-12-07,apps/freight（ホーム・ワークスペース骨格・診断）,
+T-001,実装済み,2026-12-07,Cargo/pnpm ワークスペース、tools/ci/check_deps.py,Linux で全ビルド・テスト合格。Windows CI は未実行（リポジトリ未作成） ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI（PR #1）で pnpm i・cargo build 合格
+T-002,実装済み,2026-12-07,apps/freight、e2e/smoke.mjs,Linux（WebKit）で起動スモーク合格・画面写真取得。Windows（WebView2）は未確認 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI（PR #1）でビルドと起動スモーク（WebView2）合格
+T-003,実装済み,2026-12-07,.github/workflows/ci-shared.yml・ci-freight.yml,ワークフローを .github/ に配置済み。リポジトリ shindensha/kasou_railway は作成済みだが、最初のプッシュ前のため未実行 ／ PR #1 で全ジョブが走り合格（2026-12-08）。JUnit XML・画面写真は Artifacts に保存
+T-004,実装済み,2026-12-07,.github/ のテンプレート・labels.yml、tools/trace/trace_check.py,2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち
+T-005,実装済み,2026-12-07,crates/shared/rail-core,単体テスト 23 件（時刻のプロパティテスト・乱数の固定値を含む） ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI で単体テスト合格（乱数の固定値を含む）
+T-006,実装済み,2026-12-07,crates/shared/rail-store,v1→v2 移行・新版の拒否・誤ったファイルの拒否・移行失敗時に元のまま、のテスト合格 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち。Gemini の指摘 #1（PRAGMA の順序）を修正 ／ Windows CI でテスト合格
+T-007,実装済み,2026-12-07,app-service-freight（svc-writer・計算ワーカー）、診断画面,合格基準を「25ms超（1フレーム以上の遅れ）が5%未満」に変更（2026-12-07 決定）。実機での計測待ち ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち
+T-008,実装済み,2026-12-07,crates/tools/railsim-cli、fixtures/freight/mini.krf・mini.expected.json,シミュレーション本体は M7 で置き換え（現在は乱数系列の再現のみ） ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI で決定論の確認（2回実行の一致）合格
+T-009,実装済み,2026-12-07,rail-net、tauri.conf.json の CSP、capabilities,起動スモークで example.com への fetch 遮断と CSP 違反のログ記録を確認 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows の起動スモークで通信遮断の確認合格
+T-010,実装済み,2026-12-07,rail-app-support、ErrorDialog,起動スモークで panic→ダイアログ→ログ・クラッシュ記録を確認。緊急保存は T-807 で ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows の起動スモークで panic ダイアログ合格
+T-011,実装済み,2026-12-07,rail-core::command、rail-store/tests/undo_hash.rs,プロパティテスト（64 通りの操作列）で Undo 全戻し後の DB ハッシュ一致 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI でプロパティテスト合格
+T-012,実装中,2026-12-07,crates/shared/rail-opt、tools/spikes/cpsat_compare.py、docs/spikes/T-012_solver_spike.md,HiGHS は検証済み。OR-Tools CP-SAT との比較を実施（同じ例題で CP-SAT が大きい問題ほど良い解を出した。docs/spikes/T-012_solver_spike.md）。Windows での計測と、既定ソルバの決定（OI-07）が残り
+FT-001,実装済み,2026-12-07,crates/shared・crates/freight・apps/freight,旅客アプリ（apps/sozo-tetsuro）は後回しのため未作成 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI で依存の向きの検査合格
+FT-006,実装済み,2026-12-07,freight-world、rail-store,application_id KRF1、schema_versions（shared・freight）。両製品のファイルを互いに開けないテスト合格 ／ 2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち ／ Windows CI でテスト合格
+FT-008,実装済み,2026-12-07,apps/freight（ホーム・ワークスペース骨格・診断）,2026-12-07 Gemini 一次検査（静的）済み、CI・実機の結果待ち。Gemini の指摘 #2（開き直し失敗時の状態）・#12（svc-writer 呼び出しを別スレッドで待つ）を修正 ／ Windows CI でビルド・起動スモーク合格
+T-101,実装済み,2026-12-07,crates/shared/rail-terrain、rail-net の取得クライアント、railsim-cli elev,デコード・優先合成・補間は合成タイルで検証。実データ（地理院）での標高確認は通信できる環境で（M2.md） ／ Windows CI でテスト合格（実データの確認は未実施）
+T-103,実装済み,2026-12-07,apps/freight/src/map、src-tauri/src/tiles.rs,淡色・標準の2レイヤ。写真・陰影起伏は出典の確認後に追加。Linux の起動スモークで出典表示を確認（タイルは通信不可の環境のため未表示） ／ Windows の起動スモークで出典表示を確認
+T-104,実装済み,2026-12-07,crates/shared/rail-track,接続・分岐・ループ（バルーン・三角線・行き違い）の到達可能性、孤立端点などの検証 ／ Windows CI でテスト合格

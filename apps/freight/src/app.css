@@ -14,3 +14,10 @@ dl.kv dd { margin: 0; word-break: break-all; }
 progress { width: 260px; }
 .ok { color: var(--kr-ok); } .ng { color: var(--kr-err); }
 input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr-line); border-radius: 4px; min-width: 240px; }
+.kr-map-wrap { position: relative; width: 100%; height: 100%; }
+/* MapLibre は .maplibregl-map に position: relative を付けるので、大きさは width/height で決める */
+.kr-map { width: 100%; height: 100%; }
+.kr-map-layers { position: absolute; top: 10px; left: 10px; display: flex; z-index: 2; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.kr-map-layers button { border-radius: 0; }
+.kr-map-layers button.is-active { background: var(--kr-accent); color: #fff; border-color: var(--kr-accent); }
+.kr-map-attribution { position: absolute; left: 10px; bottom: 34px; z-index: 2; background: rgba(255,255,255,.92); padding: 2px 8px; border-radius: 3px; font-size: 12px; }

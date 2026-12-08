@@ -18,7 +18,7 @@ describe("ipc", () => {
 });
 
 describe("frameStats", () => {
-  it("16ms 超の割合を数える", () => {
+  it("25ms 超（1フレーム以上の遅れ）の割合を数える", () => {
     const xs = [...Array(95).fill(16), ...Array(5).fill(33)];
     const s = frameStats(xs);
     expect(s.frames).toBe(100);
@@ -26,6 +26,9 @@ describe("frameStats", () => {
     expect(s.longRatio).toBeCloseTo(0.05);
     expect(s.maxMs).toBe(33);
     expect(frameStats([]).frames).toBe(0);
+    // 境界：ゆらぎ（17〜20ms）や 25ms ちょうどは遅れに数えない
+    const b = frameStats([16.6, 16.8, 20, 25, 25.1]);
+    expect(b.longFrames).toBe(1);
   });
 });
 

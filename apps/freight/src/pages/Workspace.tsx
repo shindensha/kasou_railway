@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { MapView } from "../map/MapView";
 import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { ATTRIBUTION, MODES } from "../modes";
 import { api } from "../ipc";
@@ -15,6 +17,12 @@ export function Workspace() {
   const nav = useNavigate();
   const { project, setProject } = useApp();
   const m = MODES.find((x) => x.id === mode) ?? MODES[0];
+  const [attribution, setAttribution] = useState(ATTRIBUTION);
+  useEffect(() => {
+    api.mapAttribution().then((a) => a?.text && setAttribution(a.text), () => undefined);
+  }, []);
+  // 地図を使うモード（M2 で地図を表示し、線路・産業の編集は各段階で足す）
+  const usesMap = m?.id === "industry" || m?.id === "track";
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -66,14 +74,21 @@ export function Workspace() {
       }
       dock={<p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>}
       status={project ? `最終保存：${fmtTime(project.meta.saved_at)}` : "プロジェクトなし"}
-      attribution={ATTRIBUTION}
+      attribution={attribution}
     >
+      {usesMap ? (
+        <MapView
+          attribution={attribution}
+          onOpenAttribution={() => void api.openAttributionLink().catch((e: ApiError) => toast.error(formatApiError(e)))}
+        />
+      ) : (
       <div className="placeholder">
         <div>
           <strong>{m?.label}</strong>
           <p>この画面は {m?.milestone} で作ります（工程表 F19）。</p>
         </div>
       </div>
+      )}
     </AppShell>
   );
 }

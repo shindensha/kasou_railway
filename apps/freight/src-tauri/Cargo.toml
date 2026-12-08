@@ -28,6 +28,7 @@ serde_json.workspace = true
 tracing.workspace = true
 rail-core.workspace = true
 rail-net.workspace = true
+rail-terrain.workspace = true
 rail-app-support.workspace = true
 app-service-freight.workspace = true
 

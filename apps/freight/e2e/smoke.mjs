@@ -1,5 +1,5 @@
 // 起動スモーク（T-002・T-009・FT-008）：アプリを WebDriver で起動し、トップ画面と診断画面を確かめて画面写真を残す。
-// trace: T-002, T-009, FT-008
+// trace: T-002, T-009, T-103, FT-008
 //
 // 必要なもの：tauri-driver（cargo install tauri-driver）と、
 //   Windows：WebView2 と同じ版の Microsoft Edge Driver（msedgedriver）
@@ -16,7 +16,9 @@ const app = process.env.FREIGHT_APP ?? resolve(import.meta.dirname, "../../../ta
 const shots = resolve(import.meta.dirname, "screenshots");
 mkdirSync(shots, { recursive: true });
 
-const driver = spawn("tauri-driver", [], { stdio: ["ignore", "inherit", "inherit"] });
+// Windows では Edge Driver の場所を明示できる（CI では MSEDGEDRIVER に入れる）
+const driverArgs = process.env.MSEDGEDRIVER ? ["--native-driver", process.env.MSEDGEDRIVER] : [];
+const driver = spawn("tauri-driver", driverArgs, { stdio: ["ignore", "inherit", "inherit"] });
 let browser;
 let failed = 0;
 const check = (ok, label) => {
@@ -69,6 +71,23 @@ try {
   await browser.saveScreenshot(resolve(shots, "04-fatal-dialog.png"));
   await (await browser.$("button=閉じる")).click();
   check((await (await browser.$("h1")).getText()) === "診断", "ダイアログを閉じてもアプリは動き続ける");
+
+  // 地図（T-103）：地図のモードで出典が常に表示される。タイルは通信できる環境でだけ写る
+  await browser.execute(() => {
+    window.location.hash = "#/ws/track";
+  });
+  const attr = await browser.$(".maplibregl-ctrl-attrib");
+  await attr.waitForExist({ timeout: 10000 });
+  const shown = await browser
+    .waitUntil(async () => (await attr.getText()).includes("出典：国土地理院"), { timeout: 10000 })
+    .then(() => true, () => false);
+  check(shown, "地図に出典が表示される");
+  await browser.pause(3000); // タイルの読み込みを待つ
+  await browser.saveScreenshot(resolve(shots, "05-map.png"));
+  await (await browser.$("button=標準地図")).click();
+  await browser.pause(2000);
+  check((await attr.getText()).includes("出典：国土地理院"), "レイヤを切り替えても出典が表示される");
+  await browser.saveScreenshot(resolve(shots, "06-map-std.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

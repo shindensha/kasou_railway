@@ -64,6 +64,23 @@ pub enum JobOutcome {
     Cancelled,
 }
 
+/// 計算スレッドの終了時（panic を含む）に実行中の一覧から外す。
+struct RunningGuard {
+    running: Arc<Mutex<BTreeMap<JobId, CancelToken>>>,
+    job: JobId,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        // panic 中で Mutex が汚染されていても中身は使える
+        let mut m = match self.running.lock() {
+            Ok(m) => m,
+            Err(p) => p.into_inner(),
+        };
+        m.remove(&self.job);
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct CalcPool {
     next: Arc<AtomicU64>,
@@ -87,9 +104,11 @@ impl CalcPool {
         }
         let running = self.running.clone();
         let name = name.to_string();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name(format!("calc-{job}"))
             .spawn(move || {
+                // ジョブが panic しても実行中の一覧から必ず消す
+                let _cleanup = RunningGuard { running: running.clone(), job };
                 let t0 = std::time::Instant::now();
                 sink(Progress::Started { job, name: name.clone() });
                 let ctx = JobCtx { job, cancel, sink: sink.clone() };
@@ -101,12 +120,15 @@ impl CalcPool {
                     Err(error) => Progress::Failed { job, error },
                 };
                 tracing::info!(job, name = %name, elapsed_ms = t0.elapsed().as_millis() as u64, "計算ジョブ終了");
-                if let Ok(mut m) = running.lock() {
-                    m.remove(&job);
-                }
+                drop(_cleanup);
                 sink(ev);
-            })
-            .map_err(|e| ApiError::internal(format!("計算スレッドを起動できません: {e}")))?;
+            });
+        if let Err(e) = spawned {
+            if let Ok(mut m) = self.running.lock() {
+                m.remove(&job);
+            }
+            return Err(ApiError::internal(format!("計算スレッドを起動できません: {e}")));
+        }
         Ok(job)
     }
 
