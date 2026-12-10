@@ -101,6 +101,10 @@ pub enum TrackError {
     BadLength(f64),
     #[error("ノード {node} の線路がまだつながっています（{count} 本）")]
     NodeInUse { node: NodeId, count: usize },
+    #[error("線路 {seg} の位置 {offset_m} m は端より内側でなければなりません")]
+    BadOffset { seg: SegmentId, offset_m: f64 },
+    #[error("同じ線路どうしは渡り線でつなげません：{0}")]
+    SameSegment(SegmentId),
 }
 
 impl TrackError {
@@ -110,6 +114,8 @@ impl TrackError {
             TrackError::NoSegment(_) => (2, "指定した線路が見つかりません"),
             TrackError::BadLength(_) => (3, "線路の長さが正しくありません"),
             TrackError::NodeInUse { .. } => (4, "線路がつながっている点は削除できません"),
+            TrackError::BadOffset { .. } => (5, "線路の端に近すぎる位置は分割できません"),
+            TrackError::SameSegment(_) => (6, "同じ線路どうしは渡り線でつなげません"),
         };
         DomainError::new(ErrorCode::new("TRK", n), msg).with_detail(self.to_string())
     }
@@ -118,12 +124,12 @@ impl TrackError {
 /// 線路網。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TrackGraph {
-    nodes: BTreeMap<NodeId, Node>,
-    segments: BTreeMap<SegmentId, Segment>,
+    pub(crate) nodes: BTreeMap<NodeId, Node>,
+    pub(crate) segments: BTreeMap<SegmentId, Segment>,
     /// ノード → つながっている線路（順序を固定するため BTreeSet）
-    incident: BTreeMap<NodeId, BTreeSet<SegmentId>>,
-    node_ids: IdGen,
-    seg_ids: IdGen,
+    pub(crate) incident: BTreeMap<NodeId, BTreeSet<SegmentId>>,
+    pub(crate) node_ids: IdGen,
+    pub(crate) seg_ids: IdGen,
 }
 
 impl TrackGraph {

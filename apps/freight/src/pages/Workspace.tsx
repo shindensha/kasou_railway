@@ -5,11 +5,12 @@ import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { ATTRIBUTION, MODES } from "../modes";
 import { api } from "../ipc";
 import { useApp } from "../store";
-import { draftReducer, overlayGeoJson } from "../track/draft";
+import { draftReducer, networkGeoJson, overlayGeoJson } from "../track/draft";
+import { NetworkList } from "../track/NetworkList";
 import { TrackPanel } from "../track/TrackPanel";
 import { ProfilePanel } from "../track/ProfilePanel";
 import { VipList } from "../track/VipList";
-import type { AlignView, ProfileView, VipInput } from "../ipc";
+import type { AlignView, NetView, ProfileView, VipInput } from "../ipc";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -74,11 +75,12 @@ export function Workspace() {
     if (!isTrack || ips.length < 2) {
       setProfile(null);
       setProfileErr(null);
+      setProfileBusy(false);
       return;
     }
     let live = true;
+    setProfileBusy(true);
     const t = setTimeout(() => {
-      setProfileBusy(true);
       api
         .profileCompute({ ips, vips, manual_structures: [], class: lineClass, relaxed })
         .then(
@@ -100,6 +102,47 @@ export function Workspace() {
       clearTimeout(t);
     };
   }, [isTrack, ips, vips, lineClass, relaxed]);
+
+  // 確定した線路網（T-111・T-116）。確定・元に戻す・やり直すのたびに読み直す
+  const [trackCount, setTrackCount] = useState<1 | 2 | 4>(1);
+  const [net, setNet] = useState<NetView | null>(null);
+  const [netRev, setNetRev] = useState(0);
+  const [committing, setCommitting] = useState(false);
+  useEffect(() => {
+    if (!usesMap) return;
+    let live = true;
+    api.networkView().then(
+      (v) => live && setNet(v),
+      (e: ApiError) => live && toast.error(formatApiError(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [usesMap, project, netRev]);
+  const netGeo = useMemo(() => (net ? networkGeoJson(net.segments) : undefined), [net]);
+  const commitBlock = !project
+    ? "プロジェクトを開くと確定できます"
+    : ips.length < 2
+      ? "IP を2つ以上置いてください"
+      : profileBusy || !profile
+        ? "縦断を計算しています"
+        : !profile.can_commit
+          ? "制約違反があるため確定できません"
+          : null;
+  const commit = () => {
+    setCommitting(true);
+    api
+      .networkCommit({ profile: { ips, vips, manual_structures: [], class: lineClass, relaxed }, track_count: trackCount })
+      .then(
+        (r) => {
+          toast.success(`${r.label}をしました`);
+          dispatch({ type: "clear" });
+          setNetRev((n) => n + 1);
+        },
+        (e: ApiError) => toast.error(formatApiError(e)),
+      )
+      .finally(() => setCommitting(false));
+  };
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -125,10 +168,16 @@ export function Workspace() {
           >
             保存
           </button>
-          <button type="button" disabled={!project} onClick={act(async () => toast.info(`元に戻しました：${await api.editUndo()}`))}>
+          <button type="button" disabled={!project} onClick={act(async () => {
+              toast.info(`元に戻しました：${await api.editUndo()}`);
+              setNetRev((n) => n + 1);
+            })}>
             元に戻す
           </button>
-          <button type="button" disabled={!project} onClick={act(async () => toast.info(`やり直しました：${await api.editRedo()}`))}>
+          <button type="button" disabled={!project} onClick={act(async () => {
+              toast.info(`やり直しました：${await api.editRedo()}`);
+              setNetRev((n) => n + 1);
+            })}>
             やり直す
           </button>
         </>
@@ -136,8 +185,19 @@ export function Workspace() {
       right={
         isTrack ? (
           <>
-            <TrackPanel ips={ips} view={view} error={alignErr} dispatch={dispatch} />
+            <TrackPanel
+              ips={ips}
+              view={view}
+              error={alignErr}
+              dispatch={dispatch}
+              trackCount={trackCount}
+              onTrackCount={setTrackCount}
+              commitBlock={commitBlock}
+              committing={committing}
+              onCommit={commit}
+            />
             <VipList view={profile} onChange={setVips} />
+            <NetworkList net={net} />
           </>
         ) : project ? (
           <dl className="kv">
@@ -179,6 +239,7 @@ export function Workspace() {
           attribution={attribution}
           onOpenAttribution={() => void api.openAttributionLink().catch((e: ApiError) => toast.error(formatApiError(e)))}
           overlay={isTrack ? overlay : undefined}
+          network={netGeo}
           onMapClick={isTrack ? (lon, lat) => dispatch({ type: "add", lon, lat }) : undefined}
         />
       ) : (

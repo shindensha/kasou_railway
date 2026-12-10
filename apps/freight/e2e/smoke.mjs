@@ -119,6 +119,11 @@ try {
   const chart = await browser.$('[data-testid="profile-chart"]');
   check(profiled && (await chart.isExisting()), "縦断図と確定の可否が表示される");
   await browser.saveScreenshot(resolve(shots, "08-profile.png"));
+
+  // 確定（T-111）：プロジェクトを開いていないので確定できず、理由が出る
+  const commitBtn = await browser.$("button=確定");
+  const ptxt2 = await panel.getText();
+  check((await commitBtn.isExisting()) && !(await commitBtn.isEnabled()) && ptxt2.includes("プロジェクトを開くと確定できます"), "プロジェクトがなければ確定できず、理由が表示される");
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

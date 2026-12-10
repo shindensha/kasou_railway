@@ -164,7 +164,7 @@ impl Drop for Writer {
     }
 }
 
-fn no_project() -> ApiError {
+pub(crate) fn no_project() -> ApiError {
     ApiError::new(codes::NOT_FOUND, "プロジェクトが開かれていません")
 }
 

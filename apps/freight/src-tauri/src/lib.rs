@@ -143,6 +143,8 @@ pub fn run() {
             commands::map_attribution,
             commands::align_compute,
             commands::profile_compute,
+            commands::network_commit,
+            commands::network_view,
             commands::open_attribution_link,
         ])
         .on_window_event(|w, ev| {

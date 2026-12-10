@@ -246,6 +246,28 @@ pub async fn profile_compute(
     .map_err(|e| ApiError::internal(e.to_string()))?
 }
 
+/// 線形の下書きを線路網に確定する（T-111）。制約を確かめ、元に戻せる操作として記録する。
+#[tauri::command]
+pub async fn network_commit(
+    st: State<'_, AppState>,
+    input: app_service_freight::network::CommitInput,
+) -> ApiResult<app_service_freight::network::CommitResult> {
+    let terrain = st.terrain.clone();
+    let w = st.writer.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let prepared = app_service_freight::network::prepare_commit(&input, terrain.as_ref())?;
+        app_service_freight::network::commit(&w, prepared)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
+/// 確定した線路網（地図と一覧用、T-111・T-116）。
+#[tauri::command]
+pub async fn network_view(st: State<'_, AppState>) -> ApiResult<app_service_freight::network::NetView> {
+    on_writer(&st, app_service_freight::network::current_view).await
+}
+
 /// 地図の出典（MAP-003）。文言とリンク先は Rust 側の定義を使う。
 #[tauri::command]
 pub fn map_attribution(st: State<'_, AppState>) -> rail_terrain::Attribution {
