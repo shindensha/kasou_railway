@@ -25,6 +25,12 @@ pub enum IssueKind {
     SelfLoop,
     /// 同じ2点を結ぶ、同じ形の線路が重なっている
     DuplicateSegment,
+    /// つながっている線路どうしで、共通の軌間がない（T-115）
+    GaugeBreak,
+    /// 非電化の線路にデッドセクションがある（T-115）
+    DeadSectionNotElectrified,
+    /// 電化方式が変わるのに、どちらの線路にもデッドセクションがない（T-115）
+    PowerChangeWithoutDeadSection,
 }
 
 /// 検証で見つかった問題。
@@ -45,6 +51,9 @@ impl Issue {
             IssueKind::BufferStopNotEnd => 105,
             IssueKind::SelfLoop => 106,
             IssueKind::DuplicateSegment => 107,
+            IssueKind::GaugeBreak => 108,
+            IssueKind::DeadSectionNotElectrified => 109,
+            IssueKind::PowerChangeWithoutDeadSection => 110,
         };
         ErrorCode::new("TRK", n)
     }
@@ -62,6 +71,9 @@ impl Issue {
             IssueKind::BufferStopNotEnd => "車止めに2本以上の線路がつながっています",
             IssueKind::SelfLoop => "両端が同じ点の線路があります",
             IssueKind::DuplicateSegment => "同じ2点を結ぶ線路が重なっています",
+            IssueKind::GaugeBreak => "軌間の違う線路がつながっています（どの車両も通り抜けられません）",
+            IssueKind::DeadSectionNotElectrified => "非電化の線路にデッドセクションが設定されています",
+            IssueKind::PowerChangeWithoutDeadSection => "電化方式が変わる境目にデッドセクションがありません",
         }
     }
 
@@ -107,6 +119,35 @@ impl TrackGraph {
                 }
             }
         }
+        // 属性（T-115）：通り抜けられる線路の組ごとに、軌間と電化方式の境目を調べる
+        for s in self.segments() {
+            if s.attrs.dead_section.is_some() && !s.attrs.electrification.is_electrified() {
+                out.push(issue(IssueKind::DeadSectionNotElectrified, vec![], vec![s.id]));
+            }
+        }
+        for node in self.nodes() {
+            for (s1, s2) in self.through_pairs(node.id) {
+                let (Some(x), Some(y)) = (self.segment(s1), self.segment(s2)) else {
+                    continue;
+                };
+                if !x.attrs.gauges.intersects(y.attrs.gauges) {
+                    out.push(issue(IssueKind::GaugeBreak, vec![node.id], vec![s1, s2]));
+                }
+                let (ex, ey) = (x.attrs.electrification, y.attrs.electrification);
+                if ex.is_electrified()
+                    && ey.is_electrified()
+                    && ex != ey
+                    && x.attrs.dead_section.is_none()
+                    && y.attrs.dead_section.is_none()
+                {
+                    out.push(issue(
+                        IssueKind::PowerChangeWithoutDeadSection,
+                        vec![node.id],
+                        vec![s1, s2],
+                    ));
+                }
+            }
+        }
         // 重複：同じ2点を結び、形も同じ線路。行き違い設備（本線と副本線）やループ線のように
         // 同じ2点を別の経路で結ぶのは正常なので、形で区別する。平面線形（T-105）ができるまでは実長で近似する。
         let mut pairs: BTreeMap<(NodeId, NodeId), Vec<(SegmentId, f64)>> = BTreeMap::new();
@@ -128,6 +169,37 @@ impl TrackGraph {
         }
         out.sort_by(|x, y| (&x.kind, &x.nodes, &x.segments).cmp(&(&y.kind, &y.nodes, &y.segments)));
         out
+    }
+}
+
+impl TrackGraph {
+    /// ノードで列車が通り抜けられる線路の組（小さい ID が先、重複なし）。
+    fn through_pairs(&self, n: NodeId) -> Vec<(SegmentId, SegmentId)> {
+        let Some(node) = self.node(n) else {
+            return vec![];
+        };
+        let mut v: Vec<(SegmentId, SegmentId)> = match &node.kind {
+            NodeKind::BufferStop => vec![],
+            NodeKind::Plain => {
+                let segs = self.segments_at(n);
+                let mut p = Vec::new();
+                for (i, a) in segs.iter().enumerate() {
+                    for b in segs.iter().skip(i + 1) {
+                        p.push((*a, *b));
+                    }
+                }
+                p
+            }
+            NodeKind::Switch(legs) => legs
+                .branches
+                .iter()
+                .map(|b| (legs.toe.min(*b), legs.toe.max(*b)))
+                .collect(),
+        };
+        v.sort();
+        v.dedup();
+        v.retain(|(a, b)| a != b);
+        v
     }
 }
 

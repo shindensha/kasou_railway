@@ -6,8 +6,11 @@
 //! - [`calc`]：重い計算を別スレッドで実行し、進捗を通知、中断できる（T-007）
 //! - [`api`]：UI に返すエラー `ApiError{code, message_ja, detail, entity_ids}`（NFR-006）
 //!
+//! - [`align`]：線形の下書きの計算（地図上の線形エディタ用、T-105）
+//!
 //! trace: T-007, FT-008
 
+pub mod align;
 pub mod api;
 pub mod calc;
 pub mod writer;

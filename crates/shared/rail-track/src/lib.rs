@@ -7,13 +7,19 @@
 //! - 到達可能性：分岐器は「先端（toe）から入れば定位・反位のどちらへも、定位・反位から入れば先端へ」だけ通れる
 //! - グラフ検証：孤立端点・分岐器の脚の欠落・自己ループ・重複セグメントなど
 //!
-//! 平面線形・縦断線形・属性（T-105 以降）はこの上に足す。決定論のため、集合はすべて BTreeMap/BTreeSet。
+//! - 属性（T-115）：軌間・電化方式・デッドセクション・三線軌条。[`TrackGraph::route_for`] は車両に合わない線路を除外する
 //!
-//! trace: T-104
+//! 平面線形・縦断線形（T-105 以降）はこの上に足す。決定論のため、集合はすべて BTreeMap/BTreeSet。
+//!
+//! trace: T-104, T-115
 
+mod attrs;
 mod graph;
 mod validate;
 
+pub use attrs::{
+    AcHz, DeadSection, Electrification, Gauge, GaugeSet, Incompat, TrackAttrs, TrackClass, VehicleCompat,
+};
 pub use graph::{Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph, Travel};
 pub use validate::{Issue, IssueKind};
 

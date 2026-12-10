@@ -141,6 +141,7 @@ pub fn run() {
             commands::log_frontend,
             commands::open_log_dir,
             commands::map_attribution,
+            commands::align_compute,
             commands::open_attribution_link,
         ])
         .on_window_event(|w, ev| {

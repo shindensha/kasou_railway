@@ -88,6 +88,24 @@ try {
   await browser.pause(2000);
   check((await attr.getText()).includes("出典：国土地理院"), "レイヤを切り替えても出典が表示される");
   await browser.saveScreenshot(resolve(shots, "06-map-std.png"));
+
+  // 線形の下書き（T-105）：地図を3回クリックすると、線形が計算されて一覧に出る
+  const canvas = await browser.$(".maplibregl-canvas");
+  for (const [x, y] of [
+    [-300, 60],
+    [0, 60],
+    [220, -120],
+  ]) {
+    await canvas.click({ x, y });
+    await browser.pause(300);
+  }
+  const panel = await browser.$('[aria-label="線形の下書き"]');
+  const computed = await browser
+    .waitUntil(async () => (await panel.getText()).includes("延長"), { timeout: 10000 })
+    .then(() => true, () => false);
+  const ptxt = await panel.getText();
+  check(computed && ptxt.includes("起点") && ptxt.includes("終点") && /°/.test(ptxt), "地図のクリックで IP を置くと線形が計算される");
+  await browser.saveScreenshot(resolve(shots, "07-align-draft.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

@@ -5,6 +5,7 @@ members = [
   "crates/shared/rail-store",
   "crates/shared/rail-net",
   "crates/shared/rail-opt",
+  "crates/shared/rail-geo",
   "crates/shared/rail-terrain",
   "crates/shared/rail-track",
   "crates/shared/rail-app-support",
@@ -26,6 +27,7 @@ rail-core = { path = "crates/shared/rail-core" }
 rail-store = { path = "crates/shared/rail-store" }
 rail-net = { path = "crates/shared/rail-net" }
 rail-opt = { path = "crates/shared/rail-opt" }
+rail-geo = { path = "crates/shared/rail-geo" }
 rail-terrain = { path = "crates/shared/rail-terrain" }
 rail-track = { path = "crates/shared/rail-track" }
 rail-app-support = { path = "crates/shared/rail-app-support" }

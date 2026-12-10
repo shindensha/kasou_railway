@@ -1,9 +1,21 @@
 // 地図表示（MapLibre、T-103）。出典は常に表示し、隠せないようにする（MAP-003）。
-// trace: T-103
+// 線路モードでは線形の下書き（T-105）を重ねて描き、クリックした位置を知らせる。
+// trace: T-103, T-105
 import { useEffect, useRef, useState } from "react";
-import { AttributionControl, Map as MlMap, NavigationControl, ScaleControl } from "maplibre-gl";
-import type { StyleSpecification } from "maplibre-gl";
+import { AttributionControl, Map as MlMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import type { GeoJSONSource, StyleSpecification } from "maplibre-gl";
+import type { overlayGeoJson } from "../track/draft";
 import "maplibre-gl/dist/maplibre-gl.css";
+// MapLibre 6 は自分の URL（http/https のときだけ）から作業スレッド（Web Worker）の場所を推測する。
+// Tauri のページ（tauri://・http://tauri.localhost）では見つからず、GeoJSON（線形の重ね描き）が描かれないため、
+// 同梱した作業スレッドのファイルを明示する。
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+
+try {
+  setWorkerUrl(workerUrl);
+} catch {
+  // テスト環境（maplibre-gl を差し替えたとき）は何もしない
+}
 import { DEFAULT_LAYER, JAPAN_BOUNDS, JAPAN_VIEW, LAYERS, gsiBase, isWindowsUA, tileTemplate, type LayerDef } from "./layers";
 
 export interface MapViewProps {
@@ -13,6 +25,49 @@ export interface MapViewProps {
   onOpenAttribution: () => void;
   /** テスト用：地図本体（WebGL）を作らない */
   headless?: boolean;
+  /** 重ねて描く線形の下書き */
+  overlay?: Overlay;
+  /** 地図をクリックしたとき（経度・緯度） */
+  onMapClick?: (lon: number, lat: number) => void;
+}
+
+export type Overlay = ReturnType<typeof overlayGeoJson>;
+
+const OVERLAY_IDS = ["tangents", "line", "ips"] as const;
+
+function addOverlayLayers(m: MlMap) {
+  const empty = { type: "FeatureCollection" as const, features: [] };
+  for (const id of OVERLAY_IDS) m.addSource(`ov-${id}`, { type: "geojson", data: empty });
+  m.addLayer({
+    id: "ov-tangents",
+    type: "line",
+    source: "ov-tangents",
+    paint: { "line-color": "#6b7785", "line-width": 1, "line-dasharray": [3, 3] },
+  });
+  m.addLayer({
+    id: "ov-line",
+    type: "line",
+    source: "ov-line",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#c0392b", "line-width": 3 },
+  });
+  m.addLayer({
+    id: "ov-ips",
+    type: "circle",
+    source: "ov-ips",
+    paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#1f4e79", "circle-stroke-width": 2 },
+  });
+}
+
+function setOverlay(m: MlMap, ov: Overlay | undefined) {
+  for (const id of OVERLAY_IDS) {
+    const src = m.getSource(`ov-${id}`) as GeoJSONSource | undefined;
+    src?.setData(ov ? ov[id] : { type: "FeatureCollection", features: [] });
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 export function buildStyle(base: string, attribution: string): StyleSpecification {
@@ -26,7 +81,7 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
       minzoom: l.minzoom,
       maxzoom: l.maxzoom,
       // 出典は全レイヤ同じ文言（地図表示中は常に表示）
-      attribution: `<a href="#" data-kr-attribution="1">${attribution}</a>`,
+      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>`,
     };
     layers.push({
       id: `base-${l.id}`,
@@ -38,9 +93,13 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
   return { version: 8, sources, layers };
 }
 
-export function MapView({ attribution, onOpenAttribution, headless }: MapViewProps) {
+export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
+  const [ready, setReady] = useState(false);
+  // 地図を作り直さずに最新の値を使うため ref に置く
+  const clickRef = useRef(onMapClick);
+  clickRef.current = onMapClick;
   const [layer, setLayer] = useState<LayerDef["id"]>(DEFAULT_LAYER);
   const [zoom, setZoom] = useState(JAPAN_VIEW.zoom);
   const [failed, setFailed] = useState<string | null>(null);
@@ -69,8 +128,17 @@ export function MapView({ attribution, onOpenAttribution, headless }: MapViewPro
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
     m.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
     m.on("zoomend", () => setZoom(m.getZoom()));
+    // タイルが届かなくても（通信できない環境など）重ね描きできるよう、スタイルの読み込みだけを待つ
+    const onStyle = () => {
+      if (!m.getSource("ov-line")) addOverlayLayers(m);
+      setReady(true);
+    };
+    if (m.isStyleLoaded()) onStyle();
+    else m.once("style.load", onStyle);
+    m.on("click", (ev) => clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat));
     map.current = m;
     return () => {
+      setReady(false);
       m.remove();
       map.current = null;
     };
@@ -82,9 +150,23 @@ export function MapView({ attribution, onOpenAttribution, headless }: MapViewPro
     const apply = () => {
       for (const l of LAYERS) m.setLayoutProperty(`base-${l.id}`, "visibility", l.id === layer ? "visible" : "none");
     };
-    if (m.isStyleLoaded()) apply();
-    else m.once("load", apply);
+    if (m.isStyleLoaded()) {
+      apply();
+      return;
+    }
+    m.once("load", apply);
+    return () => {
+      m.off("load", apply);
+    };
   }, [layer]);
+
+  useEffect(() => {
+    if (ready && map.current) setOverlay(map.current, overlay);
+  }, [ready, overlay]);
+
+  useEffect(() => {
+    if (ready && map.current) map.current.getCanvas().style.cursor = onMapClick ? "crosshair" : "";
+  }, [ready, onMapClick]);
 
   // 出典リンクはアプリ内で開かず、Rust 経由で既定のブラウザに渡す
   const onClick = (e: React.MouseEvent) => {

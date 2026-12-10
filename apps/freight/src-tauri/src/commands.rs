@@ -222,6 +222,16 @@ pub fn open_log_dir(app: tauri::AppHandle, st: State<'_, AppState>) -> ApiResult
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// 線形の下書きを計算する（T-105）。保存はしない。
+#[tauri::command]
+pub async fn align_compute(
+    ips: Vec<app_service_freight::align::IpInput>,
+) -> ApiResult<app_service_freight::align::AlignView> {
+    tauri::async_runtime::spawn_blocking(move || app_service_freight::align::compute(&ips))
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
 /// 地図の出典（MAP-003）。文言とリンク先は Rust 側の定義を使う。
 #[tauri::command]
 pub fn map_attribution(st: State<'_, AppState>) -> rail_terrain::Attribution {

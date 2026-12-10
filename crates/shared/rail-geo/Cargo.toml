@@ -1,0 +1,19 @@
+[package]
+name = "rail-geo"
+description = "共有コア：線形（局所平面 ENU、平面線形：直線・円曲線・クロソイド、半径の自動計算）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

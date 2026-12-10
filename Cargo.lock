@@ -104,6 +104,7 @@ dependencies = [
  "crossbeam-channel",
  "freight-world",
  "rail-core",
+ "rail-geo",
  "rail-net",
  "rail-store",
  "rand_core 0.9.5",
@@ -3179,6 +3180,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rail-geo"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rail-core",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rail-net"
 version = "0.1.0"
 dependencies = [
@@ -3235,6 +3246,7 @@ dependencies = [
  "proptest",
  "rail-core",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
