@@ -232,6 +232,20 @@ pub async fn align_compute(
         .map_err(|e| ApiError::internal(e.to_string()))?
 }
 
+/// 縦断・制約・構造物・制限速度の下書きを計算する（T-106〜T-110）。地表の標高は国土地理院から取る。
+#[tauri::command]
+pub async fn profile_compute(
+    st: State<'_, AppState>,
+    input: app_service_freight::profile::ProfileInput,
+) -> ApiResult<app_service_freight::profile::ProfileView> {
+    let terrain = st.terrain.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app_service_freight::profile::compute(&input, terrain.as_ref())
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
 /// 地図の出典（MAP-003）。文言とリンク先は Rust 側の定義を使う。
 #[tauri::command]
 pub fn map_attribution(st: State<'_, AppState>) -> rail_terrain::Attribution {

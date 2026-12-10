@@ -12,6 +12,7 @@ rail-core.workspace = true
 rail-store.workspace = true
 rail-net.workspace = true
 rail-geo.workspace = true
+rail-terrain.workspace = true
 freight-world.workspace = true
 serde.workspace = true
 serde_json.workspace = true

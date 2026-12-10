@@ -7,7 +7,7 @@
 use crate::api::{ApiError, ApiResult};
 use rail_core::geo::LonLat;
 use rail_core::ErrorCode;
-use rail_geo::{AlignSpec, HorizontalAlignment, IntersectionPoint, RadiusMode, Transition};
+use rail_geo::{AlignSpec, HorizontalAlignment, IntersectionPoint, RadiusMode, Solved, Transition};
 use serde::{Deserialize, Serialize};
 
 /// 起点からこれより遠い IP があれば注意を出す [m]
@@ -57,8 +57,8 @@ pub struct AlignView {
     pub line: Vec<[f64; 2]>,
 }
 
-/// 線形の下書きを計算する（在来線・本線の規格）。
-pub fn compute(ips: &[IpInput]) -> ApiResult<AlignView> {
+/// IP の並びから平面線形を解く（在来線・本線の規格）。
+pub fn solve(ips: &[IpInput]) -> ApiResult<Solved> {
     if ips.len() > 500 {
         return Err(ApiError::new(
             ErrorCode::new("TRK", 201),
@@ -92,9 +92,14 @@ pub fn compute(ips: &[IpInput]) -> ApiResult<AlignView> {
             },
         })
         .collect();
-    let solved = HorizontalAlignment::new(points)
+    HorizontalAlignment::new(points)
         .solve(&spec)
-        .map_err(|e| ApiError::new(ErrorCode::new("TRK", 202), e.to_string()))?;
+        .map_err(|e| ApiError::new(ErrorCode::new("TRK", 202), e.to_string()))
+}
+
+/// 線形の下書きを計算する（在来線・本線の規格）。
+pub fn compute(ips: &[IpInput]) -> ApiResult<AlignView> {
+    let solved = solve(ips)?;
     let round = |v: f64, d: f64| (v * d).round() / d;
     let mut issues: Vec<IssueView> = solved
         .issues

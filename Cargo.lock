@@ -107,6 +107,7 @@ dependencies = [
  "rail-geo",
  "rail-net",
  "rail-store",
+ "rail-terrain",
  "rand_core 0.9.5",
  "serde",
  "serde_json",
@@ -3186,6 +3187,7 @@ dependencies = [
  "proptest",
  "rail-core",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

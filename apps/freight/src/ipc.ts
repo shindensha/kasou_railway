@@ -71,6 +71,34 @@ export interface AlignView {
   line: [number, number][];
 }
 
+export interface VipInput {
+  s_m: number;
+  z_m: number;
+  rv_m: number | null;
+}
+
+export interface ProfileInput {
+  ips: AlignIpInput[];
+  vips: VipInput[] | null;
+  manual_structures: { kind: string; from_m: number; to_m: number }[];
+  class: "main" | "submain" | "siding";
+  relaxed: boolean;
+}
+
+export interface ProfileView {
+  total_len_m: number;
+  ground_available: boolean;
+  ground: [number, number | null][];
+  vips: VipInput[];
+  rail: [number, number][];
+  grades: { from_m: number; to_m: number; permil: number }[];
+  structures: { kind: string; label: string; from_m: number; to_m: number; manual: boolean }[];
+  speed: { from_m: number; to_m: number; v_kmh: number; reason: string }[];
+  violations: { error: boolean; from_m: number; to_m: number; message: string }[];
+  can_commit: boolean;
+  notes: string[];
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -93,4 +121,5 @@ export const api = {
   mapAttribution: () => call<MapAttribution>(inv, "map_attribution"),
   openAttributionLink: () => call<void>(inv, "open_attribution_link"),
   alignCompute: (ips: AlignIpInput[]) => call<AlignView>(inv, "align_compute", { ips }),
+  profileCompute: (input: ProfileInput) => call<ProfileView>(inv, "profile_compute", { input }),
 };
