@@ -20,7 +20,7 @@ function NumInput({ value, label, allowEmpty, onCommit }: { value: number | null
     const t = text.trim().replace(/[０-９．－]/g, (c) => (c === "－" ? "-" : String.fromCharCode(c.charCodeAt(0) - 0xfee0)));
     if (t === "" && allowEmpty) {
       setBad(false);
-      onCommit(null);
+      if (value !== null) onCommit(null);
       return;
     }
     const n = Number(t);

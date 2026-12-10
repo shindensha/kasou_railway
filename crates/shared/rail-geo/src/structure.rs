@@ -153,25 +153,36 @@ fn merge(runs: Vec<StructureSpan>) -> Vec<StructureSpan> {
     out
 }
 
-/// 最低区間長より短い区分を、長い方の隣に吸収する（橋梁・手動の区間は吸収しない）。
+/// 最低区間長より短い区分を、長い方の隣（自動区間）に吸収する（橋梁・手動の区間は吸収しない）。
 fn absorb_short(runs: &mut Vec<StructureSpan>, min_run: f64) {
     loop {
         let cand = runs
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                r.len() < min_run && r.kind != StructureKind::Bridge && !r.manual && runs.len() > 1
+            .filter(|&(i, r)| {
+                if !(r.len() < min_run && r.kind != StructureKind::Bridge && !r.manual) {
+                    return false;
+                }
+                let p_auto = i > 0 && !runs[i - 1].manual;
+                let n_auto = i + 1 < runs.len() && !runs[i + 1].manual;
+                p_auto || n_auto
             })
             .min_by(|a, b| a.1.len().total_cmp(&b.1.len()))
             .map(|(i, _)| i);
         let Some(i) = cand else { return };
-        let prev = i.checked_sub(1).map(|j| runs[j]);
-        let next = runs.get(i + 1).copied();
+        let prev = if i > 0 && !runs[i - 1].manual {
+            Some(runs[i - 1])
+        } else {
+            None
+        };
+        let next = if i + 1 < runs.len() && !runs[i + 1].manual {
+            Some(runs[i + 1])
+        } else {
+            None
+        };
         let into = match (prev, next) {
             (Some(p), Some(n)) => {
-                if p.manual && !n.manual {
-                    n.kind
-                } else if n.manual && !p.manual || p.len() >= n.len() {
+                if p.len() >= n.len() {
                     p.kind
                 } else {
                     n.kind
@@ -181,8 +192,12 @@ fn absorb_short(runs: &mut Vec<StructureSpan>, min_run: f64) {
             (None, Some(n)) => n.kind,
             (None, None) => return,
         };
+        let before = runs.len();
         runs[i].kind = into;
         *runs = merge(std::mem::take(runs));
+        if runs.len() >= before {
+            return;
+        }
     }
 }
 
@@ -412,5 +427,32 @@ mod tests {
         // 地下 −15m から地平へ 25‰ で上げると 600m（§4.3 の例）
         assert!((ramp_length(-15.0, 0.025) - 600.0).abs() < 1e-9);
         assert!(ramp_length(1.0, 0.0).is_infinite());
+    }
+
+    #[test]
+    fn absorb_short_stops_between_manual_spans() {
+        let mut runs = vec![
+            StructureSpan {
+                kind: Viaduct,
+                from_m: 0.0,
+                to_m: 100.0,
+                manual: true,
+            },
+            StructureSpan {
+                kind: AtGrade,
+                from_m: 100.0,
+                to_m: 120.0,
+                manual: false,
+            },
+            StructureSpan {
+                kind: Tunnel,
+                from_m: 120.0,
+                to_m: 220.0,
+                manual: true,
+            },
+        ];
+        absorb_short(&mut runs, 60.0);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[1].kind, AtGrade);
     }
 }
