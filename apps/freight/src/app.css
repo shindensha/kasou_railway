@@ -46,3 +46,6 @@ input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr
 .kr-viol-err { fill: rgba(192, 57, 43, .15); }
 .kr-viol-warn { fill: rgba(154, 98, 0, .10); }
 .kr-speed { fill: #eef3f8; stroke: #c8d3de; stroke-width: .5; }
+.kr-cross-ok line, .kr-cross-ng line { stroke-width: 1.5; stroke-dasharray: 2 2; }
+.kr-cross-ok line { stroke: #2e7d32; } .kr-cross-ok rect { fill: #2e7d32; }
+.kr-cross-ng line { stroke: #c0392b; } .kr-cross-ng rect { fill: #c0392b; }

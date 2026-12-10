@@ -9,8 +9,11 @@
 
 use crate::align::{solve, IpInput};
 use crate::api::{ApiError, ApiResult};
+use crate::network::Network;
 use rail_core::ErrorCode;
 use rail_geo::constraints::{validate, LineClass, TrackStandard};
+use rail_geo::cost::{estimate, CostInput, UnitCosts};
+use rail_geo::crossing::{check_crossings, ClearanceSpec};
 use rail_geo::speed::{speed_profile, SpeedReason, SpeedSpec};
 use rail_geo::structure::{apply_manual, classify, ramp_length, StructureKind, StructureSpan, StructureSpec};
 use rail_geo::vertical::{sample_ground, GroundSample, VerticalIp, VerticalProfile, VerticalSpec};
@@ -38,6 +41,16 @@ pub struct ProfileInput {
     /// 制約無視モード
     #[serde(default)]
     pub relaxed: bool,
+    /// 線数（建設費の計算に使う）
+    #[serde(default = "one")]
+    pub track_count: u8,
+    /// 建設費モード（プロジェクト設定）
+    #[serde(default)]
+    pub cost_mode: bool,
+}
+
+fn one() -> u8 {
+    1
 }
 
 fn main() -> String {
@@ -109,6 +122,29 @@ pub struct ProfileView {
     pub can_commit: bool,
     /// 画面に出す注意（標高が取れない、など）
     pub notes: Vec<String>,
+    /// 確定した線路との交差（T-109）
+    pub crossings: Vec<CrossingView>,
+    /// 建設費（建設費モードのときだけ、T-114）
+    pub cost: Option<CostView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CrossingView {
+    pub s_m: f64,
+    /// 相手の線路
+    pub segment: i64,
+    pub z_self: f64,
+    pub z_other: f64,
+    pub dz: f64,
+    pub required: f64,
+    pub ok: bool,
+    pub above: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CostView {
+    pub items: Vec<rail_geo::cost::CostItem>,
+    pub total: f64,
 }
 
 fn class_of(s: &str) -> ApiResult<LineClass> {
@@ -162,8 +198,17 @@ fn reason_ja(r: SpeedReason) -> String {
     }
 }
 
-/// 縦断の下書きを計算する。
+/// 縦断の下書きを計算する（確定した線路との交差は見ない）。
 pub fn compute(input: &ProfileInput, terrain: &dyn TerrainProvider) -> ApiResult<ProfileView> {
+    compute_with(input, terrain, &Network::default())
+}
+
+/// 縦断の下書きを計算し、確定した線路網 `net` との立体交差も調べる。
+pub fn compute_with(
+    input: &ProfileInput,
+    terrain: &dyn TerrainProvider,
+    net: &Network,
+) -> ApiResult<ProfileView> {
     let class = class_of(&input.class)?;
     let h = solve(&input.ips)?;
     if h.total_len > MAX_LEN_M {
@@ -268,6 +313,56 @@ pub fn compute(input: &ProfileInput, terrain: &dyn TerrainProvider) -> ApiResult
         to_m: 0.0,
         message: i.message_ja(),
     }));
+    // 立体交差（T-109）：確定した線路と交わる所で、施工基面の差が必要離隔に足りるか
+    let mut crossings = Vec::new();
+    if shape_ok {
+        let draft = crate::network::trace_of(&h);
+        let electrified = rail_track::TrackAttrs::default().electrification.is_electrified();
+        for other in crate::network::committed_traces(net, &h.enu) {
+            let checks = check_crossings(
+                &draft,
+                &other.trace,
+                |s| profile.z_at(s),
+                |s| other.profile.z_at(s),
+                electrified,
+                other.electrified,
+                &ClearanceSpec::default(),
+            );
+            for c in checks {
+                if !c.ok {
+                    let fix = c.fix_z_a.map(|z| {
+                        format!(
+                            "この位置の施工基面を {z:.1}m {}にすると交差できます",
+                            if c.a_above { "以上" } else { "以下" }
+                        )
+                    });
+                    violations.push(ViolationView {
+                        error: true,
+                        from_m: (c.at.s_a - 5.0).max(0.0),
+                        to_m: c.at.s_a + 5.0,
+                        message: format!(
+                            "{:.0}m：線路 {} との立体交差の離隔 {:.1}m が必要な {:.1}m に足りません。{}",
+                            c.at.s_a,
+                            other.id.raw(),
+                            c.dz,
+                            c.required,
+                            fix.unwrap_or_default()
+                        ),
+                    });
+                }
+                crossings.push(CrossingView {
+                    s_m: c.at.s_a,
+                    segment: other.id.raw(),
+                    z_self: c.z_a,
+                    z_other: c.z_b,
+                    dz: c.dz,
+                    required: c.required,
+                    ok: c.ok,
+                    above: c.a_above,
+                });
+            }
+        }
+    }
     let can_commit = input.relaxed || !violations.iter().any(|v| v.error);
 
     let manual: Vec<StructureSpan> = input
@@ -299,6 +394,24 @@ pub fn compute(input: &ProfileInput, terrain: &dyn TerrainProvider) -> ApiResult
             ramp_length(10.0, max_grade)
         ));
     }
+
+    let cost = input.cost_mode.then(|| {
+        let c = estimate(
+            &CostInput {
+                structures: &structures,
+                profile: (ground_available && shape_ok).then_some(&profile),
+                track_count: input.track_count,
+                track_spacing_m: rail_geo::offset::TRACK_SPACING_M,
+                electrified: rail_track::TrackAttrs::default().electrification.is_electrified(),
+                switches: 0,
+            },
+            &UnitCosts::default(),
+        );
+        CostView {
+            items: c.items,
+            total: (c.total * 100.0).round() / 100.0,
+        }
+    });
 
     let speed = speed_profile(
         &h,
@@ -371,6 +484,8 @@ pub fn compute(input: &ProfileInput, terrain: &dyn TerrainProvider) -> ApiResult
         violations,
         can_commit,
         notes,
+        crossings,
+        cost,
     })
 }
 
@@ -446,6 +561,8 @@ mod tests {
             manual_structures: vec![],
             class: "main".into(),
             relaxed: false,
+            track_count: 1,
+            cost_mode: false,
         }
     }
 

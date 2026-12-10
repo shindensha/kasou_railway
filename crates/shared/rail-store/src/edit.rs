@@ -213,3 +213,53 @@ pub fn row(v: Json) -> Map<String, Json> {
         _ => Map::new(),
     }
 }
+
+/// プロジェクト設定（`settings` 表、値は JSON）を変える。`value` が None なら消す。元に戻せる。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetSetting {
+    pub key: String,
+    pub value: Option<Json>,
+    pub label: String,
+}
+
+impl Command<Store> for SetSetting {
+    fn kind(&self) -> &'static str {
+        "store.set_setting"
+    }
+    fn label_ja(&self) -> String {
+        self.label.clone()
+    }
+    fn apply(&self, s: &mut Store) -> Result<BoxedCommand<Store>, DomainError> {
+        let old = get_setting(s, &self.key)?;
+        let tx = s.conn_mut().transaction().map_err(err)?;
+        match &self.value {
+            Some(v) => tx
+                .execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    rusqlite::params![self.key, v.to_string()],
+                )
+                .map_err(err)?,
+            None => tx.execute("DELETE FROM settings WHERE key = ?1", [&self.key]).map_err(err)?,
+        };
+        tx.commit().map_err(err)?;
+        Ok(Box::new(SetSetting {
+            key: self.key.clone(),
+            value: old,
+            label: self.label.clone(),
+        }))
+    }
+    fn serialize(&self) -> Json {
+        serde_json::json!({"kind": "store.set_setting", "key": self.key, "value": self.value, "label": self.label})
+    }
+}
+
+/// プロジェクト設定を読む（なければ None）。
+pub fn get_setting(s: &Store, key: &str) -> Result<Option<Json>, DomainError> {
+    use rusqlite::OptionalExtension;
+    let v: Option<String> = s
+        .conn()
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    v.map(|t| serde_json::from_str(&t).map_err(err)).transpose()
+}

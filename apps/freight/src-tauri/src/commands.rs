@@ -239,8 +239,10 @@ pub async fn profile_compute(
     input: app_service_freight::profile::ProfileInput,
 ) -> ApiResult<app_service_freight::profile::ProfileView> {
     let terrain = st.terrain.clone();
+    let w = st.writer.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        app_service_freight::profile::compute(&input, terrain.as_ref())
+        let net = app_service_freight::network::current(&w)?;
+        app_service_freight::profile::compute_with(&input, terrain.as_ref(), &net)
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?
@@ -255,11 +257,24 @@ pub async fn network_commit(
     let terrain = st.terrain.clone();
     let w = st.writer.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let prepared = app_service_freight::network::prepare_commit(&input, terrain.as_ref())?;
+        let net = app_service_freight::network::current(&w)?;
+        let prepared = app_service_freight::network::prepare_commit(&input, terrain.as_ref(), &net)?;
         app_service_freight::network::commit(&w, prepared)
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
+/// 建設費モード（T-114）。
+#[tauri::command]
+pub async fn cost_mode_get(st: State<'_, AppState>) -> ApiResult<bool> {
+    on_writer(&st, app_service_freight::network::cost_mode).await
+}
+
+/// 建設費モードを変える（元に戻せる）。
+#[tauri::command]
+pub async fn cost_mode_set(st: State<'_, AppState>, on: bool) -> ApiResult<()> {
+    on_writer(&st, move |w| app_service_freight::network::set_cost_mode(w, on)).await
 }
 
 /// 確定した線路網（地図と一覧用、T-111・T-116）。
