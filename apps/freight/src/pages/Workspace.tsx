@@ -75,11 +75,12 @@ export function Workspace() {
     if (!isTrack || ips.length < 2) {
       setProfile(null);
       setProfileErr(null);
+      setProfileBusy(false);
       return;
     }
     let live = true;
+    setProfileBusy(true);
     const t = setTimeout(() => {
-      setProfileBusy(true);
       api
         .profileCompute({ ips, vips, manual_structures: [], class: lineClass, relaxed })
         .then(

@@ -540,12 +540,22 @@ pub fn commit_changes(conn: &Connection, input: &CommitInput) -> ApiResult<(RowE
                     }))),
                 });
             }
+            let scale = if center.total_len > 0.0 {
+                parent.total_len / center.total_len
+            } else {
+                1.0
+            };
             for (i, v) in vips.iter().enumerate() {
+                let s_m = if (v.s_m - center.total_len).abs() < 1e-6 {
+                    parent.total_len
+                } else {
+                    v.s_m * scale
+                };
                 changes.push(RowChange {
                     table: "v_ip",
                     key: vec![("segment_id", sid), ("seq", i as i64)],
                     row: Some(row(
-                        json!({"segment_id": sid, "seq": i, "s_m": v.s_m, "z_m": v.z_m, "rv_m": v.rv_m}),
+                        json!({"segment_id": sid, "seq": i, "s_m": s_m, "z_m": v.z_m, "rv_m": v.rv_m}),
                     )),
                 });
             }
@@ -753,7 +763,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let mut s = store(&dir);
         let mut h: History<Store> = History::default();
-        let (edit, res) = commit_changes(s.conn(), &input(2)).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut inp = input(2);
+        let center = solve(&inp.profile.ips).unwrap_or_else(|e| panic!("{e:?}"));
+        if let Some(vips) = inp.profile.vips.as_mut() {
+            vips[1].s_m = center.total_len;
+        }
+        let (edit, res) = commit_changes(s.conn(), &inp).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(res.label.contains("複線"));
         h.execute(&mut s, Box::new(edit))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -775,6 +790,9 @@ mod tests {
                 .unwrap_or(0.0)
         };
         assert!(len(res.segments[0]) < len(res.segments[1]));
+        // 親線の v_ip は親線の延長に合わせて保存される
+        let parent_vips = &net.geom[&SegmentId::new(res.segments[0])].vips;
+        assert_eq!(parent_vips.last().map(|v| v.s_m), Some(len(res.segments[0])));
         // 路線とキロ程
         let v = view(&net);
         assert_eq!(v.lines.len(), 1);
