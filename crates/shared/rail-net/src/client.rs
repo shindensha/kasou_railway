@@ -103,7 +103,7 @@ impl Transport for UreqTransport {
         let body = if status == 200 {
             resp.body_mut()
                 .with_config()
-                .limit(max_bytes)
+                .limit(max_bytes.saturating_add(1))
                 .read_to_vec()
                 .map_err(|e| e.to_string())?
         } else {
@@ -238,7 +238,7 @@ impl NetClient {
             match self.transport.get(&url, self.cfg.max_bytes) {
                 Ok(r) => match r.status {
                     200 => {
-                        if r.body.len() as u64 >= self.cfg.max_bytes {
+                        if r.body.len() as u64 > self.cfg.max_bytes {
                             return Err(FetchError::TooLarge);
                         }
                         return Ok(Fetched::Ok {
@@ -466,5 +466,20 @@ mod tests {
             r.wait_turn();
         }
         assert!(t0.elapsed() >= Duration::from_millis(900), "6件目以降は1秒待つ");
+    }
+
+    #[test]
+    fn respects_max_bytes_limit() {
+        let f = Fake::default();
+        f.on(A, vec![ok(&[0u8; 16])]);
+        f.on(B, vec![ok(&[0u8; 17])]);
+        let cfg = ClientConfig {
+            max_bytes: 16,
+            backoff_base: Duration::from_millis(1),
+            ..Default::default()
+        };
+        let c = NetClient::with_transport(NetPolicy::gsi_only(), Box::new(f), cfg);
+        assert!(matches!(c.get(A), Ok(Fetched::Ok { ref body, .. }) if body.len() == 16));
+        assert!(matches!(c.get(B), Err(FetchError::TooLarge)));
     }
 }

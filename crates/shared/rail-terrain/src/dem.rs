@@ -48,6 +48,9 @@ pub struct DemTile {
 
 impl DemTile {
     pub fn get(&self, i: u32, j: u32) -> Option<f64> {
+        if i >= TILE_PX || j >= TILE_PX {
+            return None;
+        }
         let v = *self.data.get((j * TILE_PX + i) as usize)?;
         if v.is_nan() {
             None
@@ -78,6 +81,13 @@ impl DemTile {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().map_err(|e| TerrainError::Decode(e.to_string()))?;
+        let header = reader.info();
+        if header.width != TILE_PX || header.height != TILE_PX {
+            return Err(TerrainError::Decode(format!(
+                "画像の大きさが {}×{} です",
+                header.width, header.height
+            )));
+        }
         let size = reader
             .output_buffer_size()
             .ok_or_else(|| TerrainError::Decode("画像が大きすぎます".into()))?;
@@ -176,6 +186,21 @@ mod tests {
         assert!((t.get(10, 20).unwrap_or(0.0) - 10.20).abs() < 1e-4);
         assert!((t.get(255, 255).unwrap_or(0.0) - 257.55).abs() < 1e-4);
         assert!(DemTile::decode_png(b"not png").is_err());
+        assert_eq!(t.get(TILE_PX, 0), None);
+        assert_eq!(t.get(0, TILE_PX), None);
+        // 256×256 以外の PNG はバッファ確保前に拒否する
+        let mut small = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut small, 1, 1);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc
+                .write_header()
+                .map_err(|e| TerrainError::Decode(e.to_string()))?;
+            w.write_image_data(&[0, 0, 0])
+                .map_err(|e| TerrainError::Decode(e.to_string()))?;
+        }
+        assert!(DemTile::decode_png(&small).is_err());
         Ok(())
     }
 }
