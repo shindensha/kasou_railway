@@ -99,6 +99,18 @@ export interface ProfileView {
   notes: string[];
 }
 
+export interface CommitResult {
+  label: string;
+  segments: number[];
+  line_id: number;
+}
+
+export interface NetView {
+  segments: { id: number; track_class: string; parallel: boolean; length_m: number; line: [number, number][] }[];
+  lines: { id: number; name: string; length_m: number; km_from: string; km_to: string; segments: number }[];
+  issues: string[];
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -122,4 +134,6 @@ export const api = {
   openAttributionLink: () => call<void>(inv, "open_attribution_link"),
   alignCompute: (ips: AlignIpInput[]) => call<AlignView>(inv, "align_compute", { ips }),
   profileCompute: (input: ProfileInput) => call<ProfileView>(inv, "profile_compute", { input }),
+  networkCommit: (input: { profile: ProfileInput; track_count: number }) => call<CommitResult>(inv, "network_commit", { input }),
+  networkView: () => call<NetView>(inv, "network_view"),
 };

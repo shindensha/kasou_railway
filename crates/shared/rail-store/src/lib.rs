@@ -10,6 +10,7 @@
 //! trace: T-006, FT-006
 
 mod dump;
+pub mod edit;
 mod error;
 mod profile;
 mod store;
@@ -27,8 +28,15 @@ pub fn shared_component() -> Component {
     }
 }
 
-static SHARED_MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "init",
-    sql: include_str!("../migrations/shared/V1__init.sql"),
-}];
+static SHARED_MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "init",
+        sql: include_str!("../migrations/shared/V1__init.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "track",
+        sql: include_str!("../migrations/shared/V2__track.sql"),
+    },
+];

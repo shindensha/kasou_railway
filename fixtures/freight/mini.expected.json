@@ -1,6 +1,12 @@
 {
-  "content_hash": "8be6c6d7619793d80b021c19777513ef1e6864eb0ef4699fbc3ecc87e8a2d1b6",
-  "migrated_on_load": [],
+  "content_hash": "95b02288968b7a102b0ca777164931a6fe2aab3f491000b9fe242e958ebe45c0",
+  "migrated_on_load": [
+    {
+      "component": "shared",
+      "from": 1,
+      "to": 2
+    }
+  ],
   "output_format": 1,
   "product": "freight",
   "project": {
@@ -11,7 +17,7 @@
   },
   "schema_versions": {
     "freight": 1,
-    "shared": 1
+    "shared": 2
   },
   "sim": {
     "engine": "m1-placeholder",

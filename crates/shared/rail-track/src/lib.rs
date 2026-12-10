@@ -11,16 +11,22 @@
 //!
 //! 平面線形・縦断線形（T-105 以降）はこの上に足す。決定論のため、集合はすべて BTreeMap/BTreeSet。
 //!
-//! trace: T-104, T-115
+//! - 編集操作（T-111・T-112）：線路の分割、分岐器の挿入（接続・分岐）、渡り線、保存データからの復元
+//! - 路線とキロ程（T-116）
+//!
+//! trace: T-104, T-111, T-112, T-115, T-116
 
 mod attrs;
 mod graph;
+mod ops;
+mod route;
 mod validate;
 
 pub use attrs::{
     AcHz, DeadSection, Electrification, Gauge, GaugeSet, Incompat, TrackAttrs, TrackClass, VehicleCompat,
 };
 pub use graph::{Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph, Travel};
+pub use route::{format_km, KmBreak, KmSpan, Route, RouteError};
 pub use validate::{Issue, IssueKind};
 
 rail_core::define_id!(NodeId, "NOD");

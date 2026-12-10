@@ -80,3 +80,17 @@ export function overlayGeoJson(ips: readonly DraftIp[], line: readonly [number, 
     },
   };
 }
+
+/** 確定した線路網の GeoJSON（地図用、T-111）。並行線は parallel=true。 */
+export function networkGeoJson(segments: readonly { id: number; parallel: boolean; line: readonly [number, number][] }[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: segments
+      .filter((s) => s.line.length >= 2)
+      .map((s) => ({
+        type: "Feature" as const,
+        properties: { id: s.id, parallel: s.parallel },
+        geometry: { type: "LineString" as const, coordinates: s.line.map((p) => [...p]) },
+      })),
+  };
+}

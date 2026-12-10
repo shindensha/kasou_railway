@@ -7,6 +7,7 @@
 //! - [`api`]：UI に返すエラー `ApiError{code, message_ja, detail, entity_ids}`（NFR-006）
 //!
 //! - [`align`]：線形の下書きの計算（地図上の線形エディタ用、T-105）
+//! - [`network`]：線路網の保存・読み込みと下書きの確定（T-111・T-112・T-116）
 //! - [`profile`]：縦断・制約・構造物・制限速度の下書きの計算（T-106〜T-110）
 //!
 //! trace: T-007, FT-008
@@ -14,6 +15,7 @@
 pub mod align;
 pub mod api;
 pub mod calc;
+pub mod network;
 pub mod profile;
 pub mod writer;
 

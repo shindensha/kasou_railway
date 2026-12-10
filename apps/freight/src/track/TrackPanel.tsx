@@ -9,6 +9,13 @@ export interface TrackPanelProps {
   view: AlignView | null;
   error: string | null;
   dispatch: (a: DraftAction) => void;
+  /** 線数（T-111） */
+  trackCount: 1 | 2 | 4;
+  onTrackCount: (n: 1 | 2 | 4) => void;
+  /** 確定できるか。できなければ理由 */
+  commitBlock: string | null;
+  committing: boolean;
+  onCommit: () => void;
 }
 
 function RadiusInput({
@@ -53,13 +60,13 @@ function RadiusInput({
   );
 }
 
-export function TrackPanel({ ips, view, error, dispatch }: TrackPanelProps) {
+export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCount, commitBlock, committing, onCommit }: TrackPanelProps) {
   const curveAt = new Map((view?.curves ?? []).map((c) => [c.ip, c]));
   return (
     <section className="kr-track" aria-label="線形の下書き">
       <h2>線形の下書き</h2>
       <p className="kr-muted">
-        地図をクリックして IP（交点）を置きます。半径 R が空欄なら自動で決めます（灰色の数字）。長さの単位は m。下書きは保存されません。
+        地図をクリックして IP（交点）を置きます。半径 R が空欄なら自動で決めます（灰色の数字）。長さの単位は m。「確定」で線路網に加えます（元に戻せます）。
       </p>
       {ips.length === 0 ? (
         <p className="kr-muted">IP がありません。</p>
@@ -138,10 +145,22 @@ export function TrackPanel({ ips, view, error, dispatch }: TrackPanelProps) {
         </ul>
       ) : null}
       <div className="row">
+        <label>
+          線数{" "}
+          <select aria-label="線数" value={trackCount} onChange={(e) => onTrackCount(Number(e.target.value) as 1 | 2 | 4)}>
+            <option value={1}>単線</option>
+            <option value={2}>複線</option>
+            <option value={4}>複々線</option>
+          </select>
+        </label>
+        <button type="button" className="primary" disabled={commitBlock !== null || committing} title={commitBlock ?? "線路網に加えます（元に戻せます）"} onClick={onCommit}>
+          {committing ? "確定中…" : "確定"}
+        </button>
         <button type="button" disabled={ips.length === 0} onClick={() => dispatch({ type: "clear" })}>
           すべて消す
         </button>
       </div>
+      {commitBlock && ips.length >= 2 ? <p className="kr-muted kr-small">{commitBlock}</p> : null}
     </section>
   );
 }

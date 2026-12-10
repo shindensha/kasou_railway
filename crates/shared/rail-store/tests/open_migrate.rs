@@ -84,7 +84,7 @@ fn create_then_open() {
     );
     assert_eq!(
         s.schema_versions().unwrap(),
-        vec![("freight".into(), 2), ("shared".into(), 1)]
+        vec![("freight".into(), 2), ("shared".into(), 2)]
     );
     s.save(1_800_000_000_500).unwrap();
     assert_eq!(s.meta().unwrap().saved_at, Some(1_800_000_000_500));
@@ -121,7 +121,7 @@ fn migrate_v1_to_v2_with_backup() {
     // バックアップは旧版のまま開ける
     assert_eq!(
         versions_of(&bak, profile("KRF1", EXT_V1)),
-        vec![("freight".into(), 1), ("shared".into(), 1)]
+        vec![("freight".into(), 1), ("shared".into(), 2)]
     );
 }
 
@@ -194,7 +194,7 @@ fn failed_migration_leaves_file_at_old_version() {
     assert!(matches!(r, Err(StoreError::Migration { to: 2, .. })), "{r:?}");
     assert_eq!(
         versions_of(&f, profile("KRF1", EXT_V1)),
-        vec![("freight".into(), 1), ("shared".into(), 1)]
+        vec![("freight".into(), 1), ("shared".into(), 2)]
     );
 }
 

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AttributionControl, Map as MlMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import type { GeoJSONSource, StyleSpecification } from "maplibre-gl";
-import type { overlayGeoJson } from "../track/draft";
+import type { networkGeoJson, overlayGeoJson } from "../track/draft";
 import "maplibre-gl/dist/maplibre-gl.css";
 // MapLibre 6 は自分の URL（http/https のときだけ）から作業スレッド（Web Worker）の場所を推測する。
 // Tauri のページ（tauri://・http://tauri.localhost）では見つからず、GeoJSON（線形の重ね描き）が描かれないため、
@@ -29,6 +29,8 @@ export interface MapViewProps {
   overlay?: Overlay;
   /** 地図をクリックしたとき（経度・緯度） */
   onMapClick?: (lon: number, lat: number) => void;
+  /** 確定した線路網（T-111） */
+  network?: ReturnType<typeof networkGeoJson>;
 }
 
 export type Overlay = ReturnType<typeof overlayGeoJson>;
@@ -37,6 +39,15 @@ const OVERLAY_IDS = ["tangents", "line", "ips"] as const;
 
 function addOverlayLayers(m: MlMap) {
   const empty = { type: "FeatureCollection" as const, features: [] };
+  // 確定した線路網（下書きより下に描く）
+  m.addSource("net", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "net-line",
+    type: "line",
+    source: "net",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#1f4e79", "line-width": ["case", ["get", "parallel"], 2, 3] },
+  });
   for (const id of OVERLAY_IDS) m.addSource(`ov-${id}`, { type: "geojson", data: empty });
   m.addLayer({
     id: "ov-tangents",
@@ -93,7 +104,7 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
   return { version: 8, sources, layers };
 }
 
-export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick }: MapViewProps) {
+export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick, network }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
@@ -163,6 +174,11 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
   useEffect(() => {
     if (ready && map.current) setOverlay(map.current, overlay);
   }, [ready, overlay]);
+
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("net") as GeoJSONSource | undefined) : undefined;
+    src?.setData(network ?? { type: "FeatureCollection", features: [] });
+  }, [ready, network]);
 
   useEffect(() => {
     if (ready && map.current) map.current.getCanvas().style.cursor = onMapClick ? "crosshair" : "";

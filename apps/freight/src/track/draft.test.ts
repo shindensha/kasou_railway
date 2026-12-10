@@ -51,3 +51,15 @@ describe("線形の下書き（T-105）", () => {
     expect(overlayGeoJson(ips.slice(0, 1), []).line.features).toHaveLength(0);
   });
 });
+
+describe("確定した線路網の GeoJSON（T-111）", () => {
+  it("線路ごとに1本の線、点が1つしかない線路は描かない", async () => {
+    const { networkGeoJson } = await import("./draft");
+    const g = networkGeoJson([
+      { id: 1, parallel: false, line: [[1, 2], [3, 4]] },
+      { id: 2, parallel: true, line: [[1, 2]] },
+    ]);
+    expect(g.features).toHaveLength(1);
+    expect(g.features[0]?.properties).toEqual({ id: 1, parallel: false });
+  });
+});
