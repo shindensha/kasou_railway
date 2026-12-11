@@ -16,6 +16,8 @@
 pub mod align;
 pub mod api;
 pub mod calc;
+pub mod netedit;
+pub mod netmodel;
 pub mod network;
 pub mod profile;
 pub mod route;

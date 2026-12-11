@@ -234,6 +234,7 @@ pub fn compute(
                 relaxed: false,
                 track_count: 1,
                 cost_mode: true,
+                ..Default::default()
             },
             terrain,
             net,
@@ -431,6 +432,7 @@ mod tests {
                 relaxed: false,
                 track_count: 1,
                 cost_mode: true,
+                ..Default::default()
             },
             &Hill,
             &Network::default(),

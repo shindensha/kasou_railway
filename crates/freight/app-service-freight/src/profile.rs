@@ -12,8 +12,8 @@ use crate::api::{ApiError, ApiResult};
 use crate::network::Network;
 use rail_core::ErrorCode;
 use rail_geo::constraints::{validate, LineClass, TrackStandard};
-use rail_geo::cost::{estimate, CostInput, UnitCosts};
-use rail_geo::crossing::{check_crossings, ClearanceSpec};
+use rail_geo::cost::{estimate, CostInput};
+use rail_geo::crossing::check_crossings;
 use rail_geo::speed::{speed_profile, SpeedReason, SpeedSpec};
 use rail_geo::structure::{apply_manual, classify, ramp_length, StructureKind, StructureSpan, StructureSpec};
 use rail_geo::vertical::{sample_ground, GroundSample, VerticalIp, VerticalProfile, VerticalSpec};
@@ -26,7 +26,7 @@ const MAX_LEN_M: f64 = 150_000.0;
 const MAX_SAMPLES: f64 = 2_000.0;
 
 /// 縦断の計算の入力。
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct ProfileInput {
     pub ips: Vec<IpInput>,
     /// 画面で編集した VIP。None なら地表から自動で作る
@@ -47,6 +47,46 @@ pub struct ProfileInput {
     /// 建設費モード（プロジェクト設定）
     #[serde(default)]
     pub cost_mode: bool,
+    /// 平面交差（ダイヤモンドクロッシング）にする相手の線路（T-109）
+    #[serde(default)]
+    pub level_crossings: Vec<i64>,
+    /// 手動の速度制限（T-110）
+    #[serde(default)]
+    pub manual_speeds: Vec<crate::netedit::RangeInput>,
+    /// 分岐器の区間（自分の線路の端の分岐器、T-110）
+    #[serde(default)]
+    pub switch_zones: Vec<SwitchZoneInput>,
+    /// 立体交差の必要離隔（プロジェクト設定。None なら既定）
+    #[serde(default)]
+    pub clearance: Option<rail_geo::crossing::ClearanceSpec>,
+    /// 建設費の単価（プロジェクト設定。None なら既定）
+    #[serde(default)]
+    pub unit_costs: Option<rail_geo::cost::UnitCosts>,
+    /// 確定した線路を編集しているとき、その線路（と並行線）を交差の判定から除く
+    #[serde(default)]
+    pub exclude_segment: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SwitchZoneInput {
+    pub from_m: f64,
+    pub to_m: f64,
+    pub number: u8,
+}
+
+impl ProfileInput {
+    /// 手動の構造物を区間の形にする（確定・更新で保存する）。
+    pub fn manual_structures_ranges(&self) -> Vec<crate::netedit::RangeInput> {
+        self.manual_structures
+            .iter()
+            .map(|m| crate::netedit::RangeInput {
+                from_m: m.from_m,
+                to_m: m.to_m,
+                kind: Some(m.kind.clone()),
+                v_kmh: None,
+            })
+            .collect()
+    }
 }
 
 fn one() -> u8 {
@@ -131,8 +171,16 @@ pub struct ProfileView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CrossingView {
     pub s_m: f64,
+    /// 相手の線路の a 端からの距離
+    pub s_other: f64,
     /// 相手の線路
     pub segment: i64,
+    /// 何本目の線路か（0 から）
+    pub track: usize,
+    /// 平面交差にする
+    pub level: bool,
+    /// 直すための自分の施工基面の高さ（足りないとき）
+    pub fix_z: Option<f64>,
     pub z_self: f64,
     pub z_other: f64,
     pub dz: f64,
@@ -313,53 +361,96 @@ pub fn compute_with(
         to_m: 0.0,
         message: i.message_ja(),
     }));
-    // 立体交差（T-109）：確定した線路と交わる所で、施工基面の差が必要離隔に足りるか
+    // 立体交差（T-109）：確定した線路と交わる所で、施工基面の差が必要離隔に足りるか。
+    // 複線・複々線は線路ごとに調べる。平面交差にすると決めた相手は、高さがそろっているかを調べる
     let mut crossings = Vec::new();
     if shape_ok {
-        let draft = crate::network::trace_of(&h);
         let electrified = rail_track::TrackAttrs::default().electrification.is_electrified();
-        for other in crate::network::committed_traces(net, &h.enu) {
-            let checks = check_crossings(
-                &draft,
-                &other.trace,
-                |s| profile.z_at(s),
-                |s| other.profile.z_at(s),
-                electrified,
-                other.electrified,
-                &ClearanceSpec::default(),
-            );
-            for c in checks {
-                if !c.ok {
-                    let fix = c.fix_z_a.map(|z| {
-                        format!(
-                            "この位置の施工基面を {z:.1}m {}にすると交差できます",
-                            if c.a_above { "以上" } else { "以下" }
-                        )
-                    });
-                    violations.push(ViolationView {
-                        error: true,
-                        from_m: (c.at.s_a - 5.0).max(0.0),
-                        to_m: (c.at.s_a + 5.0).min(h.total_len),
-                        message: format!(
-                            "{:.0}m：線路 {} との立体交差の離隔 {:.1}m が必要な {:.1}m に足りません。{}",
-                            c.at.s_a,
-                            other.id.raw(),
-                            c.dz,
-                            c.required,
-                            fix.unwrap_or_default()
-                        ),
+        let clearance = input.clearance.clone().unwrap_or_default();
+        let center_ips = crate::network::center_ips(&input.ips);
+        let mut tracks: Vec<(usize, rail_geo::Solved)> = Vec::new();
+        for (k, off) in
+            rail_geo::offset::track_offsets(input.track_count.max(1), rail_geo::offset::TRACK_SPACING_M)
+                .iter()
+                .enumerate()
+        {
+            if *off == 0.0 {
+                tracks.push((k, h.clone()));
+            } else if let Ok(t) = rail_geo::offset::parallel_ips(&h, &center_ips, *off)
+                .map_err(|e| e.to_string())
+                .and_then(|ips| crate::network::solve_ips(&ips).map_err(|e| e.message_ja))
+            {
+                tracks.push((k, t));
+            }
+        }
+        let others = crate::network::committed_traces(net, &h.enu);
+        for (k, t) in &tracks {
+            let draft = crate::network::trace_of(t);
+            let scale = if t.total_len > 0.0 {
+                h.total_len / t.total_len
+            } else {
+                1.0
+            };
+            for other in &others {
+                let level = input.level_crossings.contains(&other.id.raw());
+                let checks = check_crossings(
+                    &draft,
+                    &other.trace,
+                    |x| profile.z_at(x * scale),
+                    |x| other.profile.z_at(x),
+                    electrified,
+                    other.electrified,
+                    &clearance,
+                );
+                for c in checks {
+                    let s_m = c.at.s_a * scale;
+                    let ok = if level { c.dz <= 0.5 } else { c.ok };
+                    if !ok {
+                        let msg = if level {
+                            format!(
+                                "{s_m:.0}m：線路 {} と平面交差にするには、高さを {:.1}m にそろえてください（いまは {:.1}m）",
+                                other.id.raw(),
+                                c.z_b,
+                                c.z_a
+                            )
+                        } else {
+                            let fix = c.fix_z_a.map(|z| {
+                                format!(
+                                    "この位置の施工基面を {z:.1}m {}にすると交差できます",
+                                    if c.a_above { "以上" } else { "以下" }
+                                )
+                            });
+                            format!(
+                                "{s_m:.0}m：{}線路 {} との立体交差の離隔 {:.1}m が必要な {:.1}m に足りません。{}",
+                                if tracks.len() > 1 { format!("{}本目と", k + 1) } else { String::new() },
+                                other.id.raw(),
+                                c.dz,
+                                c.required,
+                                fix.unwrap_or_default()
+                            )
+                        };
+                        violations.push(ViolationView {
+                            error: true,
+                            from_m: (s_m - 5.0).max(0.0),
+                            to_m: (s_m + 5.0).min(h.total_len),
+                            message: msg,
+                        });
+                    }
+                    crossings.push(CrossingView {
+                        s_m,
+                        s_other: c.at.s_b,
+                        segment: other.id.raw(),
+                        track: *k,
+                        z_self: c.z_a,
+                        z_other: c.z_b,
+                        dz: c.dz,
+                        required: if level { 0.0 } else { c.required },
+                        ok,
+                        above: c.a_above,
+                        level,
+                        fix_z: if level { Some(c.z_b) } else { c.fix_z_a },
                     });
                 }
-                crossings.push(CrossingView {
-                    s_m: c.at.s_a,
-                    segment: other.id.raw(),
-                    z_self: c.z_a,
-                    z_other: c.z_b,
-                    dz: c.dz,
-                    required: c.required,
-                    ok: c.ok,
-                    above: c.a_above,
-                });
             }
         }
     }
@@ -406,7 +497,7 @@ pub fn compute_with(
                 electrified: rail_track::TrackAttrs::default().electrification.is_electrified(),
                 switches: 0,
             },
-            &UnitCosts::default(),
+            &input.unit_costs.clone().unwrap_or_default(),
         );
         CostView {
             items: c.items,
@@ -414,12 +505,34 @@ pub fn compute_with(
         }
     });
 
+    let manual_speeds: Vec<rail_geo::speed::ManualLimit> = input
+        .manual_speeds
+        .iter()
+        .filter_map(|r| {
+            r.v_kmh
+                .filter(|v| *v > 0.0)
+                .map(|v| rail_geo::speed::ManualLimit {
+                    from_m: r.from_m,
+                    to_m: r.to_m,
+                    v_kmh: v,
+                })
+        })
+        .collect();
+    let switch_zones: Vec<rail_geo::speed::SwitchZone> = input
+        .switch_zones
+        .iter()
+        .map(|z| rail_geo::speed::SwitchZone {
+            from_m: z.from_m,
+            to_m: z.to_m,
+            number: z.number,
+        })
+        .collect();
     let speed = speed_profile(
         &h,
         shape_ok.then_some(&profile),
         &SpeedSpec::narrow(),
-        &[],
-        &[],
+        &switch_zones,
+        &manual_speeds,
         true,
     );
 
@@ -564,6 +677,7 @@ mod tests {
             relaxed: false,
             track_count: 1,
             cost_mode: false,
+            ..Default::default()
         }
     }
 

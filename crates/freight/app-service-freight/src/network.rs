@@ -12,14 +12,14 @@ use crate::api::{ApiError, ApiResult};
 use crate::profile::{self, ProfileInput, VipInput};
 use rail_core::geo::LonLat;
 use rail_core::ErrorCode;
-use rail_geo::offset::{parallel_ips, track_offsets, TRACK_SPACING_M};
+use rail_geo::offset::parallel_ips;
 use rail_geo::{IntersectionPoint, RadiusMode, Transition};
-use rail_store::edit::{row, RowChange, RowEdit};
+use rail_store::edit::RowEdit;
 use rail_track::{
     format_km, AcHz, DeadSection, Dir, Electrification, GaugeSet, KmBreak, Node, NodeKind, Route, Segment,
     SegmentId, SwitchLegs, TrackAttrs, TrackClass, TrackGraph, Travel,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -40,23 +40,30 @@ pub struct Network {
     pub graph: TrackGraph,
     pub geom: BTreeMap<SegmentId, SegGeom>,
     pub lines: BTreeMap<i64, Route>,
+    /// 分岐器の番数（T-110 の分岐側の制限速度）
+    pub switch_numbers: BTreeMap<rail_track::NodeId, u8>,
+    /// 手動で指定した構造物（ID、区間）
+    pub structures: BTreeMap<SegmentId, Vec<(i64, rail_geo::structure::StructureSpan)>>,
+    /// 手動の速度制限（ID、区間）
+    pub speeds: BTreeMap<SegmentId, Vec<(i64, rail_geo::speed::ManualLimit)>>,
+    pub line_colors: BTreeMap<i64, Option<String>>,
 }
 
-fn db(e: rusqlite::Error) -> ApiError {
+pub(crate) fn db(e: rusqlite::Error) -> ApiError {
     ApiError::new(ErrorCode::new("DB", 21), "線路網を読み込めません").with_detail(e.to_string())
 }
 
-fn bad(msg: impl Into<String>) -> ApiError {
+pub(crate) fn bad(msg: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::new("DB", 22), "線路網のデータが壊れています").with_detail(msg.into())
 }
 
 // ---- 属性の文字列表現（10章 §4.2） ----
 
-fn gauges_to_str(g: GaugeSet) -> String {
+pub(crate) fn gauges_to_str(g: GaugeSet) -> String {
     g.iter().map(|x| x.mm().to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn gauges_from_str(s: &str) -> ApiResult<GaugeSet> {
+pub(crate) fn gauges_from_str(s: &str) -> ApiResult<GaugeSet> {
     let mut v = Vec::new();
     for p in s.split(',') {
         v.push(match p.trim() {
@@ -69,7 +76,7 @@ fn gauges_from_str(s: &str) -> ApiResult<GaugeSet> {
     Ok(GaugeSet::of(&v))
 }
 
-fn elec_to_str(e: Electrification) -> String {
+pub(crate) fn elec_to_str(e: Electrification) -> String {
     match e {
         Electrification::None => "none".into(),
         Electrification::Dc { volt } => format!("dc{volt}"),
@@ -77,7 +84,7 @@ fn elec_to_str(e: Electrification) -> String {
     }
 }
 
-fn elec_from_str(s: &str) -> ApiResult<Electrification> {
+pub(crate) fn elec_from_str(s: &str) -> ApiResult<Electrification> {
     if s == "none" {
         return Ok(Electrification::None);
     }
@@ -102,7 +109,7 @@ fn elec_from_str(s: &str) -> ApiResult<Electrification> {
     Err(bad(format!("電化方式：{s}")))
 }
 
-fn class_to_str(c: TrackClass) -> &'static str {
+pub(crate) fn class_to_str(c: TrackClass) -> &'static str {
     match c {
         TrackClass::Main => "main",
         TrackClass::SubMain => "submain",
@@ -111,7 +118,7 @@ fn class_to_str(c: TrackClass) -> &'static str {
     }
 }
 
-fn class_from_str(s: &str) -> ApiResult<TrackClass> {
+pub(crate) fn class_from_str(s: &str) -> ApiResult<TrackClass> {
     Ok(match s {
         "main" => TrackClass::Main,
         "submain" => TrackClass::SubMain,
@@ -121,7 +128,7 @@ fn class_from_str(s: &str) -> ApiResult<TrackClass> {
     })
 }
 
-fn dead_to_str(d: Option<DeadSection>) -> Option<&'static str> {
+pub(crate) fn dead_to_str(d: Option<DeadSection>) -> Option<&'static str> {
     d.map(|d| match d {
         DeadSection::DcAc => "dc_ac",
         DeadSection::AcFrequency => "ac_frequency",
@@ -129,7 +136,7 @@ fn dead_to_str(d: Option<DeadSection>) -> Option<&'static str> {
     })
 }
 
-fn dead_from_str(s: Option<String>) -> ApiResult<Option<DeadSection>> {
+pub(crate) fn dead_from_str(s: Option<String>) -> ApiResult<Option<DeadSection>> {
     Ok(match s.as_deref() {
         None => None,
         Some("dc_ac") => Some(DeadSection::DcAc),
@@ -144,6 +151,35 @@ fn dead_from_str(s: Option<String>) -> ApiResult<Option<DeadSection>> {
 /// プロジェクトファイルから線路網を読む。
 pub fn load(conn: &Connection) -> ApiResult<Network> {
     let mut switches: BTreeMap<i64, SwitchLegs> = BTreeMap::new();
+    let mut crossings: BTreeMap<i64, rail_track::CrossingLegs> = BTreeMap::new();
+    {
+        let mut st = conn
+            .prepare("SELECT node_id, pair1_a, pair1_b, pair2_a, pair2_b FROM crossing")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    [
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ],
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (n, v) = x.map_err(db)?;
+            let s = |i: usize| SegmentId::new(v[i]);
+            crossings.insert(
+                n,
+                rail_track::CrossingLegs {
+                    pairs: [(s(0), s(1)), (s(2), s(3))],
+                },
+            );
+        }
+    }
     {
         let mut st = conn
             .prepare("SELECT node_id, leg_toe, leg_normal, leg_reverse FROM switch")
@@ -190,6 +226,11 @@ pub fn load(conn: &Connection) -> ApiResult<Network> {
             let (id, kind, lon, lat) = x.map_err(db)?;
             let kind = match kind.as_str() {
                 "buffer" => NodeKind::BufferStop,
+                "crossing" => NodeKind::Crossing(
+                    crossings
+                        .remove(&id)
+                        .ok_or_else(|| bad(format!("平面交差 {id} の脚がありません")))?,
+                ),
                 "switch" => NodeKind::Switch(
                     switches
                         .remove(&id)
@@ -367,7 +408,14 @@ pub fn load(conn: &Connection) -> ApiResult<Network> {
                 });
         }
     }
-    Ok(Network { graph, geom, lines })
+    let mut net = Network {
+        graph,
+        geom,
+        lines,
+        ..Network::default()
+    };
+    crate::netmodel::load_extras(conn, &mut net)?;
+    Ok(net)
 }
 
 impl Network {
@@ -394,7 +442,7 @@ impl Network {
     }
 }
 
-fn to_input(ips: &[IntersectionPoint]) -> Vec<IpInput> {
+pub(crate) fn to_input(ips: &[IntersectionPoint]) -> Vec<IpInput> {
     ips.iter()
         .map(|ip| IpInput {
             lon: ip.p.lon,
@@ -409,7 +457,7 @@ fn to_input(ips: &[IntersectionPoint]) -> Vec<IpInput> {
         .collect()
 }
 
-fn solve_ips(ips: &[IntersectionPoint]) -> ApiResult<rail_geo::Solved> {
+pub(crate) fn solve_ips(ips: &[IntersectionPoint]) -> ApiResult<rail_geo::Solved> {
     solve(&to_input(ips))
 }
 
@@ -506,11 +554,19 @@ pub fn set_cost_mode(w: &crate::Writer, on: bool) -> ApiResult<()> {
 // ---- 確定 ----
 
 /// 下書きの確定の入力。
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct CommitInput {
     pub profile: ProfileInput,
     /// 線数（1・2・4）
     pub track_count: u8,
+    /// 始点・終点を既存の線路に分岐でつなぐ（T-112）
+    #[serde(default)]
+    pub connect_start: Option<crate::netedit::Connect>,
+    #[serde(default)]
+    pub connect_end: Option<crate::netedit::Connect>,
+    /// 線路の属性（T-115）
+    #[serde(default)]
+    pub attrs: crate::netedit::AttrsInput,
 }
 
 /// 確定の結果。
@@ -519,15 +575,6 @@ pub struct CommitResult {
     pub label: String,
     pub segments: Vec<i64>,
     pub line_id: i64,
-}
-
-fn next_id(conn: &Connection, table: &str) -> ApiResult<i64> {
-    let max: Option<i64> = conn
-        .query_row(&format!("SELECT max(id) FROM {table}"), [], |r| r.get(0))
-        .optional()
-        .map_err(db)?
-        .flatten();
-    Ok(max.unwrap_or(0) + 1)
 }
 
 /// 確定の前の計算（標高の取得を含むので、書き込みスレッドの外で行う）：制約を確かめ、VIP を決める。
@@ -559,133 +606,15 @@ pub fn prepare_commit(
 
 /// 確定する行の変更を作る（書き込みスレッドで呼ぶ）。`input.profile.vips` は [`prepare_commit`] で決めたもの。
 pub fn commit_changes(conn: &Connection, input: &CommitInput) -> ApiResult<(RowEdit, CommitResult)> {
-    let p = &input.profile;
-    let class = match p.class.as_str() {
-        "main" | "submain" | "siding" => p.class.as_str(),
-        _ => {
-            return Err(ApiError::new(
-                ErrorCode::new("TRK", 203),
-                "線種が正しくありません",
-            ))
-        }
-    };
-    let center = solve(&p.ips)?;
-    let center_ips = center_ips(&p.ips);
-    let offs = track_offsets(input.track_count, TRACK_SPACING_M);
-    let offset_err =
-        |e: rail_geo::offset::OffsetError| ApiError::new(ErrorCode::new("TRK", 209), e.to_string());
-    // 親（1本目）の IP と、その線形
-    let parent_ips = parallel_ips(&center, &center_ips, offs[0]).map_err(offset_err)?;
-    let parent = solve_ips(&parent_ips)?;
-    let mut n_id = next_id(conn, "node")?;
-    let s_first = next_id(conn, "segment")?;
-    let line_id = next_id(conn, "line")?;
-    let mut changes = Vec::new();
-    let mut seg_ids = Vec::new();
-    let vips = p.vips.clone().unwrap_or_default();
-    for (k, off) in offs.iter().enumerate() {
-        let rel = off - offs[0];
-        let (ips, len) = if k == 0 {
-            (parent_ips.clone(), parent.total_len)
-        } else {
-            let ips = parallel_ips(&parent, &parent_ips, rel).map_err(offset_err)?;
-            let len = solve_ips(&ips)?.total_len;
-            (ips, len)
-        };
-        let (Some(first), Some(last)) = (ips.first(), ips.last()) else {
-            return Err(ApiError::new(ErrorCode::new("TRK", 202), "IP が足りません"));
-        };
-        let (a, b) = (n_id, n_id + 1);
-        n_id += 2;
-        for (id, pt) in [(a, first.p), (b, last.p)] {
-            changes.push(RowChange {
-                table: "node",
-                key: vec![("id", id)],
-                row: Some(row(
-                    json!({"id": id, "kind": "buffer", "lon": pt.lon, "lat": pt.lat}),
-                )),
-            });
-        }
-        let attrs = TrackAttrs::default();
-        let sid = s_first + k as i64;
-        changes.push(RowChange {
-            table: "segment",
-            key: vec![("id", sid)],
-            row: Some(row(json!({
-                "id": sid, "node_a": a, "node_b": b, "length_m": len, "track_class": class,
-                "gauges": gauges_to_str(attrs.gauges), "electrification": elec_to_str(attrs.electrification),
-                "max_speed_kmh": attrs.max_speed_kmh, "dead_section": dead_to_str(attrs.dead_section),
-                "parent_segment": if k == 0 { None } else { Some(seg_ids[0]) },
-                "offset_m": if k == 0 { None } else { Some(rel) },
-            }))),
-        });
-        if k == 0 {
-            for (i, ip) in ips.iter().enumerate() {
-                changes.push(RowChange {
-                    table: "h_ip",
-                    key: vec![("segment_id", sid), ("seq", i as i64)],
-                    row: Some(row(json!({
-                        "segment_id": sid, "seq": i, "lon": ip.p.lon, "lat": ip.p.lat, "radius_m": ip.radius_m,
-                        "radius_mode": if ip.mode == RadiusMode::Manual { "manual" } else { "auto" },
-                        "transition": if ip.transition == Transition::None { "none" } else { "auto" },
-                    }))),
-                });
-            }
-            let scale = if center.total_len > 0.0 {
-                parent.total_len / center.total_len
-            } else {
-                1.0
-            };
-            for (i, v) in vips.iter().enumerate() {
-                let s_m = if (v.s_m - center.total_len).abs() < 1e-6 {
-                    parent.total_len
-                } else {
-                    v.s_m * scale
-                };
-                changes.push(RowChange {
-                    table: "v_ip",
-                    key: vec![("segment_id", sid), ("seq", i as i64)],
-                    row: Some(row(
-                        json!({"segment_id": sid, "seq": i, "s_m": s_m, "z_m": v.z_m, "rv_m": v.rv_m}),
-                    )),
-                });
-            }
-        }
-        seg_ids.push(sid);
-    }
-    // 路線（1本目の線路）
-    changes.push(RowChange {
-        table: "line",
-        key: vec![("id", line_id)],
-        row: Some(row(
-            json!({"id": line_id, "name": format!("路線 {line_id}"), "km_origin_m": 0.0, "km_breaks": "[]"}),
-        )),
-    });
-    changes.push(RowChange {
-        table: "line_segment",
-        key: vec![("line_id", line_id), ("seq", 0)],
-        row: Some(row(
-            json!({"line_id": line_id, "seq": 0, "segment_id": seg_ids[0], "dir": "ab"}),
-        )),
-    });
-    let kind = match input.track_count {
-        1 => "単線",
-        2 => "複線",
-        _ => "複々線",
-    };
-    let label = format!("線路の確定（{kind} {:.2} km）", center.total_len / 1000.0);
-    Ok((
-        RowEdit::new(label.clone(), changes),
-        CommitResult {
-            label,
-            segments: seg_ids,
-            line_id,
-        },
-    ))
+    let old = load(conn)?;
+    let mut new = old.clone();
+    let r = crate::netedit::commit_into(&mut new, input)?;
+    let changes = crate::netmodel::diff(&crate::netmodel::to_rows(&old), &crate::netmodel::to_rows(&new));
+    Ok((RowEdit::new(r.label.clone(), changes), r))
 }
 
 /// 下書きの IP をそのまま線路の IP にする（手動の半径・緩和の有無を保つ）。
-fn center_ips(ips: &[IpInput]) -> Vec<IntersectionPoint> {
+pub(crate) fn center_ips(ips: &[IpInput]) -> Vec<IntersectionPoint> {
     ips.iter()
         .map(|p| IntersectionPoint {
             p: LonLat::new(p.lon, p.lat),
@@ -706,12 +635,10 @@ fn center_ips(ips: &[IpInput]) -> Vec<IntersectionPoint> {
 
 /// 確定を書き込みスレッドで行い、元に戻せる操作として記録する。
 pub fn commit(w: &crate::Writer, prepared: CommitInput) -> ApiResult<CommitResult> {
-    w.call(move |st| {
-        let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
-        let (edit, res) = commit_changes(s.conn(), &prepared)?;
-        st.history.execute(s, Box::new(edit))?;
-        Ok(res)
-    })?
+    crate::netmodel::edit(w, move |n| {
+        let r = crate::netedit::commit_into(n, &prepared)?;
+        Ok((r.label.clone(), r))
+    })
 }
 
 /// 開いているプロジェクトの線路網（プロジェクトがなければ空）。
@@ -737,18 +664,60 @@ pub struct SegView {
 pub struct LineView {
     pub id: i64,
     pub name: String,
+    pub color: Option<String>,
     pub length_m: f64,
+    pub start_km_m: f64,
     pub km_from: String,
     pub km_to: String,
     pub segments: usize,
+    /// キロ程の飛び（路線の起点からの距離、そこからのキロ程）
+    pub breaks: Vec<crate::netedit::BreakInput>,
+}
+
+/// 分岐器・平面交差の印（地図用）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NodeView {
+    pub id: i64,
+    /// "switch" | "crossing"
+    pub kind: &'static str,
+    pub lon: f64,
+    pub lat: f64,
+    pub number: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NetView {
     pub segments: Vec<SegView>,
     pub lines: Vec<LineView>,
+    pub nodes: Vec<NodeView>,
     /// 線路網の検証の結果（孤立した端など）
     pub issues: Vec<String>,
+}
+
+/// 同じ2点を結ぶ2本の線路が同じ形か（1m 間隔で調べて、離れが 1m 未満）。T-104 の重複の判定を形で行う。
+fn same_shape(net: &Network, a: SegmentId, b: SegmentId) -> bool {
+    let (Ok(ha), Ok(hb)) = (
+        net.ips_of(a).and_then(|i| solve_ips(&i)),
+        net.ips_of(b).and_then(|i| solve_ips(&i)),
+    ) else {
+        return false;
+    };
+    let pts = |h: &rail_geo::Solved| -> Vec<(f64, f64)> {
+        let n = (h.total_len / 5.0).ceil().max(1.0) as usize;
+        (0..=n)
+            .map(|i| {
+                let (x, y, _) = h.pose_at((i as f64 * 5.0).min(h.total_len));
+                ha.enu.to_local(h.enu.to_lonlat(x, y))
+            })
+            .collect()
+    };
+    let (pa, pb) = (pts(&ha), pts(&hb));
+    let near = |p: &(f64, f64), q: &[(f64, f64)]| {
+        q.iter()
+            .map(|r| (r.0 - p.0).hypot(r.1 - p.1))
+            .fold(f64::INFINITY, f64::min)
+    };
+    pa.iter().all(|p| near(p, &pb) < 3.0) && pb.iter().all(|p| near(p, &pa) < 3.0)
 }
 
 /// 地図と一覧に出す線路網。
@@ -776,7 +745,38 @@ pub fn view(net: &Network) -> NetView {
             line,
         });
     }
-    issues.extend(net.graph.validate().iter().map(|i| i.message_ja().to_string()));
+    for i in net.graph.validate() {
+        // 重複は、形が違えば（輪になった線路など）問題にしない
+        if i.kind == rail_track::IssueKind::DuplicateSegment
+            && !(i.segments.len() == 2 && same_shape(net, i.segments[0], i.segments[1]))
+        {
+            continue;
+        }
+        let ids: Vec<String> = i.segments.iter().map(|s| s.raw().to_string()).collect();
+        issues.push(if ids.is_empty() {
+            i.message_ja().to_string()
+        } else {
+            format!("{}（線路 {}）", i.message_ja(), ids.join("・"))
+        });
+    }
+    let nodes = net
+        .graph
+        .nodes()
+        .filter_map(|n| {
+            let kind = match n.kind {
+                NodeKind::Switch(_) => "switch",
+                NodeKind::Crossing(_) => "crossing",
+                _ => return None,
+            };
+            Some(NodeView {
+                id: n.id.raw(),
+                kind,
+                lon: n.pos.lon,
+                lat: n.pos.lat,
+                number: net.switch_numbers.get(&n.id).copied(),
+            })
+        })
+        .collect();
     let lines = net
         .lines
         .iter()
@@ -785,18 +785,232 @@ pub fn view(net: &Network) -> NetView {
             LineView {
                 id: *id,
                 name: r.name.clone(),
+                color: net.line_colors.get(id).cloned().flatten(),
                 length_m: (len * 100.0).round() / 100.0,
+                start_km_m: r.start_km_m,
                 km_from: format_km(r.km_at_distance(&net.graph, 0.0)),
                 km_to: format_km(r.km_at_distance(&net.graph, len)),
                 segments: r.steps.len(),
+                breaks: r
+                    .breaks
+                    .iter()
+                    .filter_map(|b| {
+                        r.distance_of(&net.graph, b.seg, b.offset_m)
+                            .map(|d| crate::netedit::BreakInput {
+                                distance_m: (d * 100.0).round() / 100.0,
+                                km_m: b.km_m,
+                            })
+                    })
+                    .collect(),
             }
         })
         .collect();
     NetView {
         segments,
         lines,
+        nodes,
         issues,
     }
+}
+
+// ---- 線路の設定（プロジェクト設定、元に戻せる） ----
+
+/// 線路まわりのプロジェクト設定：立体交差の必要離隔（T-109）と建設費の単価（T-114）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TrackSettings {
+    pub clearance: rail_geo::crossing::ClearanceSpec,
+    pub unit_costs: rail_geo::cost::UnitCosts,
+}
+
+/// 設定を読む（なければ既定。プロジェクトがなくても既定）。
+pub fn settings(w: &crate::Writer) -> ApiResult<TrackSettings> {
+    w.call(|st| {
+        let Some(s) = st.store.as_ref() else {
+            return Ok(TrackSettings::default());
+        };
+        let get = |k: &str| rail_store::edit::get_setting(s, k);
+        Ok(TrackSettings {
+            clearance: get("track_clearance")?
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            unit_costs: get("track_unit_costs")?
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        })
+    })?
+}
+
+/// 設定を変える（元に戻せる）。値の範囲を確かめる。
+pub fn set_settings(w: &crate::Writer, t: TrackSettings) -> ApiResult<()> {
+    let c = &t.clearance;
+    let ok_c = [c.structure_m, c.gauge_electrified_m, c.gauge_non_electrified_m]
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=20.0).contains(v));
+    let u = serde_json::to_value(&t.unit_costs).map_err(|e| ApiError::internal(e.to_string()))?;
+    let ok_u = u.as_object().is_some_and(|m| {
+        m.values().all(|v| {
+            v.as_f64()
+                .is_some_and(|x| x.is_finite() && (0.0..=1.0e6).contains(&x))
+        })
+    });
+    if !(ok_c && ok_u) {
+        return Err(ApiError::new(
+            ErrorCode::new("TRK", 226),
+            "設定の値が範囲外です（0 以上の数）",
+        ));
+    }
+    let cv = serde_json::to_value(&t.clearance).map_err(|e| ApiError::internal(e.to_string()))?;
+    w.call(move |st| {
+        let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
+        let old_c = rail_store::edit::get_setting(s, "track_clearance")?;
+        let old_u = rail_store::edit::get_setting(s, "track_unit_costs")?;
+        if old_c.as_ref() != Some(&cv) {
+            st.history.execute(
+                s,
+                Box::new(rail_store::edit::SetSetting {
+                    key: "track_clearance".into(),
+                    value: Some(cv),
+                    label: "立体交差の離隔の設定".into(),
+                }),
+            )?;
+        }
+        if old_u.as_ref() != Some(&u) {
+            st.history.execute(
+                s,
+                Box::new(rail_store::edit::SetSetting {
+                    key: "track_unit_costs".into(),
+                    value: Some(u),
+                    label: "建設費の単価の設定".into(),
+                }),
+            )?;
+        }
+        Ok(())
+    })?
+}
+
+/// 線路網全体の建設費（T-114）：線路ごとに地表を測って構造物を判定し、費用を合計する。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NetCost {
+    pub total: f64,
+    pub segments: Vec<(i64, f64)>,
+    pub switches: usize,
+    pub switch_cost: f64,
+    pub notes: Vec<String>,
+}
+
+pub fn network_cost(
+    net: &Network,
+    terrain: &dyn rail_terrain::TerrainProvider,
+    set: &TrackSettings,
+) -> ApiResult<NetCost> {
+    let mut out = NetCost {
+        total: 0.0,
+        segments: vec![],
+        switches: 0,
+        switch_cost: 0.0,
+        notes: vec![],
+    };
+    for s in net.graph.segments() {
+        let ips = net.ips_of(s.id)?;
+        let vips = crate::netedit::seg_vips(net, s.id);
+        let input = ProfileInput {
+            ips: to_input(&ips),
+            vips: (vips.len() >= 2).then_some(vips),
+            manual_structures: net
+                .structures
+                .get(&s.id)
+                .into_iter()
+                .flatten()
+                .map(|(_, x)| profile::ManualStructure {
+                    kind: crate::netmodel::structure_id(x.kind).into(),
+                    from_m: x.from_m,
+                    to_m: x.to_m,
+                })
+                .collect(),
+            class: class_to_str(s.attrs.track_class).into(),
+            relaxed: true,
+            track_count: 1,
+            cost_mode: true,
+            unit_costs: Some(set.unit_costs.clone()),
+            ..Default::default()
+        };
+        let v = profile::compute(&input, terrain)?;
+        if !v.ground_available && out.notes.is_empty() {
+            out.notes
+                .push("地表の標高を取得できない線路は、構造物を判定せずに計算しています".into());
+        }
+        let c = v.cost.map(|c| c.total).unwrap_or(0.0);
+        out.segments.push((s.id.raw(), (c * 100.0).round() / 100.0));
+        out.total += c;
+    }
+    out.switches = net
+        .graph
+        .nodes()
+        .filter(|n| matches!(n.kind, NodeKind::Switch(_)))
+        .count();
+    out.switch_cost = out.switches as f64 * set.unit_costs.switch_each;
+    out.total = ((out.total + out.switch_cost) * 100.0).round() / 100.0;
+    Ok(out)
+}
+
+// ---- 画面からの編集（書き込みスレッドの外で検査してから、元に戻せる操作として記録する） ----
+
+/// 縦断の計算の入力に、プロジェクト設定と編集中の線路の除外を反映した線路網を返す。
+pub fn prepare_profile(w: &crate::Writer, input: &mut ProfileInput) -> ApiResult<Network> {
+    let set = settings(w)?;
+    if input.clearance.is_none() {
+        input.clearance = Some(set.clearance);
+    }
+    if input.unit_costs.is_none() {
+        input.unit_costs = Some(set.unit_costs);
+    }
+    let net = current(w)?;
+    Ok(match input.exclude_segment {
+        Some(id) => crate::netedit::without_group(&net, SegmentId::new(id)),
+        None => net,
+    })
+}
+
+/// 確定した線路の変更：制約を確かめてから記録する。
+pub fn update_checked(
+    w: &crate::Writer,
+    terrain: &dyn rail_terrain::TerrainProvider,
+    u: crate::netedit::UpdateInput,
+) -> ApiResult<()> {
+    let net0 = current(w)?;
+    let d = crate::netedit::detail(&net0, SegmentId::new(u.segment))?;
+    let mut input = ProfileInput {
+        ips: u.ips.clone(),
+        vips: Some(u.vips.clone()),
+        manual_structures: u
+            .structures
+            .iter()
+            .map(|r| profile::ManualStructure {
+                kind: r.kind.clone().unwrap_or_default(),
+                from_m: r.from_m,
+                to_m: r.to_m,
+            })
+            .collect(),
+        class: u.class.clone(),
+        relaxed: u.relaxed,
+        track_count: 1,
+        manual_speeds: u.speeds.clone(),
+        switch_zones: d.switch_zones.clone(),
+        exclude_segment: Some(u.segment),
+        ..Default::default()
+    };
+    let net = prepare_profile(w, &mut input)?;
+    let v = profile::compute_with(&input, terrain, &net)?;
+    if !v.can_commit {
+        let n = v.violations.iter().filter(|x| x.error).count();
+        return Err(ApiError::new(
+            ErrorCode::new("TRK", 208),
+            format!(
+                "制約違反（エラー {n} 件）があるため変更できません。直すか、制約無視モードにしてください"
+            ),
+        ));
+    }
+    crate::netmodel::edit(w, move |n| Ok((crate::netedit::update(n, &u)?, ())))
 }
 
 #[cfg(test)]
@@ -846,8 +1060,10 @@ mod tests {
                 relaxed: false,
                 track_count: 1,
                 cost_mode: false,
+                ..Default::default()
             },
             track_count: count,
+            ..Default::default()
         }
     }
 
@@ -1037,6 +1253,7 @@ mod tests {
             &CommitInput {
                 profile: north.clone(),
                 track_count: 1,
+                ..Default::default()
             },
             &Flat,
             &net,

@@ -31,6 +31,7 @@ rail-net.workspace = true
 rail-terrain.workspace = true
 rail-app-support.workspace = true
 app-service-freight.workspace = true
+rail-track.workspace = true
 
 [lints]
 workspace = true

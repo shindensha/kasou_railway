@@ -3949,6 +3949,7 @@ dependencies = [
  "rail-core",
  "rail-net",
  "rail-terrain",
+ "rail-track",
  "serde",
  "serde_json",
  "tauri",

@@ -117,6 +117,14 @@ impl TrackGraph {
                         out.push(issue(IssueKind::SwitchLegMismatch, vec![node.id], segs));
                     }
                 }
+                NodeKind::Crossing(legs) => {
+                    let mut declared: Vec<SegmentId> = legs.pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+                    declared.sort();
+                    let dup = declared.windows(2).any(|w| w[0] == w[1]);
+                    if dup || declared != segs {
+                        out.push(issue(IssueKind::SwitchLegMismatch, vec![node.id], segs));
+                    }
+                }
             }
         }
         // 属性（T-115）：通り抜けられる線路の組ごとに、軌間と電化方式の境目を調べる
@@ -190,6 +198,7 @@ impl TrackGraph {
                 }
                 p
             }
+            NodeKind::Crossing(legs) => legs.pairs.to_vec(),
             NodeKind::Switch(legs) => legs
                 .branches
                 .iter()

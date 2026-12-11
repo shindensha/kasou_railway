@@ -25,6 +25,7 @@ mod validate;
 pub use attrs::{
     AcHz, DeadSection, Electrification, Gauge, GaugeSet, Incompat, TrackAttrs, TrackClass, VehicleCompat,
 };
+pub use graph::CrossingLegs;
 pub use graph::{Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph, Travel};
 pub use route::{format_km, KmBreak, KmSpan, Route, RouteError};
 pub use validate::{Issue, IssueKind};
