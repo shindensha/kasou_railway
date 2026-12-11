@@ -461,11 +461,36 @@ fn speeds_from(input: &[RangeInput], len: f64) -> ApiResult<Vec<ManualLimit>> {
 
 // ---- 確定 ----
 
-/// 既存の線路への接続（分岐、T-112）：線路と、その a 端からの距離。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// 既存の線路への接続（分岐、T-112）：線路と、その a 端からの距離か、線路の近くの点（地図でクリックした所）。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Connect {
     pub segment: i64,
-    pub offset_m: f64,
+    #[serde(default)]
+    pub offset_m: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+}
+
+/// 接続の位置（線路の a 端からの距離）。点で指定したときは線路に下ろす（20m 以内）。
+fn connect_offset(net: &Network, c: &Connect) -> ApiResult<f64> {
+    if let Some(o) = c.offset_m {
+        return Ok(o);
+    }
+    let (Some(lon), Some(lat)) = (c.lon, c.lat) else {
+        return Err(err(220, "接続の位置がありません"));
+    };
+    let h = solve_ips(&net.ips_of(SegmentId::new(c.segment))?)?;
+    let p = h.enu.to_local(LonLat::new(lon, lat));
+    let (d, o) = nearest_on(&h, p, &h.enu);
+    if d > 20.0 {
+        return Err(err(
+            220,
+            format!("接続する点が線路 {} から {d:.0}m 離れています", c.segment),
+        ));
+    }
+    Ok(o)
 }
 
 fn away_dir(ips: &[IntersectionPoint], enu: &Enu, at_start: bool) -> (f64, f64) {
@@ -501,7 +526,8 @@ pub fn commit_into(net: &mut Network, input: &CommitInput) -> ApiResult<CommitRe
         if net.graph.segment(t).is_none() {
             return Err(not_found("線路", c.segment));
         }
-        let (n, rest, dir) = split_with_geometry(net, t, c.offset_m)?;
+        let o = connect_offset(net, c)?;
+        let (n, rest, dir) = split_with_geometry(net, t, o)?;
         let pos = net
             .graph
             .node(n)
@@ -1429,7 +1455,8 @@ mod tests {
             track_count: 1,
             connect_start: Some(Connect {
                 segment: main.raw(),
-                offset_m: 1000.0,
+                offset_m: Some(1000.0),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -1509,7 +1536,8 @@ mod tests {
             track_count: 1,
             connect_start: Some(Connect {
                 segment: main,
-                offset_m: 300.0,
+                offset_m: Some(300.0),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -1526,7 +1554,8 @@ mod tests {
             .unwrap_or(0.0);
         input.connect_start = Some(Connect {
             segment: main,
-            offset_m: len - 900.0,
+            offset_m: Some(len - 900.0),
+            ..Default::default()
         });
         assert_eq!(
             commit_into(&mut net.clone(), &input).err().map(|e| e.code),
@@ -1828,5 +1857,63 @@ mod tests {
             update(&mut net, &bad).err().map(|e| e.code),
             Some("E-TRK-219".into())
         );
+    }
+
+    #[test]
+    fn connect_by_clicked_point() {
+        let mut net = Network::default();
+        let a = commit(&mut net, vec![ip(0.0, 0.0), ip(3000.0, 0.0)], 1, 0.0);
+        let near = enu().to_lonlat(1500.0, 3.0);
+        let c = Connect {
+            segment: a.segments[0],
+            lon: Some(near.lon),
+            lat: Some(near.lat),
+            ..Default::default()
+        };
+        assert!((connect_offset(&net, &c).unwrap_or(0.0) - 1500.0).abs() < 1.5);
+        let far = enu().to_lonlat(1500.0, 50.0);
+        let c2 = Connect {
+            segment: a.segments[0],
+            lon: Some(far.lon),
+            lat: Some(far.lat),
+            ..Default::default()
+        };
+        assert_eq!(
+            connect_offset(&net, &c2).err().map(|e| e.code),
+            Some("E-TRK-220".into())
+        );
+        // 終点側でつなぐ（支線が本線に合流）
+        let input = CommitInput {
+            profile: ProfileInput {
+                ips: vec![ip(0.0, 1500.0), ip(600.0, 200.0), ip(1500.0, 3.0)],
+                vips: Some(flat(1800.0, 0.0)),
+                class: "main".into(),
+                track_count: 1,
+                ..Default::default()
+            },
+            track_count: 1,
+            connect_end: Some(c),
+            ..Default::default()
+        };
+        let r = commit_into(&mut net, &input).unwrap_or_else(|e| panic!("{e:?}"));
+        ok(&net);
+        let b = SegmentId::new(r.segments[0]);
+        // 合流してくる支線から、本線の終点側（東）へ行ける
+        let east_end = net
+            .graph
+            .segments()
+            .find(|s| s.id != b && s.id.raw() != a.segments[0])
+            .map(|s| s.id)
+            .unwrap_or_else(|| panic!());
+        assert!(net
+            .graph
+            .route(
+                Travel {
+                    seg: b,
+                    dir: Dir::AtoB
+                },
+                east_end
+            )
+            .is_some());
     }
 }

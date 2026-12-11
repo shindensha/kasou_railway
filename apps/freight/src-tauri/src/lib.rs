@@ -20,6 +20,8 @@ pub struct AppState {
     pub terrain: Arc<dyn rail_terrain::TerrainProvider>,
     pub calc: CalcPool,
     pub log_dir: std::path::PathBuf,
+    /// 自動ルート候補の進み具合と取り消し（T-113）
+    pub route_ctl: Arc<app_service_freight::route::RouteControl>,
 }
 
 /// panic を画面に知らせるための通知内容。
@@ -110,6 +112,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
+            route_ctl: Arc::new(app_service_freight::route::RouteControl::default()),
             writer: Arc::new(writer),
             terrain,
             calc: CalcPool::new(),
@@ -146,6 +149,8 @@ pub fn run() {
             commands::network_commit,
             commands::network_view,
             commands::route_candidates,
+            commands::route_cancel,
+            commands::route_progress,
             commands::network_detail,
             commands::network_update,
             commands::network_delete,

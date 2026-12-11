@@ -69,6 +69,10 @@ describe("地図（T-103）", () => {
       expect(src.tiles).toEqual([`gsi://localhost/${l.id}/{z}/{x}/{y}`]);
       expect(src.attribution).toContain("出典：国土地理院（地理院タイル）");
     }
+    // 写真・陰影起伏図もある。写真には GRUS 画像の出典を添える
+    expect(LAYERS.map((l) => l.id)).toEqual(["pale", "std", "photo", "hillshade"]);
+    expect((style.sources.photo as { attribution: string }).attribution).toContain("GRUS画像（© Axelspace）");
+    expect((style.sources.pale as { attribution: string }).attribution).not.toContain("GRUS");
     // 外部の URL を直接指定しない
     expect(JSON.stringify(style)).not.toMatch(/https?:\/\//);
   });

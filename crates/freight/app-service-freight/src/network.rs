@@ -658,6 +658,10 @@ pub struct SegView {
     pub parallel: bool,
     pub length_m: f64,
     pub line: Vec<[f64; 2]>,
+    /// この線路を通る路線
+    pub lines: Vec<i64>,
+    /// 最初の路線の色
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -743,6 +747,17 @@ pub fn view(net: &Network) -> NetView {
             parallel: net.geom.get(&s.id).is_some_and(|g| g.parent.is_some()),
             length_m: (s.length_m * 100.0).round() / 100.0,
             line,
+            lines: net
+                .lines
+                .iter()
+                .filter(|(_, r)| r.steps.iter().any(|t| t.seg == s.id))
+                .map(|(k, _)| *k)
+                .collect(),
+            color: net
+                .lines
+                .iter()
+                .find(|(_, r)| r.steps.iter().any(|t| t.seg == s.id))
+                .and_then(|(k, _)| net.line_colors.get(k).cloned().flatten()),
         });
     }
     for i in net.graph.validate() {

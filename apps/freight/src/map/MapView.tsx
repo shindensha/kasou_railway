@@ -105,8 +105,8 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
       tileSize: 256,
       minzoom: l.minzoom,
       maxzoom: l.maxzoom,
-      // 出典は全レイヤ同じ文言（地図表示中は常に表示）
-      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>`,
+      // 出典は全レイヤ共通の文言（地図表示中は常に表示）。レイヤ固有の追記があれば添える
+      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>${l.extra ? `、${escapeHtml(l.extra)}` : ""}`,
     };
     layers.push({
       id: `base-${l.id}`,

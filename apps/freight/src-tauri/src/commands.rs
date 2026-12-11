@@ -275,12 +275,29 @@ pub async fn route_candidates(
 ) -> ApiResult<app_service_freight::route::CandidatesView> {
     let terrain = st.terrain.clone();
     let w = st.writer.clone();
+    let ctl = st.route_ctl.clone();
+    ctl.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    ctl.percent.store(0, std::sync::atomic::Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let net = app_service_freight::network::current(&w)?;
-        app_service_freight::route::compute(&input, terrain.as_ref(), &net)
+        app_service_freight::route::compute(&input, terrain.as_ref(), &net, &ctl)
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
+/// 自動ルート候補の探索を取り消す。
+#[tauri::command]
+pub fn route_cancel(st: State<'_, AppState>) {
+    st.route_ctl
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 自動ルート候補の探索の進み具合（0〜100）。
+#[tauri::command]
+pub fn route_progress(st: State<'_, AppState>) -> u32 {
+    st.route_ctl.percent.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// 確定した線路の詳細（編集画面用）。
