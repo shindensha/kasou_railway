@@ -92,7 +92,10 @@ export function Workspace() {
   }, [project, netRev]);
   const toggleCost = (on: boolean) =>
     void api.costModeSet(on).then(
-      () => setNetRev((n) => n + 1),
+      () => {
+        setCostMode(on);
+        setNetRev((n) => n + 1);
+      },
       (e: ApiError) => toast.error(formatApiError(e)),
     );
   useEffect(() => setVips(null), [ips]);

@@ -339,7 +339,7 @@ pub fn compute_with(
                     violations.push(ViolationView {
                         error: true,
                         from_m: (c.at.s_a - 5.0).max(0.0),
-                        to_m: c.at.s_a + 5.0,
+                        to_m: (c.at.s_a + 5.0).min(h.total_len),
                         message: format!(
                             "{:.0}m：線路 {} との立体交差の離隔 {:.1}m が必要な {:.1}m に足りません。{}",
                             c.at.s_a,
@@ -363,6 +363,7 @@ pub fn compute_with(
             }
         }
     }
+    crossings.sort_by(|a, b| a.s_m.total_cmp(&b.s_m).then(a.segment.cmp(&b.segment)));
     let can_commit = input.relaxed || !violations.iter().any(|v| v.error);
 
     let manual: Vec<StructureSpan> = input

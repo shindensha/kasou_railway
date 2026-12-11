@@ -99,7 +99,7 @@ function Chart({ v, w, h }: { v: ProfileView; w: number; h: number }) {
       ))}
       {v.crossings.map((c, i) => (
         <g key={`x${i}`} className={c.ok ? "kr-cross-ok" : "kr-cross-ng"}>
-          <line x1={sc.x(c.s_m)} x2={sc.x(c.s_m)} y1={sc.y(c.z_self)} y2={sc.y(c.z_other)} />
+          <line x1={sc.x(c.s_m)} x2={sc.x(c.s_m)} y1={0} y2={H} />
           <rect x={sc.x(c.s_m) - 4} y={sc.y(c.z_other) - 2} width={8} height={4} />
           <title>{`線路 ${c.segment} と交差：離隔 ${c.dz.toFixed(1)}m（必要 ${c.required.toFixed(1)}m）${c.ok ? "" : "　不足"}`}</title>
         </g>

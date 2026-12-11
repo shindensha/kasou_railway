@@ -72,10 +72,13 @@ pub fn plan_crossings(a: &Trace, b: &Trace, end_tol_m: f64) -> Vec<PlanCrossing>
             let qp = (q.0 - p.0, q.1 - p.1);
             let t = (qp.0 * sv.1 - qp.1 * sv.0) / den;
             let u = (qp.0 * r.1 - qp.1 * r.0) / den;
-            // 線分の端どうしでの二重検出を避けるため、終わり側は開区間
-            if !((0.0..1.0).contains(&t) && (0.0..1.0).contains(&u)) {
+            // 線分の境目での丸め誤差による見逃しを防ぎ、重複は後で除く
+            const EPS: f64 = 1e-9;
+            if !((-EPS..=1.0 + EPS).contains(&t) && (-EPS..=1.0 + EPS).contains(&u)) {
                 continue;
             }
+            let t = t.clamp(0.0, 1.0);
+            let u = u.clamp(0.0, 1.0);
             let s_a = a.s[i] + t * (a.s[i + 1] - a.s[i]);
             let s_b = b.s[j] + u * (b.s[j + 1] - b.s[j]);
             let near_end = |s: f64, l: f64| s < end_tol_m || s > l - end_tol_m;
@@ -90,8 +93,18 @@ pub fn plan_crossings(a: &Trace, b: &Trace, end_tol_m: f64) -> Vec<PlanCrossing>
             });
         }
     }
-    out.sort_by(|x, y| x.s_a.total_cmp(&y.s_a));
-    out
+    out.sort_by(|x, y| x.s_a.total_cmp(&y.s_a).then(x.s_b.total_cmp(&y.s_b)));
+    let mut dedup: Vec<PlanCrossing> = Vec::with_capacity(out.len());
+    for c in out {
+        let dup = match dedup.last() {
+            Some(p) => (p.s_a - c.s_a).abs() < 1e-3 && (p.s_b - c.s_b).abs() < 1e-3,
+            None => false,
+        };
+        if !dup {
+            dedup.push(c);
+        }
+    }
+    dedup
 }
 
 /// 必要離隔の設定。
@@ -208,6 +221,12 @@ mod tests {
         // 交点が線分の境目でも1回だけ
         let d = line((500.0, -500.0), (500.0, 500.0));
         assert_eq!(plan_crossings(&a, &d, 1.0).len(), 1);
+        // 斜め交差で線分の頂点ちょうどを通る場合も、丸め誤差で見逃さず1回だけ検出する
+        let s1 = Trace::from_points(vec![(0.0, 0.0), (300.0, 100.0), (600.0, 200.0)]);
+        let s2 = Trace::from_points(vec![(200.0, 300.0), (300.0, 100.0), (400.0, -100.0)]);
+        let sc = plan_crossings(&s1, &s2, 1.0);
+        assert_eq!(sc.len(), 1);
+        assert!((sc[0].x - 300.0).abs() < 1e-6 && (sc[0].y - 100.0).abs() < 1e-6);
     }
 
     #[test]
