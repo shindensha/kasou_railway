@@ -18,7 +18,13 @@ export interface LayerDef {
 export const LAYERS: readonly LayerDef[] = [
   { id: "pale", label: "淡色地図", minzoom: 5, maxzoom: 18 },
   { id: "std", label: "標準地図", minzoom: 5, maxzoom: 18 },
-  { id: "photo", label: "写真", minzoom: 2, maxzoom: 18, extra: "写真の一部に GRUS画像（© Axelspace）" },
+  {
+    id: "photo",
+    label: "写真",
+    minzoom: 2,
+    maxzoom: 18,
+    extra: "写真の一部に GRUS画像（© Axelspace）",
+  },
   { id: "hillshade", label: "陰影起伏図", minzoom: 2, maxzoom: 16 },
 ];
 
@@ -42,7 +48,10 @@ export function tileTemplate(base: string, layer: LayerDef["id"]): string {
 }
 
 /** 日本全体が収まる初期表示。 */
-export const JAPAN_VIEW = { center: [137.0, 37.5] as [number, number], zoom: 4.6 };
+export const JAPAN_VIEW = {
+  center: [137.0, 37.5] as [number, number],
+  zoom: 4.6,
+};
 /** 地図を動かせる範囲（日本の周辺に限る）。 */
 export const JAPAN_BOUNDS: [[number, number], [number, number]] = [
   [115.0, 15.0],

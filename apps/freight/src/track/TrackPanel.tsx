@@ -19,6 +19,17 @@ export interface TrackPanelProps {
   /** 自動ルート候補（T-113） */
   onFindRoutes: () => void;
   finding: boolean;
+  /** 道具：線を引く・確定した線路を選ぶ */
+  tool?: "draw" | "select";
+  onTool?: (t: "draw" | "select") => void;
+  /** 確定した線路を編集しているとき、その線路 */
+  editingId?: number | null;
+  onCancelEdit?: () => void;
+  /** 動かせない IP（ほかの線路とつながっている端） */
+  locked?: readonly boolean[];
+  /** 始点・終点を既存の線路に分岐でつなぐ */
+  connectStart?: number | null;
+  connectEnd?: number | null;
 }
 
 function RadiusInput({
@@ -63,14 +74,65 @@ function RadiusInput({
   );
 }
 
-export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCount, commitBlock, committing, onCommit, onFindRoutes, finding }: TrackPanelProps) {
+export function TrackPanel({
+  ips,
+  view,
+  error,
+  dispatch,
+  trackCount,
+  onTrackCount,
+  commitBlock,
+  committing,
+  onCommit,
+  onFindRoutes,
+  finding,
+  tool = "draw",
+  onTool,
+  editingId = null,
+  onCancelEdit,
+  locked = [],
+  connectStart = null,
+  connectEnd = null,
+}: TrackPanelProps) {
   const curveAt = new Map((view?.curves ?? []).map((c) => [c.ip, c]));
+  const editing = editingId !== null;
   return (
     <section className="kr-track" aria-label="線形の下書き">
-      <h2>線形の下書き</h2>
+      {onTool ? (
+        <div className="kr-seg" role="radiogroup" aria-label="道具">
+          {(
+            [
+              ["draw", editing ? "線形を直す" : "線を引く"],
+              ["select", "線路を選ぶ"],
+            ] as const
+          ).map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={tool === k}
+              className={tool === k ? "is-active" : undefined}
+              onClick={() => onTool(k)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <h2>{editing ? `線路 ${editingId} を編集中` : "線形の下書き"}</h2>
       <p className="kr-muted">
-        地図をクリックして IP（交点）を置きます。半径 R が空欄なら自動で決めます（灰色の数字）。長さの単位は m。「確定」で線路網に加えます（元に戻せます）。
+        {tool === "select"
+          ? "確定した線路をクリックすると選べます。"
+          : editing
+            ? "IP（番号の付いた丸）はドラッグで動かせます。地図をクリックすると IP を足します。ほかの線路とつながっている端（灰色）は動かせません。"
+            : "地図をクリックして IP（交点）を置きます。最初と最後の IP を確定した線路の上に置くと、分岐器でつなぎます。IP はドラッグで動かせます。半径 R が空欄なら自動です（灰色の数字）。「確定」で線路網に加えます（元に戻せます）。"}
       </p>
+      {connectStart !== null || connectEnd !== null ? (
+        <p className="kr-small" data-testid="connects">
+          {connectStart !== null ? `始点を線路 ${connectStart} に分岐でつなぐ。` : ""}
+          {connectEnd !== null ? `終点を線路 ${connectEnd} に分岐でつなぐ。` : ""}
+        </p>
+      ) : null}
       {ips.length === 0 ? (
         <p className="kr-muted">IP がありません。</p>
       ) : (
@@ -112,16 +174,30 @@ export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCoun
                         type="checkbox"
                         aria-label="緩和曲線"
                         checked={p.transition}
-                        onChange={(e) => dispatch({ type: "setTransition", index: i, on: e.target.checked })}
+                        onChange={(e) =>
+                          dispatch({
+                            type: "setTransition",
+                            index: i,
+                            on: e.target.checked,
+                          })
+                        }
                       />
                     )}
-                    {c && c.transition_m > 0 ? <span className="kr-muted"> {c.transition_m}</span> : null}
+                    {c && c.transition_m > 0 ? (
+                      <span className="kr-muted"> {c.transition_m}</span>
+                    ) : null}
                   </td>
                   <td>{c ? `${c.deflection_deg.toFixed(1)}°` : "—"}</td>
                   <td>{c ? c.tangent_len_m.toFixed(0) : "—"}</td>
                   <td>{c ? c.curve_len_m.toFixed(0) : "—"}</td>
                   <td>
-                    <button type="button" aria-label={`IP ${i + 1} を削除`} onClick={() => dispatch({ type: "remove", index: i })}>
+                    <button
+                      type="button"
+                      aria-label={`IP ${i + 1} を削除`}
+                      disabled={locked[i] === true}
+                      title={locked[i] ? "ほかの線路とつながっている端は消せません" : undefined}
+                      onClick={() => dispatch({ type: "remove", index: i })}
+                    >
                       ×
                     </button>
                   </td>
@@ -148,17 +224,39 @@ export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCoun
         </ul>
       ) : null}
       <div className="row">
-        <label>
-          線数{" "}
-          <select aria-label="線数" value={trackCount} onChange={(e) => onTrackCount(Number(e.target.value) as 1 | 2 | 4)}>
-            <option value={1}>単線</option>
-            <option value={2}>複線</option>
-            <option value={4}>複々線</option>
-          </select>
-        </label>
-        <button type="button" className="primary" disabled={commitBlock !== null || committing} title={commitBlock ?? "線路網に加えます（元に戻せます）"} onClick={onCommit}>
-          {committing ? "確定中…" : "確定"}
+        {editing ? null : (
+          <label>
+            線数{" "}
+            <select
+              aria-label="線数"
+              value={trackCount}
+              onChange={(e) => onTrackCount(Number(e.target.value) as 1 | 2 | 4)}
+            >
+              <option value={1}>単線</option>
+              <option value={2}>複線</option>
+              <option value={4}>複々線</option>
+            </select>
+          </label>
+        )}
+        <button
+          type="button"
+          className="primary"
+          disabled={commitBlock !== null || committing}
+          title={
+            commitBlock ??
+            (editing
+              ? "線路の変更を保存します（元に戻せます）"
+              : "線路網に加えます（元に戻せます）")
+          }
+          onClick={onCommit}
+        >
+          {committing ? (editing ? "保存中…" : "確定中…") : editing ? "変更を保存" : "確定"}
         </button>
+        {editing ? (
+          <button type="button" onClick={onCancelEdit}>
+            編集をやめる
+          </button>
+        ) : null}
         <button
           type="button"
           disabled={ips.length < 2 || finding}
@@ -167,9 +265,15 @@ export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCoun
         >
           {finding ? "探索中…" : "ルート候補"}
         </button>
-        <button type="button" disabled={ips.length === 0} onClick={() => dispatch({ type: "clear" })}>
-          すべて消す
-        </button>
+        {editing ? null : (
+          <button
+            type="button"
+            disabled={ips.length === 0}
+            onClick={() => dispatch({ type: "clear" })}
+          >
+            すべて消す
+          </button>
+        )}
       </div>
       {commitBlock && ips.length >= 2 ? <p className="kr-muted kr-small">{commitBlock}</p> : null}
     </section>
