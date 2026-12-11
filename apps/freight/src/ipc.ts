@@ -115,6 +115,32 @@ export interface NetView {
   issues: string[];
 }
 
+export interface Candidate {
+  key: string;
+  name: string;
+  ips: AlignIpInput[];
+  line: [number, number][];
+  stats: {
+    length_m: number;
+    max_grade_permil: number;
+    mean_grade_permil: number;
+    min_radius_m: number | null;
+    tunnel_m: number;
+    bridge_viaduct_m: number;
+    earthwork_m3: number;
+    cost: number | null;
+    run_time_s: number;
+  };
+  valid: boolean;
+  errors: number;
+}
+
+export interface CandidatesView {
+  cell_m: number;
+  candidates: Candidate[];
+  notes: string[];
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -140,6 +166,8 @@ export const api = {
   profileCompute: (input: ProfileInput) => call<ProfileView>(inv, "profile_compute", { input }),
   networkCommit: (input: { profile: ProfileInput; track_count: number }) => call<CommitResult>(inv, "network_commit", { input }),
   networkView: () => call<NetView>(inv, "network_view"),
+  routeCandidates: (input: { ips: AlignIpInput[]; cost_mode: boolean; class: string }) =>
+    call<CandidatesView>(inv, "route_candidates", { input }),
   costModeGet: () => call<boolean>(inv, "cost_mode_get"),
   costModeSet: (on: boolean) => call<void>(inv, "cost_mode_set", { on }),
 };

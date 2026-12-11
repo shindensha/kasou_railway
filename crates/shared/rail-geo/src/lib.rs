@@ -11,11 +11,12 @@
 //! - [`crossing`]：立体交差の判定（交点・必要離隔・修正案、T-109）
 //! - [`cost`]：建設費（評価指標、架空の単価、T-114）
 //! - [`offset`]：並行線（線数・線間距離、T-111）
+//! - [`route_search`]：自動ルート候補の探索（コストグリッド上の A*、T-113）
 //! - [`speed`]：制限速度（曲線・分岐器・下り勾配・手動）の自動計算（T-110）
 //!
 //! 角度はラジアン、長さはメートル。向きは ENU の数学的な角度（東から反時計回り）。
 //!
-//! trace: T-105, T-106, T-107, T-108, T-109, T-110, T-111, T-114
+//! trace: T-105, T-106, T-107, T-108, T-109, T-110, T-111, T-113, T-114
 
 pub mod cant;
 pub mod constraints;
@@ -24,6 +25,7 @@ pub mod crossing;
 pub mod enu;
 pub mod horizontal;
 pub mod offset;
+pub mod route_search;
 pub mod speed;
 pub mod structure;
 pub mod vertical;

@@ -145,6 +145,7 @@ pub fn run() {
             commands::profile_compute,
             commands::network_commit,
             commands::network_view,
+            commands::route_candidates,
             commands::cost_mode_get,
             commands::cost_mode_set,
             commands::open_attribution_link,

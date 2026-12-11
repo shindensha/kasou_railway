@@ -127,6 +127,15 @@ try {
   // 建設費モード（T-114）はプロジェクト設定なので、プロジェクトがなければ切り替えられない
   const costBox = await browser.$('//label[contains(., "建設費")]/input');
   check((await costBox.isExisting()) && !(await costBox.isEnabled()), "プロジェクトがなければ建設費モードは切り替えられない");
+
+  // 自動ルート候補（T-113）：この環境は標高を取得できないので、理由が出る（通信できる環境では比較表が出る）
+  await (await browser.$("button=ルート候補")).click();
+  const candPanel = await browser.$('[aria-label="ルート候補"]');
+  const candShown = await browser
+    .waitUntil(async () => (await candPanel.isExisting()) && /標高を取得できない|延長/.test(await candPanel.getText()), { timeout: 60000 })
+    .then(() => true, () => false);
+  check(candShown, "ルート候補を押すと、比較表か取得できない理由が出る");
+  await browser.saveScreenshot(resolve(shots, "09-candidates.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

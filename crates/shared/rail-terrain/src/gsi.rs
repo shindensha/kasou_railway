@@ -183,6 +183,15 @@ impl TerrainProvider for GsiTerrain {
         self.bilinear(x, y, &|i, j| self.z15_value(i, j))
     }
 
+    /// DEM10B（z14）だけを補間する。z15 の3層を読むより取得するタイルが少ない（T-113）。
+    fn elevation_coarse_at(&self, p: LonLat) -> Result<Option<f64>, TerrainError> {
+        if !JAPAN.contains(p) {
+            return Err(TerrainError::OutOfCoverage);
+        }
+        let (x, y) = world_px(p, 14);
+        self.bilinear(x, y, &|i, j| self.pixel(DemLayer::Dem10b, i, j))
+    }
+
     fn raster_tile(&self, layer: LayerId, z: u8, x: u32, y: u32) -> Result<TileBytes, TerrainError> {
         let (zmin, zmax) = layer.zoom_range();
         if z < zmin || z > zmax {
@@ -331,6 +340,24 @@ mod tests {
         )));
         let h = g.elevation_at(p)?.unwrap_or(f64::NAN);
         assert!((300.0..=301.0).contains(&h), "{h}");
+        Ok(())
+    }
+
+    #[test]
+    fn coarse_reads_only_dem10b() -> Result<(), TerrainError> {
+        // 5A は 100m、10B は 300m：粗い標高は 10B だけを読む（T-113）
+        let a: PixelFn = Box::new(|_, _| Some(100.0));
+        let c: PixelFn = Box::new(|_, _| Some(300.0));
+        let s = src(vec![(DemLayer::Dem5a, a), (DemLayer::Dem10b, c)], vec![]);
+        let calls = s.calls.clone();
+        let g = GsiTerrain::new(Box::new(s));
+        let (gi, gj) = base();
+        assert_eq!(g.elevation_coarse_at(center(gi, gj))?, Some(300.0));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "10B のタイル1枚だけ");
+        assert!(matches!(
+            g.elevation_coarse_at(LonLat::new(0.0, 0.0)),
+            Err(TerrainError::OutOfCoverage)
+        ));
         Ok(())
     }
 

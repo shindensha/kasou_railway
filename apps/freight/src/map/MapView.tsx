@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AttributionControl, Map as MlMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import type { GeoJSONSource, StyleSpecification } from "maplibre-gl";
-import type { networkGeoJson, overlayGeoJson } from "../track/draft";
+import type { candidatesGeoJson, networkGeoJson, overlayGeoJson } from "../track/draft";
 import "maplibre-gl/dist/maplibre-gl.css";
 // MapLibre 6 は自分の URL（http/https のときだけ）から作業スレッド（Web Worker）の場所を推測する。
 // Tauri のページ（tauri://・http://tauri.localhost）では見つからず、GeoJSON（線形の重ね描き）が描かれないため、
@@ -31,6 +31,8 @@ export interface MapViewProps {
   onMapClick?: (lon: number, lat: number) => void;
   /** 確定した線路網（T-111） */
   network?: ReturnType<typeof networkGeoJson>;
+  /** ルート候補（T-113） */
+  candidates?: ReturnType<typeof candidatesGeoJson>;
 }
 
 export type Overlay = ReturnType<typeof overlayGeoJson>;
@@ -41,6 +43,18 @@ function addOverlayLayers(m: MlMap) {
   const empty = { type: "FeatureCollection" as const, features: [] };
   // 確定した線路網（下書きより下に描く）
   m.addSource("net", { type: "geojson", data: empty });
+  m.addSource("cand", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "cand-line",
+    type: "line",
+    source: "cand",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": ["get", "color"],
+      "line-width": ["case", ["get", "selected"], 5, 3],
+      "line-opacity": ["case", ["get", "selected"], 1, 0.6],
+    },
+  });
   m.addLayer({
     id: "net-line",
     type: "line",
@@ -104,7 +118,7 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
   return { version: 8, sources, layers };
 }
 
-export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick, network }: MapViewProps) {
+export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick, network, candidates }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
@@ -179,6 +193,11 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
     const src = ready ? (map.current?.getSource("net") as GeoJSONSource | undefined) : undefined;
     src?.setData(network ?? { type: "FeatureCollection", features: [] });
   }, [ready, network]);
+
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("cand") as GeoJSONSource | undefined) : undefined;
+    src?.setData(candidates ?? { type: "FeatureCollection", features: [] });
+  }, [ready, candidates]);
 
   useEffect(() => {
     if (ready && map.current) map.current.getCanvas().style.cursor = onMapClick ? "crosshair" : "";
