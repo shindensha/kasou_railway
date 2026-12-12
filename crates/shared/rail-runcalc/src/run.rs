@@ -254,6 +254,9 @@ pub fn compute_run(train: &TrainDyn, req: &RunRequest) -> Result<RunResult, RunE
     let vtrain = train.max_speed_kmh * KMH;
     let mut base = vec![vtrain; n + 1];
     for lim in &path.limits {
+        if lim.to_m < 0.0 || lim.from_m > len {
+            continue;
+        }
         let v = lim.v_kmh * KMH;
         let i0 = (lim.from_m / h).ceil().max(0.0) as usize;
         let i1 = ((lim.to_m / h).floor().max(0.0) as usize).min(n);
@@ -416,7 +419,19 @@ pub fn compute_run(train: &TrainDyn, req: &RunRequest) -> Result<RunResult, RunE
                 break;
             }
         }
+        if brake_fail.is_none() && (i0..i1).any(|i| v[i] + v[i + 1] <= 0.0) {
+            brake_fail = Some(i1);
+        }
         if let Some(i) = brake_fail {
+            for j in (i0 + 1)..=i {
+                let sum = v[j - 1] + v[j];
+                t[j] = if sum > 0.0 {
+                    t[j - 1] + 2.0 * h / sum
+                } else {
+                    t[j - 1]
+                };
+                phase[j - 1] = Phase::Brake;
+            }
             warnings.push(RunWarning::InsufficientBrake { at_m: s_at(i) });
             failed_at = Some(i);
             sections.push(empty);

@@ -30,10 +30,14 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
   const [runErr, setRunErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!active || !hasProject) {
+    if (!hasProject) {
       setView(EMPTY);
+      setLines([]);
+      setRun(null);
+      setRunErr(null);
       return;
     }
+    if (!active) return;
     let alive = true;
     Promise.all([api.stockView(), api.networkView()]).then(
       ([v, n]) => {

@@ -32,6 +32,7 @@ export function ConsistEditor(p: Props) {
   const [rows, setRows] = useState<Row[]>(consist.slots);
   const [addUnit, setAddUnit] = useState<string>("");
   const [other, setOther] = useState<string>("");
+  const otherId = p.others.some((c) => String(c.id) === other) ? other : "";
   // 保存された内容が変わったら手元の変更を捨てる
   const savedKey = JSON.stringify([consist.name, consist.slots]);
   useEffect(() => {
@@ -211,7 +212,7 @@ export function ConsistEditor(p: Props) {
         <div className="kr-row">
           <select
             aria-label="連結する編成"
-            value={other}
+            value={otherId}
             onChange={(e) => setOther(e.target.value)}
           >
             <option value="">（連結する編成）</option>
@@ -223,15 +224,15 @@ export function ConsistEditor(p: Props) {
           </select>
           <button
             type="button"
-            disabled={!other || dirty || p.busy}
-            onClick={() => p.onCouple(Number(other), true)}
+            disabled={!otherId || dirty || p.busy}
+            onClick={() => p.onCouple(Number(otherId), true)}
           >
             前に連結
           </button>
           <button
             type="button"
-            disabled={!other || dirty || p.busy}
-            onClick={() => p.onCouple(Number(other), false)}
+            disabled={!otherId || dirty || p.busy}
+            onClick={() => p.onCouple(Number(otherId), false)}
           >
             後ろに連結
           </button>

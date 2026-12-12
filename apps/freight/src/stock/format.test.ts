@@ -33,5 +33,7 @@ describe("車両画面の変換", () => {
     expect(parseStops("")).toEqual([]);
     expect(parseStops("x")).toBeNull();
     expect(parseStops("100:-1")).toBeNull();
+    expect(parseStops("2000:")).toBeNull();
+    expect(parseStops("2000:60:10")).toBeNull();
   });
 });

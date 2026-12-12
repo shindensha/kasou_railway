@@ -368,13 +368,11 @@ impl VehicleType {
                 "動力のない車両には電化方式・ディーゼルを指定しません",
             ));
         }
-        // ブレーキの効かない車両（回送の貨車など）は 0 を許す
-        let brake_ok = self.brake.points.iter().all(|p| p.y == 0.0) && !self.brake.points.is_empty()
-            || self.brake.validate(CurveKind::Decel).is_ok();
-        if !brake_ok {
-            if let Err(e) = self.brake.validate(CurveKind::Decel) {
-                out.push(curve_issue("brake", "減速性能", e));
-            }
+        // ブレーキの効かない車両（回送の貨車など）は全点 0 を許す（速度の並びなどは検証する）
+        match self.brake.validate(CurveKind::Decel) {
+            Ok(()) => {}
+            Err(CurveError::ZeroAtStart) if self.brake.points.iter().all(|p| p.y == 0.0) => {}
+            Err(e) => out.push(curve_issue("brake", "減速性能", e)),
         }
         range(
             &mut out,

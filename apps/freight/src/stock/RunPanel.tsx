@@ -20,8 +20,10 @@ export function RunPanel(p: Props) {
   const [line, setLine] = useState<string>("");
   const [reverse, setReverse] = useState(false);
   const [stops, setStops] = useState("");
-  const cid = consist || String(runnable[0]?.id ?? "");
-  const lid = line || String(p.lines[0]?.id ?? "");
+  const cid = runnable.some((c) => String(c.id) === consist)
+    ? consist
+    : String(runnable[0]?.id ?? "");
+  const lid = p.lines.some((l) => String(l.id) === line) ? line : String(p.lines[0]?.id ?? "");
   const parsed = parseStops(stops);
   const r = p.result;
   const total = r?.result.total_ms ?? null;

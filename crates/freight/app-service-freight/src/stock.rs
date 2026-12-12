@@ -892,7 +892,10 @@ pub fn couple_consists(d: &mut StockData, id: i64, other: i64, at_front: bool) -
     let b = get_consist(d, other)?;
     let joined = a.consist.coupled(&b.consist, at_front);
     d.consists.remove(&other);
-    check_consist(d, Some(id), &a.name, &joined)?;
+    if let Err(e) = check_consist(d, Some(id), &a.name, &joined) {
+        d.consists.insert(other, b);
+        return Err(e);
+    }
     d.consists.insert(
         id,
         NamedConsist {

@@ -216,9 +216,10 @@ impl TrainDyn {
 
     /// 画面表示用の概要。
     pub fn summary(&self) -> TrainSummary {
-        let f0 = self
-            .tractive_n(0.0, Electrification::DC1500, false)
-            .max(self.tractive_n(0.0, Electrification::None, false));
+        let mut f0 = self.tractive_n(0.0, Electrification::None, false);
+        for e in self.compat().power {
+            f0 = f0.max(self.tractive_n(0.0, e, false));
+        }
         let r0 = self.running_resistance_n(0.0, 0.0);
         TrainSummary {
             length_m: self.length_m,
@@ -392,5 +393,10 @@ pub(crate) mod tests {
         assert_eq!(s.cars, 2);
         assert_eq!(s.gauges, vec![1067]);
         assert!((s.start_force_kn - 330.0).abs() < 1e-9);
+        // 交流専用の機関車でも起動引張力が正しく表示される
+        let mut ac_only = loco();
+        ac_only.power = vec![Electrification::AC20K_50];
+        let s_ac = TrainDyn::from_types(&[(ac_only, 0.0)]).summary();
+        assert!((s_ac.start_force_kn - 330.0).abs() < 1e-9);
     }
 }

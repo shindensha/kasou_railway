@@ -69,7 +69,11 @@ export function parseStops(text: string): StopSpec[] | null {
     .filter((x) => x !== "");
   const out: StopSpec[] = [];
   for (const p of parts) {
-    const [a, b] = p.split(/[:：]/);
+    const segs = p.split(/[:：]/);
+    if (segs.length > 2) return null;
+    const a = segs[0]?.trim() ?? "";
+    const b = segs[1]?.trim();
+    if (a === "" || (segs.length === 2 && b === "")) return null;
     const at = Number(a);
     const dwell = b === undefined ? 30 : Number(b);
     if (!Number.isFinite(at) || !Number.isFinite(dwell) || dwell < 0) return null;

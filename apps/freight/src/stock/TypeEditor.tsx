@@ -105,8 +105,13 @@ function fromDraft(d: Draft): TypeDto | string {
   if (br === null) return "減速性能は「速度,値; 速度,値」の形で入れてください";
   if (tn === null) return "牽引定数は「勾配,重量; 勾配,重量」の形で入れてください";
   out.traction_curve = out.traction === "none" ? [] : tr;
+  if (out.traction === "none") {
+    out.power = [];
+    out.diesel = false;
+    out.dead_sections = [];
+  }
   out.brake_curve = br;
-  out.tonnage = tn;
+  out.tonnage = out.category === "loco" ? tn : [];
   return out;
 }
 
@@ -137,7 +142,10 @@ export function TypeEditor(p: Props) {
     setMsg(null);
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (selId === null && p.types.length > 0) setSelId(p.types[0]!.id);
+    if (selId === "new") return;
+    if (selId === null || !p.types.some((t) => t.id === selId)) {
+      setSelId(p.types[0]?.id ?? null);
+    }
   }, [p.types, selId]);
   const d = draft.dto;
   const setDto = (patch: Partial<TypeDto>) =>
