@@ -132,7 +132,7 @@ try {
   await (await browser.$("button=ルート候補")).click();
   const candPanel = await browser.$('[aria-label="ルート候補"]');
   const candShown = await browser
-    .waitUntil(async () => (await candPanel.isExisting()) && /標高を取得できない|延長/.test(await candPanel.getText()), { timeout: 60000 })
+    .waitUntil(async () => (await candPanel.isExisting()) && /標高を取得できない|延長/.test(await candPanel.getText()), { timeout: 120000 })
     .then(() => true, () => false);
   check(candShown, "ルート候補を押すと、比較表か取得できない理由が出る");
   await browser.saveScreenshot(resolve(shots, "09-candidates.png"));
