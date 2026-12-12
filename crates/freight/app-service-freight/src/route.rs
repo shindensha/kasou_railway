@@ -169,10 +169,8 @@ fn elevation_grid(
                 });
             }
         });
-        if let Ok(mut g) = first_err.lock() {
-            if let Some(e) = g.take() {
-                return Err(e);
-            }
+        if let Some(e) = first_err.into_inner().ok().flatten() {
+            return Err(e);
         }
     }
     ctl.check()?;
