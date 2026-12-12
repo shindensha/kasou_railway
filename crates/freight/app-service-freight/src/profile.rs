@@ -72,6 +72,9 @@ pub struct SwitchZoneInput {
     pub from_m: f64,
     pub to_m: f64,
     pub number: u8,
+    /// 制限速度の上書き [km/h]（T-203）
+    #[serde(default)]
+    pub speed_kmh: Option<f64>,
 }
 
 impl ProfileInput {
@@ -522,6 +525,7 @@ pub fn compute_with(
         .switch_zones
         .iter()
         .map(|z| rail_geo::speed::SwitchZone {
+            speed_kmh: z.speed_kmh,
             from_m: z.from_m,
             to_m: z.to_m,
             number: z.number,

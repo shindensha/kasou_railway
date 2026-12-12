@@ -59,6 +59,18 @@ export interface MapViewProps {
   network?: ReturnType<typeof networkGeoJson>;
   /** ルート候補（T-113） */
   candidates?: ReturnType<typeof candidatesGeoJson>;
+  /** 駅エリアの多角形（T-201） */
+  areas?: AreasGeoJson;
+}
+
+/** 駅エリアの多角形（selected：選んだ駅、draft：描いている途中） */
+export interface AreasGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { id: number; selected: boolean; draft: boolean };
+    geometry: { type: "Polygon"; coordinates: [number, number][][] };
+  }[];
 }
 
 export type Overlay = ReturnType<typeof overlayGeoJson>;
@@ -98,6 +110,27 @@ const OVERLAY_IDS = ["tangents", "line", "ips"] as const;
 
 function addOverlayLayers(m: MlMap) {
   const empty = { type: "FeatureCollection" as const, features: [] };
+  // 駅エリア（T-201。線路網より下に描く）
+  m.addSource("st-area", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "st-area-fill",
+    type: "fill",
+    source: "st-area",
+    paint: {
+      "fill-color": ["case", ["get", "draft"], "#e67e22", "#2e86c1"],
+      "fill-opacity": ["case", ["get", "selected"], 0.22, 0.1],
+    },
+  });
+  m.addLayer({
+    id: "st-area-line",
+    type: "line",
+    source: "st-area",
+    paint: {
+      "line-color": ["case", ["get", "draft"], "#e67e22", "#2e86c1"],
+      "line-width": ["case", ["get", "selected"], 3, 1.5],
+      "line-dasharray": [2, 1],
+    },
+  });
   // 確定した線路網（下書きより下に描く）
   m.addSource("net", { type: "geojson", data: empty });
   m.addSource("cand", { type: "geojson", data: empty });
@@ -216,6 +249,7 @@ export function MapView({
   ipMarkers,
   onIpDrag,
   nodes,
+  areas,
 }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
@@ -327,6 +361,13 @@ export function MapView({
       : undefined;
     src?.setData(nodes ?? { type: "FeatureCollection", features: [] });
   }, [ready, nodes]);
+
+  useEffect(() => {
+    const src = ready
+      ? (map.current?.getSource("st-area") as GeoJSONSource | undefined)
+      : undefined;
+    src?.setData(areas ?? { type: "FeatureCollection", features: [] });
+  }, [ready, areas]);
 
   // IP の印（ドラッグで動かす）。数が変わったら作り直し、それ以外は位置だけ合わせる
   useEffect(() => {

@@ -565,3 +565,91 @@ pub async fn run_compute(
 ) -> ApiResult<app_service_freight::runpath::RunView> {
     on_writer(&st, move |w| app_service_freight::runpath::run(w, input)).await
 }
+
+// ---- 駅と配線（M3：T-201〜T-204・FT-003） ----
+
+use app_service_freight::station as stn;
+
+fn net_edit<R: Send + 'static>(
+    w: &app_service_freight::Writer,
+    f: impl FnOnce(&mut app_service_freight::network::Network) -> ApiResult<(String, R)> + Send + 'static,
+) -> ApiResult<R> {
+    app_service_freight::netmodel::edit(w, f)
+}
+
+/// 駅の一覧（プロジェクトがなければ空）。
+#[tauri::command]
+pub async fn station_list(st: State<'_, AppState>) -> ApiResult<Vec<stn::StationView>> {
+    on_writer(&st, |w| {
+        let net = app_service_freight::network::current(w)?;
+        Ok(stn::list(&net))
+    })
+    .await
+}
+
+/// 駅の詳細（配線図・線路・分岐器・ホーム）。
+#[tauri::command]
+pub async fn station_detail(st: State<'_, AppState>, id: i64) -> ApiResult<stn::StationDetail> {
+    on_writer(&st, move |w| {
+        stn::detail(&app_service_freight::network::current(w)?, id)
+    })
+    .await
+}
+
+/// すべてのホーム（走行計算の停車に使う）。
+#[tauri::command]
+pub async fn station_platforms(st: State<'_, AppState>) -> ApiResult<Vec<stn::PlatformView>> {
+    on_writer(&st, |w| {
+        Ok(stn::platforms(&app_service_freight::network::current(w)?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn station_save(st: State<'_, AppState>, input: stn::StationInput) -> ApiResult<i64> {
+    on_writer(&st, move |w| net_edit(w, move |n| stn::save_station(n, &input))).await
+}
+
+#[tauri::command]
+pub async fn station_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| Ok((stn::delete_station(n, id)?, ())))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn station_role_set(st: State<'_, AppState>, input: stn::RoleInput) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| Ok((stn::set_role(n, &input)?, ())))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn station_platform_save(st: State<'_, AppState>, input: stn::PlatformInput) -> ApiResult<i64> {
+    on_writer(&st, move |w| net_edit(w, move |n| stn::save_platform(n, &input))).await
+}
+
+#[tauri::command]
+pub async fn station_platform_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| Ok((stn::delete_platform(n, id)?, ())))
+    })
+    .await
+}
+
+/// 分岐側の制限速度の上書き（null で番数からの既定値に戻す）。
+#[tauri::command]
+pub async fn station_switch_speed(st: State<'_, AppState>, node: i64, speed: Option<f64>) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| Ok((stn::set_switch_speed(n, node, speed)?, ())))
+    })
+    .await
+}
+
+/// 番線を足す（本線から分岐して並行し、本線に戻る線路）。返り値は新しい線路の ID。
+#[tauri::command]
+pub async fn station_add_track(st: State<'_, AppState>, input: stn::AddTrackInput) -> ApiResult<i64> {
+    on_writer(&st, move |w| net_edit(w, move |n| stn::add_track(n, &input))).await
+}

@@ -1,5 +1,5 @@
 // 起動スモーク（T-002・T-009・FT-008）：アプリを WebDriver で起動し、トップ画面と診断画面を確かめて画面写真を残す。
-// trace: T-002, T-009, T-103, FT-008, T-301
+// trace: T-002, T-009, T-103, FT-008, T-301, T-201
 //
 // 必要なもの：tauri-driver（cargo install tauri-driver）と、
 //   Windows：WebView2 と同じ版の Microsoft Edge Driver（msedgedriver）
@@ -147,6 +147,21 @@ try {
     .then(() => true, () => false);
   check(stockShown, "車両モードはプロジェクトがなければ案内を出す");
   await browser.saveScreenshot(resolve(shots, "10-stock.png"));
+
+  // 貨物駅モード（M3）：地図が出て、プロジェクトがなければ案内が出る（駅・配線図の操作は vitest で確かめる）
+  await browser.execute(() => {
+    window.location.hash = "#/ws/station";
+  });
+  const stationShown = await browser
+    .waitUntil(
+      async () =>
+        (await (await browser.$(".maplibregl-ctrl-attrib")).isExisting()) &&
+        (await body.getText()).includes("プロジェクトが開かれていません"),
+      { timeout: 10000 },
+    )
+    .then(() => true, () => false);
+  check(stationShown, "貨物駅モードは地図を表示し、プロジェクトがなければ案内を出す");
+  await browser.saveScreenshot(resolve(shots, "11-station.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;
