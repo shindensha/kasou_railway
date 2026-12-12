@@ -1,0 +1,457 @@
+// 貨物駅モード（M3：T-201〜T-204・FT-003）。
+// 中央は「地図」（駅エリアを描く・直す）と「配線図」（番線・分岐器・ホームを選んで直す）を切り替える。
+// 右に駅の一覧・作成と、選んだものの属性。下ドックに駅の線路の一覧。
+// trace: T-201, T-202, T-203, T-204, FT-003
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
+import { api, type StationDetail, type StationView } from "../ipc";
+import type { AreasGeoJson, MapViewProps } from "../map/MapView";
+import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
+import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
+import { Schematic, type Pick } from "./Schematic";
+
+export type StationTab = "map" | "schematic";
+
+export function useStationWorkspace(
+  active: boolean,
+  hasProject: boolean,
+  onNetworkChanged: () => void,
+) {
+  const [list, setList] = useState<StationView[]>([]);
+  const [selId, setSelId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<StationDetail | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [tab, setTab] = useState<StationTab>("map");
+  const [rev, setRev] = useState(0);
+  const [busy, setBusy] = useState(false);
+  // 駅エリアを描いている途中の頂点（null なら描いていない）。editArea は既存の駅のエリアを直しているとき
+  const [draft, setDraft] = useState<[number, number][] | null>(null);
+  const [editArea, setEditArea] = useState(false);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState("freight");
+
+  const refresh = useCallback(() => setRev((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!active || !hasProject) {
+      setList([]);
+      return;
+    }
+    let alive = true;
+    api.stationList().then(
+      (l) => {
+        if (alive) setList(l);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, hasProject, rev]);
+
+  const current = list.find((s) => s.id === selId) ?? list[0] ?? null;
+  const currentId = current?.id ?? null;
+  useEffect(() => {
+    if (!active || currentId === null) {
+      setDetail(null);
+      return;
+    }
+    let alive = true;
+    api.stationDetail(currentId).then(
+      (d) => {
+        if (alive) setDetail(d);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, currentId, rev]);
+
+  useEffect(() => {
+    if (current) {
+      setName(current.name);
+      setKind(current.kind);
+    }
+  }, [current?.id, current?.name, current?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const op = async <T,>(f: () => Promise<T>, done?: string): Promise<T | undefined> => {
+    setBusy(true);
+    try {
+      const r = await f();
+      if (done) toast.success(done);
+      return r;
+    } catch (e) {
+      toast.error(formatApiError(e as ApiError));
+      return undefined;
+    } finally {
+      setBusy(false);
+      refresh();
+      onNetworkChanged();
+    }
+  };
+
+  // ---- 地図 ----
+  const areas: AreasGeoJson = useMemo(() => {
+    const ring = (pts: [number, number][]) => [...pts, pts[0]!];
+    const fs: AreasGeoJson["features"] = list
+      .filter((s) => s.area.length >= 3 && !(editArea && s.id === currentId))
+      .map((s) => ({
+        type: "Feature",
+        properties: { id: s.id, selected: s.id === currentId, draft: false },
+        geometry: { type: "Polygon", coordinates: [ring(s.area)] },
+      }));
+    if (draft && draft.length >= 3) {
+      fs.push({
+        type: "Feature",
+        properties: { id: -1, selected: true, draft: true },
+        geometry: { type: "Polygon", coordinates: [ring(draft)] },
+      });
+    }
+    return { type: "FeatureCollection", features: fs };
+  }, [list, draft, currentId, editArea]);
+
+  const map: Partial<MapViewProps> = active
+    ? {
+        areas,
+        ...(draft
+          ? {
+              ipMarkers: draft.map(([lon, lat]) => ({ lon, lat, locked: false })),
+              onIpDrag: (i, lon, lat) =>
+                setDraft((d) => (d ? d.map((p, j) => (j === i ? [lon, lat] : p)) : d)),
+              onMapClick: (lon, lat) => setDraft((d) => (d ? [...d, [lon, lat]] : d)),
+            }
+          : { ipMarkers: [] }),
+      }
+    : {};
+
+  const stopDrawing = () => {
+    setDraft(null);
+    setEditArea(false);
+  };
+
+  const center =
+    tab === "schematic" ? (
+      <div className="kr-stock">
+        {!hasProject ? (
+          <p className="kr-muted">プロジェクトを開くと、駅を作って配線を編集できます。</p>
+        ) : !detail ? (
+          <p className="kr-muted">
+            駅がありません。右の「駅エリアを描く」で地図に駅を作ってください。
+          </p>
+        ) : (
+          <>
+            <h2>
+              配線図：{detail.station.name}（{detail.station.kind_label}）
+            </h2>
+            {detail.tracks.length === 0 ? (
+              <p className="kr-muted">
+                駅エリアに線路がありません。線路モードで線路を確定するか、地図でエリアを線路にかかるよう直してください。
+              </p>
+            ) : (
+              <Schematic detail={detail} selected={pick} onSelect={setPick} />
+            )}
+            <p className="kr-small">
+              線をクリックすると番線、丸をクリックすると分岐器、四角をクリックするとホームを選べます。配線図は線路網と同じ線路を表示します。
+            </p>
+          </>
+        )}
+      </div>
+    ) : null;
+
+  const inspector = (() => {
+    if (!detail || !pick) return null;
+    if (pick.kind === "track") {
+      const t = detail.tracks.find((x) => x.id === pick.id);
+      if (!t) return null;
+      return (
+        <TrackInspector
+          key={t.id}
+          track={t}
+          station={detail.station.id}
+          busy={busy}
+          onRole={(i) => void op(() => api.stationRoleSet(i), "種別・用途を保存しました")}
+          onAddPlatform={(i) =>
+            void op(async () => {
+              const id = await api.stationPlatformSave(i);
+              setPick({ kind: "platform", id });
+            }, "ホームを置きました")
+          }
+          onAddTrack={(i) =>
+            void op(async () => {
+              const id = await api.stationAddTrack(i);
+              setPick({ kind: "track", id });
+            }, "番線を足しました（地図の線路網にも現れます）")
+          }
+        />
+      );
+    }
+    if (pick.kind === "switch") {
+      const w = detail.switches.find((x) => x.node === pick.id);
+      if (!w) return null;
+      return (
+        <SwitchInspector
+          sw={w}
+          busy={busy}
+          onNumber={(n) => void op(() => api.networkSwitchNumber(w.node, n))}
+          onSpeed={(v) => void op(() => api.stationSwitchSpeed(w.node, v))}
+        />
+      );
+    }
+    const p = detail.platforms.find((x) => x.id === pick.id);
+    if (!p) return null;
+    return (
+      <PlatformInspector
+        p={p}
+        track={detail.tracks.find((x) => x.id === p.segment)}
+        busy={busy}
+        onSave={(i) => void op(() => api.stationPlatformSave(i), "ホームを保存しました")}
+        onDelete={() =>
+          void op(async () => {
+            await api.stationPlatformDelete(p.id);
+            setPick(null);
+          }, "ホームを消しました")
+        }
+      />
+    );
+  })();
+
+  const right = !hasProject ? (
+    <p className="kr-muted">プロジェクトが開かれていません。</p>
+  ) : (
+    <div>
+      <div className="kr-seg" role="tablist" aria-label="駅の表示">
+        {(
+          [
+            ["map", "地図"],
+            ["schematic", "配線図"],
+          ] as [StationTab, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={tab === id ? "is-active" : ""}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <section className="kr-track" aria-label="駅">
+        <h2>駅（{list.length}）</h2>
+        {list.length > 0 ? (
+          <div className="kr-row">
+            <select
+              aria-label="駅を選ぶ"
+              value={currentId ?? ""}
+              onChange={(e) => {
+                setSelId(Number(e.target.value));
+                setPick(null);
+                stopDrawing();
+              }}
+            >
+              {list.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}（{s.kind_label}・線路 {s.tracks}）
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {draft ? (
+          <div className="kr-draw">
+            <p className="kr-small">
+              地図をクリックして頂点を置きます（{draft.length}{" "}
+              点）。印はドラッグで動かせます。駅の線路は、長さの半分以上がエリアに入る線路です。
+            </p>
+            {!editArea ? (
+              <div className="kr-form">
+                <label>
+                  駅名
+                  <input
+                    aria-label="新しい駅の名前"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  種別
+                  <select
+                    aria-label="新しい駅の種別"
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value)}
+                  >
+                    {STATION_KINDS.map(([c, l]) => (
+                      <option key={c} value={c}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : null}
+            <div className="kr-row">
+              <button
+                type="button"
+                disabled={busy || draft.length < 3 || (!editArea && name.trim() === "")}
+                onClick={() =>
+                  void op(
+                    async () => {
+                      const id = await api.stationSave(
+                        editArea && current
+                          ? { id: current.id, name: current.name, kind: current.kind, area: draft }
+                          : { id: null, name: name.trim(), kind, area: draft },
+                      );
+                      setSelId(id);
+                      stopDrawing();
+                    },
+                    editArea ? "駅エリアを直しました" : "駅を作りました",
+                  )
+                }
+              >
+                {editArea ? "エリアを保存" : "駅を作る"}
+              </button>
+              <button
+                type="button"
+                disabled={draft.length === 0}
+                onClick={() => setDraft((d) => (d ? d.slice(0, -1) : d))}
+              >
+                最後の点を消す
+              </button>
+              <button type="button" onClick={stopDrawing}>
+                やめる
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="kr-row">
+            <button
+              type="button"
+              onClick={() => {
+                setTab("map");
+                setDraft([]);
+                setEditArea(false);
+                setName("");
+              }}
+            >
+              駅エリアを描く
+            </button>
+            {current ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("map");
+                  setDraft(current.area);
+                  setEditArea(true);
+                }}
+              >
+                エリアを直す
+              </button>
+            ) : null}
+          </div>
+        )}
+        {current && !draft ? (
+          <>
+            <div className="kr-form">
+              <label>
+                駅名
+                <input aria-label="駅名" value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <label>
+                種別
+                <select
+                  aria-label="駅の種別"
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value)}
+                >
+                  {STATION_KINDS.map(([c, l]) => (
+                    <option key={c} value={c}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="kr-row">
+              <button
+                type="button"
+                disabled={
+                  busy || name.trim() === "" || (name === current.name && kind === current.kind)
+                }
+                onClick={() =>
+                  void op(
+                    () =>
+                      api.stationSave({
+                        id: current.id,
+                        name: name.trim(),
+                        kind,
+                        area: current.area,
+                      }),
+                    "駅を保存しました",
+                  )
+                }
+              >
+                駅を保存
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void op(async () => {
+                    await api.stationDelete(current.id);
+                    setSelId(null);
+                    setPick(null);
+                  }, "駅を消しました（線路は残ります）")
+                }
+              >
+                駅を消す
+              </button>
+            </div>
+          </>
+        ) : null}
+      </section>
+      {tab === "schematic" ? inspector : null}
+    </div>
+  );
+
+  const dock =
+    detail && detail.tracks.length > 0 ? (
+      <table className="kr-table" aria-label="駅の線路">
+        <thead>
+          <tr>
+            <th>番線</th>
+            <th>種別</th>
+            <th>用途</th>
+            <th>長さ</th>
+            <th>有効長（既定）</th>
+            <th>優先度</th>
+          </tr>
+        </thead>
+        <tbody>
+          {detail.tracks.map((t) => (
+            <tr
+              key={t.id}
+              className={pick?.kind === "track" && pick.id === t.id ? "is-selected" : ""}
+              onClick={() => {
+                setTab("schematic");
+                setPick({ kind: "track", id: t.id });
+              }}
+            >
+              <td>{trackName(t)}</td>
+              <td>{classLabel(t.class)}</td>
+              <td>{t.uses.map(useLabel).join("・")}</td>
+              <td>{Math.round(t.length_m)} m</td>
+              <td>{Math.round(t.default_effective_len_m)} m</td>
+              <td>{t.priority}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ) : (
+      <p className="kr-muted">駅を選ぶと、駅の線路の一覧を表示します。</p>
+    );
+
+  return { center, right, dock, map, refresh, showMap: tab === "map" };
+}

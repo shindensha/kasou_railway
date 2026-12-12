@@ -4,9 +4,11 @@
 //! 縦断（VIP の計画高）・曲率（平面線形の要素）・制限速度（T-110 の自動計算と手動の制限・分岐側）・
 //! トンネル（保存した構造物）・電化と軌間をつなぐ。逆向きに通る線路は距離を反転する。
 //!
-//! 駅（M3 の T-201）ができるまでは、停車位置は路線の起点からの距離で指定する。
+//! 経由する線路（駅の番線など）を指定すると、車両が入れる線路だけを通る経路でつなぐ（T-201）。
+//! 停車は距離か、ホーム（停止位置は進行方向側のホームの端）で指定する。ホームの停車は
+//! 編成長＋停止余裕が有効長に収まるかを調べる（T-202、E-STN-406）。
 //!
-//! trace: T-304
+//! trace: T-304, T-201, T-202
 
 use crate::api::ApiResult;
 use crate::netedit::{profile_of, seg_vips, switch_zones};
@@ -16,13 +18,13 @@ use rail_geo::horizontal::ElementKind;
 use rail_geo::speed::{speed_profile, ManualLimit, SpeedSpec, SwitchZone};
 use rail_geo::structure::StructureKind;
 use rail_runcalc::{PowerSpan, RunPath, SpeedLimit};
-use rail_track::Dir;
+use rail_track::{Dir, SegmentId, Travel};
 
 /// 縦断を測る間隔 [m]
 const Z_STEP_M: f64 = 20.0;
 
-/// 路線 `line_id` を走る経路（`reverse` なら終点から起点へ）。
-pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPath> {
+/// 路線 `line_id` の線路の並び（`reverse` なら終点から起点へ）。
+pub fn line_steps(net: &Network, line_id: i64, reverse: bool) -> ApiResult<Vec<Travel>> {
     let route = net
         .lines
         .get(&line_id)
@@ -37,6 +39,64 @@ pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPat
             };
         }
     }
+    Ok(steps)
+}
+
+/// 路線 `line_id` を走る経路（`reverse` なら終点から起点へ）。
+pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPath> {
+    steps_path(net, &line_steps(net, line_id, reverse)?)
+}
+
+/// 路線の始点から、経由する線路 `via` を順に通って、路線の終点の線路まで行く線路の並び。
+/// 車両が入れない線路（軌間・電化・デッドセクション）は通らない。
+pub fn via_steps(
+    net: &Network,
+    steps: &[Travel],
+    via: &[i64],
+    compat: &rail_track::VehicleCompat,
+) -> ApiResult<Vec<Travel>> {
+    let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
+        return Err(err(303, "路線に線路がありません"));
+    };
+    if via.is_empty() {
+        return Ok(steps.to_vec());
+    }
+    let mut out = vec![*first];
+    let targets: Vec<SegmentId> = via.iter().map(|v| SegmentId::new(*v)).chain([last.seg]).collect();
+    for (k, to) in targets.iter().enumerate() {
+        if net.graph.segment(*to).is_none() {
+            return Err(crate::station::err(
+                407,
+                format!("経由する線路 {} がありません", to.raw()),
+            ));
+        }
+        let cur = *out.last().unwrap_or(first);
+        if cur.seg == *to && k + 1 < targets.len() {
+            continue;
+        }
+        let r = net.graph.route_for(cur, *to, compat).ok_or_else(|| {
+            crate::station::err(
+                407,
+                if k + 1 < targets.len() {
+                    format!(
+                        "線路 {} を経由する経路がありません（分岐の向き・車両の対応を確かめてください）",
+                        to.raw()
+                    )
+                } else {
+                    format!(
+                        "経由した後、路線の終点（線路 {}）へ戻る経路がありません",
+                        to.raw()
+                    )
+                },
+            )
+        })?;
+        out.extend(r.into_iter().skip(1));
+    }
+    Ok(out)
+}
+
+/// 線路の並びに沿った経路。
+pub fn steps_path(net: &Network, steps: &[Travel]) -> ApiResult<RunPath> {
     let mut path = RunPath {
         length_m: 0.0,
         elevation: vec![],
@@ -46,7 +106,7 @@ pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPat
         power: vec![],
     };
     let mut off = 0.0;
-    for t in &steps {
+    for t in steps {
         let seg = net
             .graph
             .segment(t.seg)
@@ -96,6 +156,7 @@ pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPat
         let zones: Vec<SwitchZone> = switch_zones(net, t.seg)
             .into_iter()
             .map(|z| SwitchZone {
+                speed_kmh: z.speed_kmh,
                 from_m: z.from_m,
                 to_m: z.to_m,
                 number: z.number,
@@ -147,9 +208,83 @@ pub struct RunInput {
     /// 終点から起点へ走る
     #[serde(default)]
     pub reverse: bool,
-    /// 途中の停車（経路の始点からの距離）
+    /// 途中の停車（経路の始点からの距離、またはホーム）
     #[serde(default)]
-    pub stops: Vec<rail_runcalc::StopSpec>,
+    pub stops: Vec<StopInput>,
+    /// 経由する線路（駅の番線など、通る順）
+    #[serde(default)]
+    pub via: Vec<i64>,
+}
+
+/// 停車の指定：`platform` があればそのホーム（停止位置は進行方向側の端）、なければ距離 `at_m`。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct StopInput {
+    #[serde(default)]
+    pub at_m: Option<f64>,
+    #[serde(default)]
+    pub platform: Option<i64>,
+    pub dwell_s: f64,
+}
+
+/// 線路の並びの中で、線路 `seg` の a 端からの距離 `o` が経路の始点から何 m か（最初に通る所）。
+fn distance_on(net: &Network, steps: &[Travel], seg: SegmentId, o: f64) -> Option<f64> {
+    let mut off = 0.0;
+    for t in steps {
+        let len = net.graph.segment(t.seg)?.length_m;
+        if t.seg == seg {
+            return Some(off + if t.dir == Dir::AtoB { o } else { len - o });
+        }
+        off += len;
+    }
+    None
+}
+
+/// 停車の指定を距離に直す。ホームの停車は有効長を調べる（T-202）。
+fn resolve_stops(
+    net: &Network,
+    steps: &[Travel],
+    stops: &[StopInput],
+    train_len_m: f64,
+) -> ApiResult<Vec<rail_runcalc::StopSpec>> {
+    let mut out = Vec::new();
+    for st in stops {
+        let at_m = match (st.platform, st.at_m) {
+            (Some(pid), _) => {
+                let f = net
+                    .platforms
+                    .get(&pid)
+                    .ok_or_else(|| crate::station::err(403, format!("ホーム {pid} がありません")))?;
+                let t = steps.iter().find(|t| t.seg == f.segment).ok_or_else(|| {
+                    crate::station::err(
+                        407,
+                        format!(
+                            "ホーム {pid} の線路 {} を通りません。経由する線路に入れてください",
+                            f.segment.raw()
+                        ),
+                    )
+                })?;
+                rail_station::check_stop(train_len_m, f.effective_len_m).map_err(|e| {
+                    let name = net
+                        .roles
+                        .get(&f.segment)
+                        .map(|r| r.number.clone())
+                        .filter(|x| !x.is_empty())
+                        .unwrap_or_else(|| format!("線路 {}", f.segment.raw()));
+                    crate::station::err(406, format!("{name} に停車できません：{e}"))
+                })?;
+                // 進行方向側のホームの端に先頭を止める
+                let end = if t.dir == Dir::AtoB { f.to_m } else { f.from_m };
+                distance_on(net, steps, f.segment, end).unwrap_or(0.0)
+            }
+            (None, Some(a)) => a,
+            (None, None) => return Err(err(306, "停車の位置（距離かホーム）がありません")),
+        };
+        out.push(rail_runcalc::StopSpec {
+            at_m,
+            dwell_s: st.dwell_s,
+        });
+    }
+    Ok(out)
 }
 
 /// 走行計算の結果（画面へ）。
@@ -183,10 +318,17 @@ pub fn compute(stock: &crate::stock::StockData, net: &Network, input: &RunInput)
             is.iter().map(ToString::to_string).collect::<Vec<_>>().join("。"),
         )
     })?;
-    let path = line_path(net, input.line_id, input.reverse)?;
+    let steps = via_steps(
+        net,
+        &line_steps(net, input.line_id, input.reverse)?,
+        &input.via,
+        &train.compat(),
+    )?;
+    let path = steps_path(net, &steps)?;
+    let stops = resolve_stops(net, &steps, &input.stops, train.length_m)?;
     let req = rail_runcalc::RunRequest {
         path,
-        stops: input.stops.clone(),
+        stops,
         options: rail_runcalc::RunOptions::default(),
     };
     let result = rail_runcalc::compute_run(&train, &req).map_err(|e| err(306, e.to_string()))?;
@@ -223,7 +365,7 @@ mod tests {
     use crate::stock::StockData;
     use rail_core::geo::LonLat;
     use rail_geo::Enu;
-    use rail_runcalc::{Phase, StopSpec};
+    use rail_runcalc::Phase;
 
     fn ip(x: f64, y: f64) -> IpInput {
         let p = Enu::new(LonLat::new(139.70, 35.60)).to_lonlat(x, y);
@@ -317,6 +459,7 @@ mod tests {
                 consist_id: cid,
                 line_id: line,
                 reverse: false,
+                via: vec![],
                 stops: vec![],
             },
         )
@@ -328,6 +471,7 @@ mod tests {
                 consist_id: cid,
                 line_id: line,
                 reverse: true,
+                via: vec![],
                 stops: vec![],
             },
         )
@@ -345,8 +489,10 @@ mod tests {
                 consist_id: cid,
                 line_id: line,
                 reverse: false,
-                stops: vec![StopSpec {
-                    at_m: 2000.0,
+                via: vec![],
+                stops: vec![StopInput {
+                    at_m: Some(2000.0),
+                    platform: None,
                     dwell_s: 60.0,
                 }],
             },
@@ -362,8 +508,10 @@ mod tests {
                 consist_id: cid,
                 line_id: line,
                 reverse: false,
-                stops: vec![StopSpec {
-                    at_m: -5.0,
+                via: vec![],
+                stops: vec![StopInput {
+                    at_m: Some(-5.0),
+                    platform: None,
                     dwell_s: 0.0,
                 }],
             },
@@ -378,6 +526,7 @@ mod tests {
                     consist_id: 99,
                     line_id: line,
                     reverse: false,
+                    via: vec![],
                     stops: vec![]
                 }
             )
@@ -393,6 +542,7 @@ mod tests {
                     consist_id: cid,
                     line_id: 99,
                     reverse: false,
+                    via: vec![],
                     stops: vec![]
                 }
             )

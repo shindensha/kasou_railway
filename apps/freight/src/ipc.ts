@@ -116,6 +116,8 @@ export interface SwitchZone {
   from_m: number;
   to_m: number;
   number: number;
+  /** 制限速度の上書き（T-203） */
+  speed_kmh?: number | null;
 }
 
 export interface ProfileInput {
@@ -375,6 +377,19 @@ export const api = {
     call<void>(inv, "stock_consist_couple", { id, other, atFront }),
   stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
   runCompute: (input: RunInput) => call<RunView>(inv, "run_compute", { input }),
+  // 駅と配線（M3：T-201〜T-204・FT-003）
+  stationList: () => call<StationView[]>(inv, "station_list"),
+  stationDetail: (id: number) => call<StationDetail>(inv, "station_detail", { id }),
+  stationPlatforms: () => call<PlatformView[]>(inv, "station_platforms"),
+  stationSave: (input: StationInput) => call<number>(inv, "station_save", { input }),
+  stationDelete: (id: number) => call<void>(inv, "station_delete", { id }),
+  stationRoleSet: (input: RoleInput) => call<void>(inv, "station_role_set", { input }),
+  stationPlatformSave: (input: PlatformInput) =>
+    call<number>(inv, "station_platform_save", { input }),
+  stationPlatformDelete: (id: number) => call<void>(inv, "station_platform_delete", { id }),
+  stationSwitchSpeed: (node: number, speed: number | null) =>
+    call<void>(inv, "station_switch_speed", { node, speed }),
+  stationAddTrack: (input: AddTrackInput) => call<number>(inv, "station_add_track", { input }),
 };
 
 // ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
@@ -490,11 +505,20 @@ export interface StopSpec {
   dwell_s: number;
 }
 
+/** 停車：ホーム（platform）か、経路の始点からの距離（at_m） */
+export interface StopInput {
+  at_m?: number | null;
+  platform?: number | null;
+  dwell_s: number;
+}
+
 export interface RunInput {
   consist_id: number;
   line_id: number;
   reverse: boolean;
-  stops: StopSpec[];
+  stops: StopInput[];
+  /** 経由する線路（駅の番線など） */
+  via?: number[];
 }
 
 export type Phase = "Power" | "Cruise" | "Coast" | "Brake";
@@ -532,4 +556,112 @@ export interface RunView {
   warnings: string[];
   consist_name: string;
   line_name: string;
+}
+
+// ---- 駅と配線（M3：T-201〜T-204・FT-003） ----
+
+export interface StationView {
+  id: number;
+  name: string;
+  kind: string;
+  kind_label: string;
+  area: [number, number][];
+  tracks: number;
+}
+
+/** 配線図：x は駅の軸に沿った距離 [m]、lane は線間（4m）単位の段（左が正） */
+export interface SchematicLayout {
+  segs: { id: number; points: [number, number][] }[];
+  switches: { id: number; x: number; lane: number }[];
+  x_min: number;
+  x_max: number;
+  lane_min: number;
+  lane_max: number;
+}
+
+export interface TrackView {
+  id: number;
+  length_m: number;
+  class: string;
+  number: string;
+  uses: string[];
+  priority: number;
+  ends: [string, string];
+  default_effective_len_m: number;
+  parallel: boolean;
+}
+
+export interface SwitchInfo {
+  number: number;
+  hand: "left" | "right" | "symmetric";
+  lead_len_m: number;
+  default_speed_kmh: number;
+  speed_override_kmh: number | null;
+}
+
+export interface SwitchView {
+  node: number;
+  info: SwitchInfo;
+  hand_label: string;
+  speed_kmh: number;
+  /** 先端・定位・反位の線路 */
+  legs: number[];
+}
+
+export interface PlatformView {
+  id: number;
+  station: number;
+  segment: number;
+  from_m: number;
+  to_m: number;
+  side: "left" | "right";
+  group: string;
+  effective_len_m: number;
+}
+
+export interface StationDetail {
+  station: StationView;
+  layout: SchematicLayout;
+  tracks: TrackView[];
+  switches: SwitchView[];
+  platforms: PlatformView[];
+}
+
+export interface StationInput {
+  id: number | null;
+  name: string;
+  kind: string;
+  area: [number, number][];
+}
+
+export interface RoleInput {
+  segment: number;
+  number: string;
+  uses: string[];
+  class: string;
+}
+
+export interface PlatformInput {
+  id: number | null;
+  station: number;
+  segment: number;
+  from_m: number;
+  to_m: number;
+  side: "left" | "right";
+  group: string;
+  /** null なら既定値（両端の分岐器の支障限界を除く） */
+  effective_len_m: number | null;
+}
+
+export interface AddTrackInput {
+  segment: number;
+  from_m: number;
+  to_m: number;
+  side: "left" | "right";
+  spacing_m: number;
+  number: number;
+  /** both・start・end */
+  ends: string;
+  class: string;
+  name: string;
 }

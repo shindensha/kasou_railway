@@ -446,3 +446,53 @@ input[type="text"] {
 .kr-runchart {
   margin: 0;
 }
+
+/* ---- 貨物駅モード（M3） ---- */
+.kr-schematic {
+  width: 100%;
+  max-width: 1100px;
+  background: #fff;
+  border: 1px solid var(--kr-line);
+  border-radius: 4px;
+}
+.kr-sch-label {
+  font-size: 11px;
+  fill: #333;
+  pointer-events: none;
+}
+.kr-sch-plabel {
+  font-size: 9px;
+  fill: #555;
+  pointer-events: none;
+}
+.kr-sch-switch {
+  fill: #f1c40f;
+  stroke: #333;
+  stroke-width: 1;
+}
+.kr-sch-crossing {
+  fill: #8e44ad;
+  stroke: #333;
+  stroke-width: 1;
+}
+.kr-sch-platform {
+  fill: #d5dbdb;
+  stroke: #7f8c8d;
+  cursor: pointer;
+}
+.kr-sch-platform.is-selected {
+  fill: #f5cba7;
+  stroke: #e67e22;
+  stroke-width: 2;
+}
+.kr-table tr.is-selected td {
+  background: #fdebd0;
+}
+.kr-table[aria-label="駅の線路"] tbody tr {
+  cursor: pointer;
+}
+.kr-draw {
+  border: 1px dashed #e67e22;
+  padding: 6px;
+  border-radius: 4px;
+}

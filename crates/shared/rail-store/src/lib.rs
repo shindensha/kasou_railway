@@ -49,4 +49,9 @@ static SHARED_MIGRATIONS: &[Migration] = &[
         name: "rolling_stock",
         sql: include_str!("../migrations/shared/V4__rolling_stock.sql"),
     },
+    Migration {
+        version: 5,
+        name: "station",
+        sql: include_str!("../migrations/shared/V5__station.sql"),
+    },
 ];

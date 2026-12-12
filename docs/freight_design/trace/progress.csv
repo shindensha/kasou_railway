@@ -35,3 +35,8 @@ T-307,実装済み,2026-12-12,crates/shared/rail-runcalc/src/consist.rs、app-se
 FT-002,実装済み,2026-12-12,crates/shared/rail-runcalc/src/consist.rs,CR-01：編成＝車両個体の順序付きリスト（個体・向き・積載）。並べ替え・出し入れを1回の保存で行い、行の差分で元に戻せる。貨車10両の並び替えテスト
 T-304,実装済み,2026-12-12,crates/shared/rail-runcalc/src/run.rs・path.rs、app-service-freight/src/runpath.rs,制限速度プロファイル（列車長の窓の最小＝後端が抜けるまで）、前進・後退積分（β=0.85、刻み 1m）、列車長で平均した勾配・曲線・トンネル抵抗、停車パターン、立ち往生・ブレーキ不足・牽引定数の警告、ミリ秒の偶数丸め。確定した路線から経路を作って計算し、所要時分と簡易の運転曲線を表示。解析解との誤差・バイト一致・制限遵守のテスト。100km で約 23ms
 FT-005,実装済み,2026-12-12,crates/shared/rail-runcalc/src/dynamics.rs,"CR-04：引張力は動力車の和（電化・デッドセクションに対応）、質量・走行抵抗・ブレーキ力は全車の和、牽引定数（重連 ×0.95）。機関車＋貨車1,000t・10km のゴールデン値 472,759 ms"
+T-201,実装済み,2026-12-12,crates/shared/rail-station/src/area.rs・schematic.rs、app-service-freight/src/station.rs、apps/freight/src/station,駅＝地図上のエリア（多角形）で、長さの半分以上が入る線路が駅の線路。配線図は線形から自動で作る模式図（SVG、設計の Konva から変更）で、線路網と同じ線路を表示。「番線を足す」で本線から分岐して戻る本物の線路を作り、地図・走行計算（経由）にも使える。共通スキーマ v5
+T-202,実装済み,2026-12-12,crates/shared/rail-station/src/platform.rs、app-service-freight/src/station.rs・runpath.rs,ホームの面（線路・範囲・側・組・有効長）。有効長の既定値は両端の分岐器の支障限界（3.6·N m）を除いた長さ。走行計算のホーム停車で 編成長＋5 m ≤ 有効長 を調べ、超えると E-STN-406
+T-203,実装済み,2026-12-12,crates/shared/rail-station/src/switch.rs、app-service-freight/src/station.rs,分岐器の番数・開き方向（線形から）・リード長（概算）・分岐側の制限速度（番数から既定値、上書き可、switch.speed_kmh）。上書きは分岐側の速度帯に反映
+T-204,実装済み,2026-12-12,crates/shared/rail-station/src/priority.rs・model.rs,線路の種別（本線・副本線・側線・車両基地）と用途（通過線・待避線・折返し線・入出庫線・留置線）。種別・用途から進路の既定優先度
+FT-003,実装済み,2026-12-12,crates/shared/rail-station/src/model.rs,CR-02：駅の種別に操車場・引き込み線・コンテナ駅、線路の用途に着発線・仕訳線・出発線・引上線・荷役線・コンテナホーム・機回し線・ハンプを追加。配線図の属性で選んで保存

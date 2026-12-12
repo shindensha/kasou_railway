@@ -12,6 +12,7 @@
 //! - [`profile`]：縦断・制約・構造物・制限速度の下書きの計算（T-106〜T-110）
 //! - [`stock`]：車両の形式・個体・編成の保存と編集（T-301・T-307・FT-002）
 //! - [`runpath`]：確定した線路網の路線に沿った走行計算（T-304・FT-005）
+//! - [`station`]：駅・番線・ホーム・分岐器の属性と配線図（T-201〜T-204・FT-003）
 //!
 //! trace: T-007, FT-008, T-301, T-304
 
@@ -24,6 +25,7 @@ pub mod network;
 pub mod profile;
 pub mod route;
 pub mod runpath;
+pub mod station;
 pub mod stock;
 pub mod stock_presets;
 pub mod writer;
