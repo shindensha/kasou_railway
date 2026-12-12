@@ -1,5 +1,5 @@
 // 起動スモーク（T-002・T-009・FT-008）：アプリを WebDriver で起動し、トップ画面と診断画面を確かめて画面写真を残す。
-// trace: T-002, T-009, T-103, FT-008
+// trace: T-002, T-009, T-103, FT-008, T-301
 //
 // 必要なもの：tauri-driver（cargo install tauri-driver）と、
 //   Windows：WebView2 と同じ版の Microsoft Edge Driver（msedgedriver）
@@ -136,6 +136,17 @@ try {
     .then(() => true, () => false);
   check(candShown, "ルート候補を押すと、比較表か取得できない理由が出る");
   await browser.saveScreenshot(resolve(shots, "09-candidates.png"));
+
+  // 車両モード（M3）：プロジェクトがなければ案内が出る（形式・個体・編成の操作は vitest で確かめる）
+  await browser.execute(() => {
+    window.location.hash = "#/ws/stock";
+  });
+  const body = await browser.$("body");
+  const stockShown = await browser
+    .waitUntil(async () => (await body.getText()).includes("プロジェクトを開くと、車両の形式・個体・編成を作れます"), { timeout: 10000 })
+    .then(() => true, () => false);
+  check(stockShown, "車両モードはプロジェクトがなければ案内を出す");
+  await browser.saveScreenshot(resolve(shots, "10-stock.png"));
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

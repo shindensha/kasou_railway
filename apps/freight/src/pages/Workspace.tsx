@@ -6,6 +6,7 @@ import { ATTRIBUTION, MODES } from "../modes";
 import { api } from "../ipc";
 import { useApp } from "../store";
 import { useTrackWorkspace } from "../track/useTrackWorkspace";
+import { useStockWorkspace } from "../stock/useStockWorkspace";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -31,6 +32,9 @@ export function Workspace() {
 
   // 線路モード（下書き・確定した線路の編集・縦断・ルート候補・路線）。状態はモードを切り替えても残る
   const track = useTrackWorkspace(isTrack, usesMap, project !== null);
+  // 車両モード（形式・個体・編成・走行計算、M3）
+  const isStock = m?.id === "stock";
+  const stock = useStockWorkspace(isStock, project !== null);
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -62,6 +66,7 @@ export function Workspace() {
             onClick={act(async () => {
               toast.info(`元に戻しました：${await api.editUndo()}`);
               track.refresh();
+              stock.refresh();
             })}
           >
             元に戻す
@@ -72,6 +77,7 @@ export function Workspace() {
             onClick={act(async () => {
               toast.info(`やり直しました：${await api.editRedo()}`);
               track.refresh();
+              stock.refresh();
             })}
           >
             やり直す
@@ -81,6 +87,8 @@ export function Workspace() {
       right={
         isTrack ? (
           track.right
+        ) : isStock ? (
+          stock.right
         ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
@@ -101,6 +109,8 @@ export function Workspace() {
       dock={
         isTrack ? (
           track.dock
+        ) : isStock ? (
+          stock.dock
         ) : (
           <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
         )
@@ -116,6 +126,8 @@ export function Workspace() {
           }
           {...track.map}
         />
+      ) : isStock ? (
+        stock.center
       ) : (
         <div className="placeholder">
           <div>

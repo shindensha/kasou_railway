@@ -1,0 +1,183 @@
+//! 車両形式の見本（貨物向け、F06 §1・§3）。
+//!
+//! 形式名・数値はゲーム用の架空のもの。タキ・コキなどは分類名として使う（F15 §3）。
+//! 走行抵抗は貨車を1両ずつ足すため、空気抵抗（C 項）は小さめにしている。
+//!
+//! trace: T-301, FT-005
+
+use crate::stock::TypeDto;
+
+fn base(name: &str, category: &str) -> TypeDto {
+    TypeDto {
+        name: name.into(),
+        category: category.into(),
+        max_speed_kmh: 95.0,
+        cars: 1,
+        car_length_m: 15.0,
+        empty_mass_t: 20.0,
+        capacity: 0,
+        mass_per_pax_kg: 55.0,
+        max_payload_t: 0.0,
+        gamma: 0.05,
+        res_a: 0.9,
+        res_b: 0.012,
+        res_c: 0.00012,
+        tunnel_factor: 1.5,
+        traction: "none".into(),
+        traction_curve: vec![],
+        brake_curve: vec![[0.0, 2.5]],
+        emergency_decel_kmhps: 3.5,
+        gauges: vec![1067],
+        power: vec![],
+        diesel: false,
+        dead_sections: vec![],
+        tonnage: vec![],
+        coupler: "自連".into(),
+    }
+}
+
+fn loco(name: &str) -> TypeDto {
+    TypeDto {
+        gamma: 0.15,
+        res_a: 1.6,
+        res_b: 0.035,
+        res_c: 0.0004,
+        tunnel_factor: 1.7,
+        traction: "force".into(),
+        brake_curve: vec![[0.0, 3.0]],
+        emergency_decel_kmhps: 4.0,
+        ..base(name, "loco")
+    }
+}
+
+/// 見本の形式（機関車3・貨車4）。
+pub fn presets() -> Vec<TypeDto> {
+    vec![
+        TypeDto {
+            max_speed_kmh: 110.0,
+            car_length_m: 18.0,
+            empty_mass_t: 100.0,
+            traction_curve: vec![
+                [0.0, 330.0],
+                [36.0, 330.0],
+                [60.0, 204.0],
+                [80.0, 153.0],
+                [100.0, 122.0],
+                [110.0, 111.0],
+            ],
+            power: vec!["dc1500".into()],
+            tonnage: vec![
+                [0.0, 2000.0],
+                [5.0, 1600.0],
+                [10.0, 1300.0],
+                [15.0, 1000.0],
+                [25.0, 650.0],
+            ],
+            ..loco("EF-A形 電気機関車（直流）")
+        },
+        TypeDto {
+            max_speed_kmh: 110.0,
+            car_length_m: 25.0,
+            empty_mass_t: 134.4,
+            traction_curve: vec![
+                [0.0, 450.0],
+                [40.0, 450.0],
+                [60.0, 330.0],
+                [80.0, 250.0],
+                [100.0, 200.0],
+                [110.0, 180.0],
+            ],
+            power: vec!["dc1500".into(), "ac20000_50".into(), "ac20000_60".into()],
+            dead_sections: vec!["dc_ac".into(), "ac_frequency".into(), "ac_phase".into()],
+            tonnage: vec![[0.0, 2600.0], [10.0, 1800.0], [25.0, 900.0]],
+            ..loco("EH-A形 電気機関車（交直流）")
+        },
+        TypeDto {
+            car_length_m: 15.0,
+            empty_mass_t: 65.0,
+            traction_curve: vec![
+                [0.0, 200.0],
+                [20.0, 200.0],
+                [40.0, 110.0],
+                [60.0, 73.0],
+                [80.0, 55.0],
+                [95.0, 46.0],
+            ],
+            diesel: true,
+            tonnage: vec![[0.0, 1100.0], [10.0, 650.0], [25.0, 330.0]],
+            ..loco("DD-A形 ディーゼル機関車")
+        },
+        TypeDto {
+            max_speed_kmh: 110.0,
+            car_length_m: 20.4,
+            empty_mass_t: 18.9,
+            max_payload_t: 40.7,
+            ..base("コキA形 コンテナ車", "wagon")
+        },
+        TypeDto {
+            car_length_m: 13.2,
+            empty_mass_t: 17.0,
+            max_payload_t: 45.0,
+            ..base("タキA形 タンク車", "wagon")
+        },
+        TypeDto {
+            car_length_m: 12.0,
+            empty_mass_t: 16.0,
+            max_payload_t: 35.0,
+            ..base("ホキA形 ホッパ車", "wagon")
+        },
+        TypeDto {
+            car_length_m: 14.0,
+            empty_mass_t: 18.0,
+            max_payload_t: 35.0,
+            ..base("チキA形 長物車", "wagon")
+        },
+    ]
+}
+
+/// 見本を追加する：見本の形式（同じ名前がなければ）と、機関車1両＋コンテナ車10両（各 20t 積載）の編成。
+pub fn add_samples(d: &mut crate::stock::StockData) -> crate::api::ApiResult<(String, ())> {
+    use crate::stock::{add_units, save_consist, save_type, AddUnitsInput, ConsistInput};
+    let mut ids = Vec::new();
+    for t in presets() {
+        let id = match d.types.iter().find(|(_, x)| x.name == t.name) {
+            Some((id, _)) => *id,
+            None => save_type(d, None, t)?.1,
+        };
+        ids.push(id);
+    }
+    let loco = add_units(
+        d,
+        AddUnitsInput {
+            type_id: ids[0],
+            prefix: "EF-A ".into(),
+            start: 1,
+            count: 1,
+        },
+    )?
+    .1;
+    let wagons = add_units(
+        d,
+        AddUnitsInput {
+            type_id: ids[3],
+            prefix: "コキA ".into(),
+            start: 1,
+            count: 10,
+        },
+    )?
+    .1;
+    let mut slots = vec![rail_runcalc::Slot::new(loco[0])];
+    slots.extend(wagons.iter().map(|&w| rail_runcalc::Slot {
+        load_t: 20.0,
+        ..rail_runcalc::Slot::new(w)
+    }));
+    save_consist(
+        d,
+        ConsistInput {
+            id: None,
+            name: "見本：コンテナ列車".into(),
+            slots,
+        },
+    )?;
+    Ok(("車両の見本の追加".into(), ()))
+}

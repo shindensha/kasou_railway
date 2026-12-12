@@ -59,7 +59,7 @@ fn count(s: &Store, t: &str) -> i64 {
 fn apply_undo_redo() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = store(&dir);
-    assert_eq!(s.schema_versions().unwrap(), vec![("shared".to_string(), 3)]);
+    assert_eq!(s.schema_versions().unwrap(), vec![("shared".to_string(), 4)]);
     let mut h: History<Store> = History::default();
     // 線路を先に、ノードを後に並べても、外部キーの検査は最後なので通る
     let edit = RowEdit::new(

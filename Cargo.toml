@@ -8,6 +8,7 @@ members = [
   "crates/shared/rail-geo",
   "crates/shared/rail-terrain",
   "crates/shared/rail-track",
+  "crates/shared/rail-runcalc",
   "crates/shared/rail-app-support",
   "crates/freight/freight-world",
   "crates/freight/app-service-freight",
@@ -30,6 +31,7 @@ rail-opt = { path = "crates/shared/rail-opt" }
 rail-geo = { path = "crates/shared/rail-geo" }
 rail-terrain = { path = "crates/shared/rail-terrain" }
 rail-track = { path = "crates/shared/rail-track" }
+rail-runcalc = { path = "crates/shared/rail-runcalc" }
 rail-app-support = { path = "crates/shared/rail-app-support" }
 freight-world = { path = "crates/freight/freight-world" }
 app-service-freight = { path = "crates/freight/app-service-freight" }

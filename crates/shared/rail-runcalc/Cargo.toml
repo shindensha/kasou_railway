@@ -1,0 +1,20 @@
+[package]
+name = "rail-runcalc"
+description = "共有コア：車両形式・性能曲線・編成（車両個体の並び）・走行計算"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-track.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

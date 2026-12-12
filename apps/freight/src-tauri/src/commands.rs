@@ -476,3 +476,92 @@ mod tests {
         assert_eq!(sanitize_name("貨物線. . "), "貨物線");
     }
 }
+
+// ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
+
+use app_service_freight::stock as stk;
+
+/// 車両の一覧（形式・個体・編成）。
+#[tauri::command]
+pub async fn stock_view(st: State<'_, AppState>) -> ApiResult<stk::StockView> {
+    on_writer(&st, stk::view).await
+}
+
+/// 形式の追加（id なし）・変更。返り値は形式の ID。
+#[tauri::command]
+pub async fn stock_type_save(st: State<'_, AppState>, id: Option<i64>, data: stk::TypeDto) -> ApiResult<i64> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::save_type(d, id, data))).await
+}
+
+#[tauri::command]
+pub async fn stock_type_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::delete_type(d, id))).await
+}
+
+/// 見本の形式・個体・編成を追加する。
+#[tauri::command]
+pub async fn stock_add_samples(st: State<'_, AppState>) -> ApiResult<()> {
+    on_writer(&st, |w| {
+        stk::edit(w, app_service_freight::stock_presets::add_samples)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stock_units_add(st: State<'_, AppState>, input: stk::AddUnitsInput) -> ApiResult<Vec<i64>> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::add_units(d, input))).await
+}
+
+#[tauri::command]
+pub async fn stock_unit_rename(st: State<'_, AppState>, id: i64, code: String) -> ApiResult<()> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::rename_unit(d, id, code))).await
+}
+
+#[tauri::command]
+pub async fn stock_units_delete(st: State<'_, AppState>, ids: Vec<i64>) -> ApiResult<()> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::delete_units(d, ids))).await
+}
+
+/// 編成の保存（並べ替え・向き・積載・車両の出し入れを含む）。返り値は編成の ID。
+#[tauri::command]
+pub async fn stock_consist_save(st: State<'_, AppState>, input: stk::ConsistInput) -> ApiResult<i64> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::save_consist(d, input))).await
+}
+
+#[tauri::command]
+pub async fn stock_consist_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::delete_consist(d, id))).await
+}
+
+/// 解結。返り値は後ろ側の新しい編成の ID。
+#[tauri::command]
+pub async fn stock_consist_split(st: State<'_, AppState>, id: i64, at: usize) -> ApiResult<i64> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::split_consist(d, id, at))).await
+}
+
+#[tauri::command]
+pub async fn stock_consist_couple(
+    st: State<'_, AppState>,
+    id: i64,
+    other: i64,
+    at_front: bool,
+) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        stk::edit(w, move |d| stk::couple_consists(d, id, other, at_front))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn stock_consist_turn(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| stk::edit(w, move |d| stk::turn_consist(d, id))).await
+}
+
+/// 編成を路線に沿って走らせる走行計算。
+#[tauri::command]
+pub async fn run_compute(
+    st: State<'_, AppState>,
+    input: app_service_freight::runpath::RunInput,
+) -> ApiResult<app_service_freight::runpath::RunView> {
+    on_writer(&st, move |w| app_service_freight::runpath::run(w, input)).await
+}

@@ -358,4 +358,178 @@ export const api = {
     call<CandidatesView>(inv, "route_candidates", { input }),
   costModeGet: () => call<boolean>(inv, "cost_mode_get"),
   costModeSet: (on: boolean) => call<void>(inv, "cost_mode_set", { on }),
+  // 車両（M3）
+  stockView: () => call<StockView>(inv, "stock_view"),
+  stockTypeSave: (id: number | null, data: TypeDto) =>
+    call<number>(inv, "stock_type_save", { id, data }),
+  stockTypeDelete: (id: number) => call<void>(inv, "stock_type_delete", { id }),
+  stockAddSamples: () => call<void>(inv, "stock_add_samples"),
+  stockUnitsAdd: (input: AddUnitsInput) => call<number[]>(inv, "stock_units_add", { input }),
+  stockUnitRename: (id: number, code: string) => call<void>(inv, "stock_unit_rename", { id, code }),
+  stockUnitsDelete: (ids: number[]) => call<void>(inv, "stock_units_delete", { ids }),
+  stockConsistSave: (input: ConsistInput) => call<number>(inv, "stock_consist_save", { input }),
+  stockConsistDelete: (id: number) => call<void>(inv, "stock_consist_delete", { id }),
+  stockConsistSplit: (id: number, at: number) =>
+    call<number>(inv, "stock_consist_split", { id, at }),
+  stockConsistCouple: (id: number, other: number, atFront: boolean) =>
+    call<void>(inv, "stock_consist_couple", { id, other, atFront }),
+  stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
+  runCompute: (input: RunInput) => call<RunView>(inv, "run_compute", { input }),
 };
+
+// ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
+
+/** 車両の区分 */
+export type Category = "emu" | "dmu" | "loco" | "coach" | "wagon" | "high_speed";
+
+/** 車両形式（曲線は [速度 km/h, 値]） */
+export interface TypeDto {
+  name: string;
+  category: Category;
+  max_speed_kmh: number;
+  cars: number;
+  car_length_m: number;
+  empty_mass_t: number;
+  capacity: number;
+  mass_per_pax_kg: number;
+  max_payload_t: number;
+  gamma: number;
+  res_a: number;
+  res_b: number;
+  res_c: number;
+  tunnel_factor: number;
+  /** none・accel（km/h/s）・force（kN） */
+  traction: "none" | "accel" | "force";
+  traction_curve: [number, number][];
+  brake_curve: [number, number][];
+  emergency_decel_kmhps: number;
+  gauges: number[];
+  power: string[];
+  diesel: boolean;
+  dead_sections: string[];
+  /** 牽引定数 [勾配 ‰, 重量 t] */
+  tonnage: [number, number][];
+  coupler: string;
+}
+
+export interface TypeView {
+  id: number;
+  data: TypeDto;
+  length_m: number;
+  rated_mass_t: number;
+  payload_limit_t: number;
+  units: number;
+}
+
+export interface UnitView {
+  id: number;
+  code: string;
+  type_id: number;
+  type_name: string;
+  category: Category;
+  consist_id: number | null;
+  odometer_km: number;
+}
+
+export interface Slot {
+  unit: number;
+  reversed: boolean;
+  load_t: number;
+}
+
+export interface SlotView extends Slot {
+  code: string;
+  type_id: number;
+  type_name: string;
+  category: Category;
+  length_m: number;
+  payload_limit_t: number;
+}
+
+export interface TrainSummary {
+  length_m: number;
+  cars: number;
+  mass_t: number;
+  hauled_t: number;
+  max_speed_kmh: number;
+  start_force_kn: number;
+  start_accel_kmhps: number;
+  brake_decel_kmhps: number;
+  gauges: number[];
+}
+
+export interface ConsistView {
+  id: number;
+  name: string;
+  slots: SlotView[];
+  summary: TrainSummary | null;
+  issues: string[];
+}
+
+export interface StockView {
+  types: TypeView[];
+  units: UnitView[];
+  consists: ConsistView[];
+}
+
+export interface AddUnitsInput {
+  type_id: number;
+  prefix: string;
+  start: number;
+  count: number;
+}
+
+export interface ConsistInput {
+  id: number | null;
+  name: string;
+  slots: Slot[];
+}
+
+export interface StopSpec {
+  at_m: number;
+  dwell_s: number;
+}
+
+export interface RunInput {
+  consist_id: number;
+  line_id: number;
+  reverse: boolean;
+  stops: StopSpec[];
+}
+
+export type Phase = "Power" | "Cruise" | "Coast" | "Brake";
+
+export interface ProfilePoint {
+  s_m: number;
+  v_kmh: number;
+  t_s: number;
+  vmax_kmh: number;
+  grade_permil: number;
+  phase: Phase;
+}
+
+export interface SectionTime {
+  from_m: number;
+  to_m: number;
+  run_ms: number | null;
+  arrive_ms: number | null;
+  depart_ms: number | null;
+  max_kmh: number;
+}
+
+export interface RunResult {
+  sections: SectionTime[];
+  profile: ProfilePoint[];
+  total_ms: number | null;
+  length_m: number;
+  max_grade_permil: number;
+  train_length_m: number;
+}
+
+export interface RunView {
+  result: RunResult;
+  summary: TrainSummary;
+  warnings: string[];
+  consist_name: string;
+  line_name: string;
+}

@@ -13,6 +13,7 @@ rail-store.workspace = true
 rail-net.workspace = true
 rail-geo.workspace = true
 rail-track.workspace = true
+rail-runcalc.workspace = true
 rail-terrain.workspace = true
 freight-world.workspace = true
 serde.workspace = true

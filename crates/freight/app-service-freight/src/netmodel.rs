@@ -262,16 +262,19 @@ pub fn to_rows(net: &Network) -> Rows {
     out
 }
 
-fn key_cols(table: &str) -> &'static [&'static str] {
-    TABLES
+/// 表の並び（親から子）と主キーの列。
+pub(crate) type TableList = [(&'static str, &'static [&'static str])];
+
+fn key_cols(tables: &TableList, table: &str) -> &'static [&'static str] {
+    tables
         .iter()
         .find(|(t, _)| *t == table)
         .map(|(_, k)| *k)
         .unwrap_or(&[])
 }
 
-fn change(table: &'static str, key: &[i64], row: Option<Map<String, Json>>) -> RowChange {
-    let cols = key_cols(table);
+fn change(tables: &TableList, table: &'static str, key: &[i64], row: Option<Map<String, Json>>) -> RowChange {
+    let cols = key_cols(tables, table);
     RowChange {
         table,
         key: cols.iter().copied().zip(key.iter().copied()).collect(),
@@ -281,18 +284,23 @@ fn change(table: &'static str, key: &[i64], row: Option<Map<String, Json>>) -> R
 
 /// 前後の行の差分。削除は子の表から、追加・変更は親の表から。
 pub fn diff(old: &Rows, new: &Rows) -> Vec<RowChange> {
+    diff_tables(&TABLES, old, new)
+}
+
+/// [`diff`] を任意の表の並びで行う（車両の保存などでも使う）。
+pub(crate) fn diff_tables(tables: &TableList, old: &Rows, new: &Rows) -> Vec<RowChange> {
     let mut out = Vec::new();
-    for (t, _) in TABLES.iter().rev() {
+    for (t, _) in tables.iter().rev() {
         for ((table, key), _) in old.range((*t, Vec::new())..).take_while(|((x, _), _)| x == t) {
             if !new.contains_key(&(*table, key.clone())) {
-                out.push(change(table, key, None));
+                out.push(change(tables, table, key, None));
             }
         }
     }
-    for (t, _) in TABLES.iter() {
+    for (t, _) in tables.iter() {
         for ((table, key), row) in new.range((*t, Vec::new())..).take_while(|((x, _), _)| x == t) {
             if old.get(&(*table, key.clone())) != Some(row) {
-                out.push(change(table, key, Some(row.clone())));
+                out.push(change(tables, table, key, Some(row.clone())));
             }
         }
     }
@@ -339,7 +347,7 @@ pub(crate) fn not_found(what: &str, id: i64) -> ApiError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::network::{commit_changes, load, CommitInput};
     use rail_core::command::History;

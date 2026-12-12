@@ -1,0 +1,159 @@
+// 走行計算（T-304・FT-005）：編成を確定した路線に沿って走らせ、所要時分を出す。
+// 停車位置は駅（T-201）ができるまで、路線の起点からの距離で指定する。
+// trace: T-304, FT-005
+import { useState } from "react";
+import type { ConsistView, NetView, RunInput, RunView } from "../ipc";
+import { fmt1, fmtDuration, parseStops } from "./format";
+
+type Props = {
+  consists: ConsistView[];
+  lines: NetView["lines"];
+  busy: boolean;
+  result: RunView | null;
+  error: string | null;
+  onRun: (input: RunInput) => void;
+};
+
+export function RunPanel(p: Props) {
+  const runnable = p.consists.filter((c) => c.summary !== null);
+  const [consist, setConsist] = useState<string>("");
+  const [line, setLine] = useState<string>("");
+  const [reverse, setReverse] = useState(false);
+  const [stops, setStops] = useState("");
+  const cid = consist || String(runnable[0]?.id ?? "");
+  const lid = line || String(p.lines[0]?.id ?? "");
+  const parsed = parseStops(stops);
+  const r = p.result;
+  const total = r?.result.total_ms ?? null;
+  const avg = total ? r!.result.length_m / 1000 / (total / 3_600_000) : null;
+  return (
+    <section className="kr-track" aria-label="走行計算">
+      <h2>走行計算</h2>
+      {runnable.length === 0 ? (
+        <p className="kr-muted">走れる編成（動力車を含む編成）がありません。</p>
+      ) : p.lines.length === 0 ? (
+        <p className="kr-muted">確定した路線がありません。線路モードで線路を確定してください。</p>
+      ) : (
+        <>
+          <div className="kr-form">
+            <label>
+              編成
+              <select
+                aria-label="走らせる編成"
+                value={cid}
+                onChange={(e) => setConsist(e.target.value)}
+              >
+                {runnable.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              路線
+              <select
+                aria-label="走らせる路線"
+                value={lid}
+                onChange={(e) => setLine(e.target.value)}
+              >
+                {p.lines.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}（{fmt1(l.length_m / 1000)} km）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" checked={reverse} onChange={() => setReverse(!reverse)} />
+              終点から起点へ
+            </label>
+            <label>
+              停車
+              <input
+                aria-label="停車"
+                placeholder="2000:60, 4500"
+                aria-invalid={parsed === null}
+                value={stops}
+                onChange={(e) => setStops(e.target.value)}
+              />
+            </label>
+          </div>
+          <p className="kr-small">
+            停車は「距離 m:停車 秒」をカンマで区切って入れます（秒を省くと 30
+            秒）。距離は走り始める端から測ります。
+          </p>
+          <button
+            type="button"
+            disabled={p.busy || parsed === null || !cid || !lid}
+            onClick={() =>
+              p.onRun({
+                consist_id: Number(cid),
+                line_id: Number(lid),
+                reverse,
+                stops: parsed ?? [],
+              })
+            }
+          >
+            計算する
+          </button>
+        </>
+      )}
+      {p.error ? <p className="kr-warn">{p.error}</p> : null}
+      {r ? (
+        <div aria-label="走行計算の結果">
+          <p>
+            <strong>
+              {r.consist_name}／{r.line_name}
+            </strong>
+          </p>
+          <dl className="kv">
+            <dt>所要時分</dt>
+            <dd data-testid="run-total">{fmtDuration(total)}</dd>
+            <dt>距離</dt>
+            <dd>{fmt1(r.result.length_m / 1000)} km</dd>
+            <dt>平均速度</dt>
+            <dd>{avg !== null ? `${fmt1(avg)} km/h` : "—"}</dd>
+            <dt>最急勾配</dt>
+            <dd>
+              {fmt1(r.result.max_grade_permil)}‰（列車長 {fmt1(r.result.train_length_m)} m で平均）
+            </dd>
+          </dl>
+          {r.result.sections.length > 1 ? (
+            <table className="kr-table" aria-label="駅間の時分">
+              <thead>
+                <tr>
+                  <th>区間 m</th>
+                  <th>時分</th>
+                  <th>最高</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.result.sections.map((s, i) => (
+                  <tr key={i}>
+                    <td>
+                      {fmt1(s.from_m)}〜{fmt1(s.to_m)}
+                    </td>
+                    <td>{fmtDuration(s.run_ms)}</td>
+                    <td>{fmt1(s.max_kmh)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+          {r.warnings.length > 0 ? (
+            <ul className="kr-issues">
+              {r.warnings.map((w, i) => (
+                <li key={i} className="ng">
+                  {w}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="kr-small ok">警告はありません</p>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}

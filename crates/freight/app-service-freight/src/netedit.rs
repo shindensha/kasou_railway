@@ -99,7 +99,7 @@ pub(crate) fn seg_vips(net: &Network, s: SegmentId) -> Vec<VipInput> {
         .collect()
 }
 
-fn profile_of(vips: &[VipInput]) -> VerticalProfile {
+pub(crate) fn profile_of(vips: &[VipInput]) -> VerticalProfile {
     VerticalProfile {
         ground: vec![],
         vips: vips
@@ -1313,7 +1313,7 @@ pub struct SegDetail {
 /// 分岐器の分岐側を通る区間の長さ [m]（分岐器のリード長の目安）
 const SWITCH_ZONE_M: f64 = 30.0;
 
-fn switch_zones(net: &Network, s: SegmentId) -> Vec<crate::profile::SwitchZoneInput> {
+pub(crate) fn switch_zones(net: &Network, s: SegmentId) -> Vec<crate::profile::SwitchZoneInput> {
     let Some(seg) = net.graph.segment(s) else {
         return vec![];
     };
