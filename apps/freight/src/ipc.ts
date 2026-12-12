@@ -83,6 +83,8 @@ export interface ProfileInput {
   manual_structures: { kind: string; from_m: number; to_m: number }[];
   class: "main" | "submain" | "siding";
   relaxed: boolean;
+  track_count: number;
+  cost_mode: boolean;
 }
 
 export interface ProfileView {
@@ -97,6 +99,8 @@ export interface ProfileView {
   violations: { error: boolean; from_m: number; to_m: number; message: string }[];
   can_commit: boolean;
   notes: string[];
+  crossings: { s_m: number; segment: number; z_self: number; z_other: number; dz: number; required: number; ok: boolean; above: boolean }[];
+  cost: { items: { key: string; label: string; quantity: number; unit: string; amount: number }[]; total: number } | null;
 }
 
 export interface CommitResult {
@@ -136,4 +140,6 @@ export const api = {
   profileCompute: (input: ProfileInput) => call<ProfileView>(inv, "profile_compute", { input }),
   networkCommit: (input: { profile: ProfileInput; track_count: number }) => call<CommitResult>(inv, "network_commit", { input }),
   networkView: () => call<NetView>(inv, "network_view"),
+  costModeGet: () => call<boolean>(inv, "cost_mode_get"),
+  costModeSet: (on: boolean) => call<void>(inv, "cost_mode_set", { on }),
 };

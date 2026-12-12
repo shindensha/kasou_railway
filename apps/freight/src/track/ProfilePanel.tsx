@@ -14,6 +14,10 @@ export interface ProfilePanelProps {
   onClass: (c: "main" | "submain" | "siding") => void;
   onRelaxed: (on: boolean) => void;
   onReset: () => void;
+  /** 建設費モード（T-114） */
+  costMode: boolean;
+  canSetCost: boolean;
+  onCostMode: (on: boolean) => void;
 }
 
 const BAND = 13;
@@ -46,6 +50,9 @@ export function ProfilePanel(p: ProfilePanelProps) {
         <label title="制約を超えても確定できるようにします（評価画面に記録されます）">
           <input type="checkbox" checked={p.relaxed} onChange={(e) => p.onRelaxed(e.target.checked)} /> 制約無視
         </label>
+        <label title={p.canSetCost ? "建設費を評価指標として表示します（プロジェクト設定、元に戻せます）" : "プロジェクトを開くと設定できます"}>
+          <input type="checkbox" checked={p.costMode} disabled={!p.canSetCost} onChange={(e) => p.onCostMode(e.target.checked)} /> 建設費
+        </label>
         <button type="button" disabled={!p.edited} onClick={p.onReset}>
           地表から作り直す
         </button>
@@ -54,6 +61,7 @@ export function ProfilePanel(p: ProfilePanelProps) {
             {v.can_commit ? "確定できます" : `確定できません（エラー ${errors} 件）`}
           </span>
         ) : null}
+        {v?.cost ? <span data-testid="cost-total">建設費 {v.cost.total.toFixed(1)}</span> : null}
         {p.busy ? <span className="kr-muted">計算中…</span> : null}
         {p.error ? <span className="ng">{p.error}</span> : null}
       </div>
@@ -67,7 +75,7 @@ export function ProfilePanel(p: ProfilePanelProps) {
 function Chart({ v, w, h }: { v: ProfileView; w: number; h: number }) {
   // 下に構造物と制限速度の帯を2本置き、残りを縦断に使う
   const H = Math.max(30, h - 2 * BAND - 4);
-  const zs = [...v.ground.map((g) => g[1]).filter((z): z is number => z !== null), ...v.rail.map((r) => r[1])];
+  const zs = [...v.ground.map((g) => g[1]).filter((z): z is number => z !== null), ...v.rail.map((r) => r[1]), ...v.crossings.map((c) => c.z_other)];
   const sc = makeScale(v.total_len_m, zs, w, H);
   const yTicks = niceTicks(sc.zMin, sc.zMax, H > 70 ? 3 : 2);
   const bandY = H + 1;
@@ -88,6 +96,13 @@ function Chart({ v, w, h }: { v: ProfileView; w: number; h: number }) {
         <circle key={i} cx={sc.x(p.s_m)} cy={sc.y(p.z_m)} r={3} className="kr-vip">
           <title>{`VIP ${i + 1}：${p.s_m.toFixed(0)}m、${p.z_m.toFixed(1)}m`}</title>
         </circle>
+      ))}
+      {v.crossings.map((c, i) => (
+        <g key={`x${i}`} className={c.ok ? "kr-cross-ok" : "kr-cross-ng"}>
+          <line x1={sc.x(c.s_m)} x2={sc.x(c.s_m)} y1={0} y2={H} />
+          <rect x={sc.x(c.s_m) - 4} y={sc.y(c.z_other) - 2} width={8} height={4} />
+          <title>{`線路 ${c.segment} と交差：離隔 ${c.dz.toFixed(1)}m（必要 ${c.required.toFixed(1)}m）${c.ok ? "" : "　不足"}`}</title>
+        </g>
       ))}
       {v.grades.map((g, i) => {
         const x = (sc.x(g.from_m) + sc.x(g.to_m)) / 2;

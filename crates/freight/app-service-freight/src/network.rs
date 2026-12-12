@@ -413,6 +413,96 @@ fn solve_ips(ips: &[IntersectionPoint]) -> ApiResult<rail_geo::Solved> {
     solve(&to_input(ips))
 }
 
+/// 平面線形を、局所平面の折れ線（交差判定用）にする。
+pub fn trace_of(h: &rail_geo::Solved) -> rail_geo::crossing::Trace {
+    rail_geo::crossing::Trace::from_points(h.polyline(5.0).into_iter().map(|p| h.enu.to_local(p)).collect())
+}
+
+/// 確定した線路の、交差判定用の形（下書きの局所平面 `enu` に置き直す）。
+pub struct CommittedTrace {
+    pub id: SegmentId,
+    pub trace: rail_geo::crossing::Trace,
+    pub profile: rail_geo::vertical::VerticalProfile,
+    pub electrified: bool,
+}
+
+/// 確定した線路それぞれの形と縦断。線形を作れない線路は飛ばす。並行線の縦断は親と共有する。
+pub fn committed_traces(net: &Network, enu: &rail_geo::Enu) -> Vec<CommittedTrace> {
+    let mut out = Vec::new();
+    for s in net.graph.segments() {
+        let Ok(h) = net.ips_of(s.id).and_then(|ips| solve_ips(&ips)) else {
+            continue;
+        };
+        let Some(g) = net.geom.get(&s.id) else { continue };
+        let vips = match g.parent {
+            Some(p) => net.geom.get(&p).map(|x| x.vips.clone()).unwrap_or_default(),
+            None => g.vips.clone(),
+        };
+        if vips.len() < 2 {
+            continue;
+        }
+        // 縦断の距離は親の長さで保存されているので、自分の長さに合わせて伸び縮みさせる
+        let base = vips.last().map(|v| v.s_m).unwrap_or(h.total_len).max(1e-9);
+        let k = h.total_len / base;
+        let profile = rail_geo::vertical::VerticalProfile {
+            ground: vec![],
+            vips: vips
+                .iter()
+                .map(|v| rail_geo::vertical::VerticalIp {
+                    s_m: v.s_m * k,
+                    z_m: v.z_m,
+                    rv_m: v.rv_m,
+                    locked: true,
+                })
+                .collect(),
+        };
+        let pts = h.polyline(5.0).into_iter().map(|p| enu.to_local(p)).collect();
+        out.push(CommittedTrace {
+            id: s.id,
+            trace: rail_geo::crossing::Trace::from_points(pts),
+            profile,
+            electrified: s.attrs.electrification.is_electrified(),
+        });
+    }
+    out
+}
+
+/// 開いているプロジェクトの線路網（プロジェクトがなければ空）。
+pub fn current(w: &crate::Writer) -> ApiResult<Network> {
+    w.call(|st| match st.store.as_ref() {
+        Some(s) => load(s.conn()),
+        None => Ok(Network::default()),
+    })?
+}
+
+/// 建設費モード（プロジェクト設定 `cost_mode`）。プロジェクトがなければ false。
+pub fn cost_mode(w: &crate::Writer) -> ApiResult<bool> {
+    w.call(|st| match st.store.as_ref() {
+        Some(s) => Ok(rail_store::edit::get_setting(s, "cost_mode")?
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)),
+        None => Ok(false),
+    })?
+}
+
+/// 建設費モードを変える（元に戻せる）。
+pub fn set_cost_mode(w: &crate::Writer, on: bool) -> ApiResult<()> {
+    w.call(move |st| {
+        let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
+        let cmd = rail_store::edit::SetSetting {
+            key: "cost_mode".into(),
+            value: Some(json!(on)),
+            label: if on {
+                "建設費モードをオン".into()
+            } else {
+                "建設費モードをオフ".into()
+            },
+        };
+        st.history.execute(s, Box::new(cmd))?;
+        Ok(())
+    })?
+}
+
 // ---- 確定 ----
 
 /// 下書きの確定の入力。
@@ -444,6 +534,7 @@ fn next_id(conn: &Connection, table: &str) -> ApiResult<i64> {
 pub fn prepare_commit(
     input: &CommitInput,
     terrain: &dyn rail_terrain::TerrainProvider,
+    net: &Network,
 ) -> ApiResult<CommitInput> {
     if !matches!(input.track_count, 1 | 2 | 4) {
         return Err(ApiError::new(
@@ -451,7 +542,7 @@ pub fn prepare_commit(
             "線数は 1・2・4 から選んでください",
         ));
     }
-    let view = profile::compute(&input.profile, terrain)?;
+    let view = profile::compute_with(&input.profile, terrain, net)?;
     if !view.can_commit {
         let n = view.violations.iter().filter(|v| v.error).count();
         return Err(ApiError::new(
@@ -753,6 +844,8 @@ mod tests {
                 manual_structures: vec![],
                 class: "main".into(),
                 relaxed: false,
+                track_count: 1,
+                cost_mode: false,
             },
             track_count: count,
         }
@@ -846,5 +939,134 @@ mod tests {
             Some(GaugeSet::DUAL_1067_1435)
         );
         assert!(elec_from_str("ac1").is_err() && gauges_from_str("9").is_err());
+    }
+
+    /// 平らな地形（標高 0m）
+    struct Flat;
+    impl rail_terrain::TerrainProvider for Flat {
+        fn id(&self) -> &'static str {
+            "flat"
+        }
+        fn coverage(&self) -> rail_terrain::Coverage {
+            rail_terrain::Coverage {
+                min: LonLat::new(120.0, 20.0),
+                max: LonLat::new(150.0, 46.0),
+            }
+        }
+        fn attribution(&self) -> rail_terrain::Attribution {
+            rail_terrain::Attribution {
+                text: "",
+                url: "",
+                processed_note: "",
+            }
+        }
+        fn elevation_at(&self, _: LonLat) -> Result<Option<f64>, rail_terrain::TerrainError> {
+            Ok(Some(0.0))
+        }
+        fn raster_tile(
+            &self,
+            _: rail_terrain::LayerId,
+            _: u8,
+            _: u32,
+            _: u32,
+        ) -> Result<rail_terrain::TileBytes, rail_terrain::TerrainError> {
+            Ok(rail_terrain::TileBytes::Missing)
+        }
+    }
+
+    #[test]
+    fn crossing_with_committed_line_and_cost() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let mut s = store(&dir);
+        let mut h: History<Store> = History::default();
+        // 東西の線（高さ 0m）を確定
+        let ip = |lon: f64, lat: f64| IpInput {
+            lon,
+            lat,
+            radius_m: None,
+            transition: true,
+        };
+        let mut east = input(1);
+        east.profile.ips = vec![ip(139.70, 35.60), ip(139.76, 35.60)];
+        east.profile.vips = Some(vec![
+            VipInput {
+                s_m: 0.0,
+                z_m: 0.0,
+                rv_m: None,
+            },
+            VipInput {
+                s_m: 5430.0,
+                z_m: 0.0,
+                rv_m: None,
+            },
+        ]);
+        let (edit, _) = commit_changes(s.conn(), &east).unwrap_or_else(|e| panic!("{e:?}"));
+        h.execute(&mut s, Box::new(edit))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let net = load(s.conn()).unwrap_or_else(|e| panic!("{e:?}"));
+        // 南北の下書きを、高さ 5m で交差させる（電化の相手の上を越えるには 7.2m 要る）
+        let mut north = east.profile.clone();
+        north.ips = vec![ip(139.73, 35.58), ip(139.73, 35.62)];
+        north.vips = Some(vec![
+            VipInput {
+                s_m: 0.0,
+                z_m: 5.0,
+                rv_m: None,
+            },
+            VipInput {
+                s_m: 4440.0,
+                z_m: 5.0,
+                rv_m: None,
+            },
+        ]);
+        let v = profile::compute_with(&north, &Flat, &net).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(v.crossings.len(), 1, "{:?}", v.crossings);
+        let c = &v.crossings[0];
+        assert!(!c.ok && c.above && (c.dz - 5.0).abs() < 1e-6 && (c.required - 7.2).abs() < 1e-9);
+        assert!((c.s_m - 2220.0).abs() < 30.0, "{}", c.s_m);
+        assert!(!v.can_commit);
+        assert!(
+            v.violations
+                .iter()
+                .any(|x| x.error && x.message.contains("7.2m") && x.message.contains("7.2m 以上")),
+            "{:?}",
+            v.violations
+        );
+        // 確定の前の検査でも止まる
+        let blocked = prepare_commit(
+            &CommitInput {
+                profile: north.clone(),
+                track_count: 1,
+            },
+            &Flat,
+            &net,
+        );
+        assert_eq!(blocked.err().map(|e| e.code), Some("E-TRK-208".into()));
+        // 8m に上げれば交差できる
+        north.vips = Some(vec![
+            VipInput {
+                s_m: 0.0,
+                z_m: 8.0,
+                rv_m: None,
+            },
+            VipInput {
+                s_m: 4440.0,
+                z_m: 8.0,
+                rv_m: None,
+            },
+        ]);
+        let v = profile::compute_with(&north, &Flat, &net).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(v.crossings[0].ok && v.can_commit, "{:?}", v.violations);
+        assert!(v.cost.is_none(), "建設費モードでなければ出さない");
+        // 建設費モード：高さ 8m の線は高架橋（構造物）として費用に入る
+        north.cost_mode = true;
+        let v = profile::compute_with(&north, &Flat, &net).unwrap_or_else(|e| panic!("{e:?}"));
+        let cost = v.cost.unwrap_or_else(|| panic!("建設費がない"));
+        assert!(cost.items.iter().any(|i| i.key == "viaduct"), "{:?}", cost.items);
+        assert!(cost.total > 0.0);
+        let again = profile::compute_with(&north, &Flat, &net)
+            .ok()
+            .and_then(|v| v.cost);
+        assert_eq!(again.map(|c| c.total), Some(cost.total), "再現可能");
     }
 }

@@ -124,6 +124,9 @@ try {
   const commitBtn = await browser.$("button=確定");
   const ptxt2 = await panel.getText();
   check((await commitBtn.isExisting()) && !(await commitBtn.isEnabled()) && ptxt2.includes("プロジェクトを開くと確定できます"), "プロジェクトがなければ確定できず、理由が表示される");
+  // 建設費モード（T-114）はプロジェクト設定なので、プロジェクトがなければ切り替えられない
+  const costBox = await browser.$('//label[contains(., "建設費")]/input');
+  check((await costBox.isExisting()) && !(await costBox.isEnabled()), "プロジェクトがなければ建設費モードは切り替えられない");
 } catch (e) {
   console.error("スモークの実行に失敗:", e);
   failed++;

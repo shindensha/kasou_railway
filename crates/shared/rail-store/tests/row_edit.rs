@@ -143,3 +143,25 @@ fn foreign_keys_and_names_are_checked() {
     let selfloop = RowEdit::new("x", vec![node(1, "buffer"), seg(1, 1, 1, 10.0)]);
     assert!(selfloop.apply(&mut s).is_err());
 }
+
+#[test]
+fn settings_are_undoable() {
+    use rail_store::edit::{get_setting, SetSetting};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = store(&dir);
+    let mut h: History<Store> = History::default();
+    assert_eq!(get_setting(&s, "cost_mode").unwrap(), None);
+    let set = |v: Option<serde_json::Value>| SetSetting {
+        key: "cost_mode".into(),
+        value: v,
+        label: "建設費モード".into(),
+    };
+    h.execute(&mut s, Box::new(set(Some(json!(true))))).unwrap();
+    assert_eq!(get_setting(&s, "cost_mode").unwrap(), Some(json!(true)));
+    h.execute(&mut s, Box::new(set(Some(json!(false))))).unwrap();
+    assert_eq!(get_setting(&s, "cost_mode").unwrap(), Some(json!(false)));
+    h.undo(&mut s).unwrap();
+    assert_eq!(get_setting(&s, "cost_mode").unwrap(), Some(json!(true)));
+    h.undo(&mut s).unwrap();
+    assert_eq!(get_setting(&s, "cost_mode").unwrap(), None);
+}

@@ -7,6 +7,7 @@ import { api } from "../ipc";
 import { useApp } from "../store";
 import { draftReducer, networkGeoJson, overlayGeoJson } from "../track/draft";
 import { NetworkList } from "../track/NetworkList";
+import { CostTable } from "../track/CostTable";
 import { TrackPanel } from "../track/TrackPanel";
 import { ProfilePanel } from "../track/ProfilePanel";
 import { VipList } from "../track/VipList";
@@ -70,6 +71,33 @@ export function Workspace() {
   const [profile, setProfile] = useState<ProfileView | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [trackCount, setTrackCount] = useState<1 | 2 | 4>(1);
+  // 確定・元に戻す・やり直す・設定の変更のたびに増やし、線路網・設定・縦断（交差の判定）を読み直す
+  const [netRev, setNetRev] = useState(0);
+  // 建設費モード（T-114、プロジェクト設定）
+  const [costMode, setCostMode] = useState(false);
+  useEffect(() => {
+    if (!project) {
+      setCostMode(false);
+      return;
+    }
+    let live = true;
+    api.costModeGet().then(
+      (on) => live && setCostMode(on),
+      () => live && setCostMode(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project, netRev]);
+  const toggleCost = (on: boolean) =>
+    void api.costModeSet(on).then(
+      () => {
+        setCostMode(on);
+        setNetRev((n) => n + 1);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
   useEffect(() => setVips(null), [ips]);
   useEffect(() => {
     if (!isTrack || ips.length < 2) {
@@ -82,7 +110,7 @@ export function Workspace() {
     setProfileBusy(true);
     const t = setTimeout(() => {
       api
-        .profileCompute({ ips, vips, manual_structures: [], class: lineClass, relaxed })
+        .profileCompute({ ips, vips, manual_structures: [], class: lineClass, relaxed, track_count: trackCount, cost_mode: costMode })
         .then(
           (v) => {
             if (!live) return;
@@ -101,12 +129,10 @@ export function Workspace() {
       live = false;
       clearTimeout(t);
     };
-  }, [isTrack, ips, vips, lineClass, relaxed]);
+  }, [isTrack, ips, vips, lineClass, relaxed, trackCount, costMode, netRev]);
 
   // 確定した線路網（T-111・T-116）。確定・元に戻す・やり直すのたびに読み直す
-  const [trackCount, setTrackCount] = useState<1 | 2 | 4>(1);
   const [net, setNet] = useState<NetView | null>(null);
-  const [netRev, setNetRev] = useState(0);
   const [committing, setCommitting] = useState(false);
   useEffect(() => {
     if (!usesMap) return;
@@ -132,7 +158,10 @@ export function Workspace() {
   const commit = () => {
     setCommitting(true);
     api
-      .networkCommit({ profile: { ips, vips, manual_structures: [], class: lineClass, relaxed }, track_count: trackCount })
+      .networkCommit({
+        profile: { ips, vips, manual_structures: [], class: lineClass, relaxed, track_count: trackCount, cost_mode: costMode },
+        track_count: trackCount,
+      })
       .then(
         (r) => {
           toast.success(`${r.label}をしました`);
@@ -197,6 +226,7 @@ export function Workspace() {
               onCommit={commit}
             />
             <VipList view={profile} onChange={setVips} />
+            <CostTable cost={profile?.cost ?? null} />
             <NetworkList net={net} />
           </>
         ) : project ? (
@@ -226,6 +256,9 @@ export function Workspace() {
             onClass={setLineClass}
             onRelaxed={setRelaxed}
             onReset={() => setVips(null)}
+            costMode={costMode}
+            canSetCost={project !== null}
+            onCostMode={toggleCost}
           />
         ) : (
           <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
