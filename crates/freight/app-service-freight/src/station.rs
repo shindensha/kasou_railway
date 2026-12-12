@@ -60,6 +60,17 @@ pub(crate) fn check_platforms_fit(net: &Network) -> ApiResult<()> {
                 ),
             ));
         }
+        if f.effective_len_m > seg.length_m + 0.5 {
+            return Err(err(
+                404,
+                format!(
+                    "線路 {} が {:.0} m になり、ホームの有効長（{:.0} m）が線路より長くなります。先にホームを直してください",
+                    f.segment.raw(),
+                    seg.length_m,
+                    f.effective_len_m
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -446,6 +457,10 @@ pub fn add_track(net: &mut Network, i: &AddTrackInput) -> ApiResult<(String, i64
     if !(4..=40).contains(&i.number) {
         return Err(err(405, "番数は 4〜40 で指定してください"));
     }
+    let name = i.name.trim().to_string();
+    if name.chars().count() > 20 {
+        return Err(err(405, "番線名は 20 文字までです"));
+    }
     let lead = (i.spacing_m * f64::from(i.number)).max(20.0);
     let need = lead * f64::from(u8::from(conn_a) + u8::from(conn_b)) + 20.0;
     if !(i.from_m.is_finite() && i.to_m.is_finite())
@@ -554,7 +569,6 @@ pub fn add_track(net: &mut Network, i: &AddTrackInput) -> ApiResult<(String, i64
             }
         }
     }
-    let name = i.name.trim().to_string();
     if !name.is_empty() {
         net.roles.insert(
             new_s,
@@ -973,6 +987,53 @@ mod tests {
         crate::netedit::delete(&mut n, ts).unwrap();
         assert!(n.platforms.is_empty() && !n.roles.contains_key(&ts));
         assert_eq!(delete_station(&mut n, id).unwrap(), "駅「見本貨物駅」の削除");
+    }
+
+    #[test]
+    fn split_clamps_platform_effective_len_and_validates_track_name() {
+        let (mut n, id, main) = net_with_station();
+        let (_, mpid) = save_platform(
+            &mut n,
+            &PlatformInput {
+                id: None,
+                station: id,
+                segment: main.raw(),
+                from_m: 50.0,
+                to_m: 250.0,
+                side: "left".into(),
+                group: String::new(),
+                effective_len_m: Some(1200.0),
+            },
+        )
+        .unwrap();
+        // 本線の別位置を分割すると、残ったホームの有効長は新しい線路長以下に収まる
+        crate::netedit::split_with_geometry(&mut n, main, 400.0).unwrap();
+        let len = n.graph.segment(main).unwrap().length_m;
+        assert!(n.platforms[&mpid].effective_len_m <= len + 1e-6);
+        assert!(check_platforms_fit(&n).is_ok());
+        // 有効長が線路長を超えている場合は check_platforms_fit が E-STN-404 を返す
+        n.platforms.get_mut(&mpid).unwrap().effective_len_m = len + 50.0;
+        assert_eq!(check_platforms_fit(&n).unwrap_err().code, "E-STN-404");
+        // 番線名が 20 文字を超える番線追加は E-STN-405
+        assert_eq!(
+            add_track(
+                &mut n,
+                &AddTrackInput {
+                    segment: main.raw(),
+                    from_m: 50.0,
+                    to_m: 350.0,
+                    side: "left".into(),
+                    spacing_m: 4.0,
+                    number: 8,
+                    ends: "both".into(),
+                    class: "submain".into(),
+                    name: "あ".repeat(21),
+                },
+            )
+            .unwrap_err()
+            .code,
+            "E-STN-405"
+        );
     }
 
     #[test]

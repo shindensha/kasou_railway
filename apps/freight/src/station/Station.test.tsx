@@ -172,6 +172,16 @@ describe("線路の属性（T-204・FT-003・T-202・T-201）", () => {
     expect((screen.getByRole("button", { name: "番線を足す" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+    // 小数の番数や線路長を超えるホーム有効長は押せない
+    fireEvent.change(screen.getByLabelText("番線の終わり"), { target: { value: "700" } });
+    fireEvent.change(screen.getByLabelText("番線の分岐器の番数"), { target: { value: "10.5" } });
+    expect((screen.getByRole("button", { name: "番線を足す" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.change(screen.getByLabelText("ホームの有効長"), { target: { value: "900" } });
+    expect((screen.getByRole("button", { name: "ホームを置く" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
   });
 });
 
@@ -278,6 +288,78 @@ describe("走行計算のホーム停車（T-202）", () => {
       reverse: false,
       stops: [{ platform: 7, dwell_s: 120 }],
       via: [11],
+    });
+    // ホームの停車時間が空のときは計算できない
+    fireEvent.change(screen.getByLabelText("ホームの停車時間"), { target: { value: "" } });
+    expect((screen.getByRole("button", { name: "計算する" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("削除された経由番線のIDが残らない", () => {
+    const onRun = vi.fn();
+    const consist = {
+      id: 1,
+      name: "試験列車",
+      slots: [],
+      summary: {
+        length_m: 222,
+        cars: 11,
+        mass_t: 489,
+        hauled_t: 389,
+        max_speed_kmh: 110,
+        start_force_kn: 330,
+        start_accel_kmhps: 2,
+        brake_decel_kmhps: 2.6,
+        gauges: [1067],
+      },
+      issues: [],
+    };
+    const lines = [
+      {
+        id: 5,
+        name: "東西線",
+        color: null,
+        length_m: 2000,
+        start_km_m: 0,
+        km_from: "0k000",
+        km_to: "2k000",
+        segments: 3,
+        breaks: [],
+      },
+    ];
+    const { rerender } = render(
+      <RunPanel
+        consists={[consist]}
+        lines={lines}
+        tracks={[{ id: 11, label: "見本貨物駅 2番線" }]}
+        platforms={[]}
+        busy={false}
+        result={null}
+        error={null}
+        onRun={onRun}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("経由する番線"), { target: { value: "11" } });
+    rerender(
+      <RunPanel
+        consists={[consist]}
+        lines={lines}
+        tracks={[]}
+        platforms={[]}
+        busy={false}
+        result={null}
+        error={null}
+        onRun={onRun}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "計算する" }));
+    expect(onRun).toHaveBeenCalledWith({
+      consist_id: 1,
+      line_id: 5,
+      reverse: false,
+      stops: [],
+      via: [],
     });
   });
 });

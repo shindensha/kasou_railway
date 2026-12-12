@@ -113,11 +113,12 @@ pub fn layout(segs: &[SchematicInput], nodes: &[(i64, Pt)], spacing: f64) -> Sch
         .iter()
         .map(|(id, p)| {
             let (x, y) = to_xy(*p);
-            SchematicSwitch {
-                id: *id,
-                x,
-                lane: lane_of(y),
-            }
+            let lane = lane_of(y);
+            x_min = x_min.min(x);
+            x_max = x_max.max(x);
+            l_min = l_min.min(lane);
+            l_max = l_max.max(lane);
+            SchematicSwitch { id: *id, x, lane }
         })
         .collect();
     if !x_min.is_finite() {

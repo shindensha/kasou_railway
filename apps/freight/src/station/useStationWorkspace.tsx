@@ -33,10 +33,18 @@ export function useStationWorkspace(
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
   useEffect(() => {
-    if (!active || !hasProject) {
+    if (!hasProject) {
       setList([]);
+      setSelId(null);
+      setDetail(null);
+      setPick(null);
+      setDraft(null);
+      setEditArea(false);
+      setName("");
+      setKind("freight");
       return;
     }
+    if (!active) return;
     let alive = true;
     api.stationList().then(
       (l) => {
@@ -54,6 +62,7 @@ export function useStationWorkspace(
   useEffect(() => {
     if (!active || currentId === null) {
       setDetail(null);
+      if (currentId === null) setPick(null);
       return;
     }
     let alive = true;
@@ -128,6 +137,10 @@ export function useStationWorkspace(
   const stopDrawing = () => {
     setDraft(null);
     setEditArea(false);
+    if (current) {
+      setName(current.name);
+      setKind(current.kind);
+    }
   };
 
   const center =

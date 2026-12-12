@@ -265,6 +265,20 @@ pub fn split_with_geometry(
     let (l1, l2) = (solve_ips(&first)?.total_len, solve_ips(&second)?.total_len);
     net.graph.set_length(s, l1).map_err(track_err)?;
     net.graph.set_length(rest, l2).map_err(track_err)?;
+    // 分割で線路が短くなったぶん、ホームの範囲と有効長が新しい線路長を超えないよう収める
+    for f in net.platforms.values_mut() {
+        let limit = if f.segment == s {
+            Some(l1)
+        } else if f.segment == rest {
+            Some(l2)
+        } else {
+            None
+        };
+        if let Some(lim) = limit {
+            f.to_m = f.to_m.min(lim);
+            f.effective_len_m = f.effective_len_m.min(lim);
+        }
+    }
     net.geom.insert(
         s,
         SegGeom {

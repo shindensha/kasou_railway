@@ -58,7 +58,7 @@ export function TrackInspector({
     num(pf) >= 0 &&
     num(pt) <= track.length_m &&
     num(pt) - num(pf) >= 10 &&
-    (peff === "" || num(peff) >= 10);
+    (peff.trim() === "" || (num(peff) >= 10 && num(peff) <= track.length_m));
 
   // 番線の追加
   const [af, setAf] = useState(r0(track.length_m * 0.2));
@@ -68,12 +68,20 @@ export function TrackInspector({
   const [aends, setAends] = useState("both");
   const [acls, setAcls] = useState("submain");
   const [aname, setAname] = useState("");
+  useEffect(() => {
+    setPf(r0(track.length_m * 0.2));
+    setPt(r0(track.length_m * 0.8));
+    setAf(r0(track.length_m * 0.2));
+    setAt(r0(track.length_m * 0.8));
+  }, [track.id, track.length_m]);
+  const anumN = num(anum);
   const aOk =
     num(af) >= 1 &&
     num(at) <= track.length_m - 1 &&
     num(at) > num(af) &&
-    num(anum) >= 4 &&
-    num(anum) <= 40;
+    Number.isInteger(anumN) &&
+    anumN >= 4 &&
+    anumN <= 40;
 
   return (
     <section className="kr-track" aria-label={`線路 ${track.id} の属性`}>
@@ -198,7 +206,7 @@ export function TrackInspector({
             to_m: num(pt),
             side: pside,
             group: "",
-            effective_len_m: peff === "" ? null : num(peff),
+            effective_len_m: peff.trim() === "" ? null : num(peff),
           })
         }
       >

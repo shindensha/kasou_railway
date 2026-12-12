@@ -36,6 +36,8 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     if (!hasProject) {
       setView(EMPTY);
       setLines([]);
+      setStTracks([]);
+      setStPlatforms([]);
       setRun(null);
       setRunErr(null);
       return;

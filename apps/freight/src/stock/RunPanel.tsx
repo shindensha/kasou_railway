@@ -33,8 +33,11 @@ export function RunPanel(p: Props) {
   const [dwell, setDwell] = useState("60");
   const tracks = p.tracks ?? [];
   const platforms = p.platforms ?? [];
+  const viaId = tracks.some((t) => String(t.id) === via) ? via : "";
   const pf = platforms.find((x) => String(x.id) === platform);
-  const dwellN = Number(dwell);
+  const platformId = pf ? platform : "";
+  const dwellN = dwell.trim() === "" ? NaN : Number(dwell);
+  const dwellOk = Number.isFinite(dwellN) && dwellN >= 0;
   const cid = runnable.some((c) => String(c.id) === consist)
     ? consist
     : String(runnable[0]?.id ?? "");
@@ -100,7 +103,7 @@ export function RunPanel(p: Props) {
                 経由
                 <select
                   aria-label="経由する番線"
-                  value={via}
+                  value={viaId}
                   onChange={(e) => setVia(e.target.value)}
                 >
                   <option value="">（路線どおり）</option>
@@ -118,7 +121,7 @@ export function RunPanel(p: Props) {
                   ホーム
                   <select
                     aria-label="停車するホーム"
-                    value={platform}
+                    value={platformId}
                     onChange={(e) => setPlatform(e.target.value)}
                   >
                     <option value="">（ホームに停車しない）</option>
@@ -136,7 +139,7 @@ export function RunPanel(p: Props) {
                       aria-label="ホームの停車時間"
                       inputMode="decimal"
                       value={dwell}
-                      aria-invalid={!(dwellN >= 0)}
+                      aria-invalid={!dwellOk}
                       onChange={(e) => setDwell(e.target.value)}
                     />
                     <span className="kr-small">秒</span>
@@ -153,10 +156,10 @@ export function RunPanel(p: Props) {
           <button
             type="button"
             disabled={
-              p.busy || parsed === null || !cid || !lid || (pf !== undefined && !(dwellN >= 0))
+              p.busy || parsed === null || !cid || !lid || (pf !== undefined && !dwellOk)
             }
             onClick={() => {
-              const viaIds = via ? [Number(via)] : pf ? [pf.segment] : [];
+              const viaIds = viaId ? [Number(viaId)] : pf ? [pf.segment] : [];
               p.onRun({
                 consist_id: Number(cid),
                 line_id: Number(lid),
