@@ -2,19 +2,30 @@
 // trace: T-103
 
 export interface LayerDef {
-  id: "std" | "pale";
+  id: "std" | "pale" | "photo" | "hillshade";
   label: string;
   minzoom: number;
   maxzoom: number;
+  /** 共通の出典に加えて表示する文言（そのレイヤを表示しているときだけ） */
+  extra?: string;
 }
 
 /**
- * 表示するレイヤ。写真・陰影起伏図（追加提案）は、レイヤごとの出典の追記要否を地理院タイル一覧で
- * 確かめてから足す（03章 §1.1 の注記）。
+ * 表示するレイヤ。写真・陰影起伏図は、地理院タイル一覧（2026-12 に確認）で共通の出典（「地理院タイル」と一覧への
+ * リンク）で足りるとされている。写真のうち沖ノ鳥島付近は GRUS 画像を含むため、写真を表示しているときは
+ * 「GRUS画像（© Axelspace）」を添える。
  */
 export const LAYERS: readonly LayerDef[] = [
   { id: "pale", label: "淡色地図", minzoom: 5, maxzoom: 18 },
   { id: "std", label: "標準地図", minzoom: 5, maxzoom: 18 },
+  {
+    id: "photo",
+    label: "写真",
+    minzoom: 2,
+    maxzoom: 18,
+    extra: "写真の一部に GRUS画像（© Axelspace）",
+  },
+  { id: "hillshade", label: "陰影起伏図", minzoom: 2, maxzoom: 16 },
 ];
 
 export const DEFAULT_LAYER: LayerDef["id"] = "pale";
@@ -37,7 +48,10 @@ export function tileTemplate(base: string, layer: LayerDef["id"]): string {
 }
 
 /** 日本全体が収まる初期表示。 */
-export const JAPAN_VIEW = { center: [137.0, 37.5] as [number, number], zoom: 4.6 };
+export const JAPAN_VIEW = {
+  center: [137.0, 37.5] as [number, number],
+  zoom: 4.6,
+};
 /** 地図を動かせる範囲（日本の周辺に限る）。 */
 export const JAPAN_BOUNDS: [[number, number], [number, number]] = [
   [115.0, 15.0],

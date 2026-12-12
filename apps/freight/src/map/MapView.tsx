@@ -2,9 +2,21 @@
 // 線路モードでは線形の下書き（T-105）を重ねて描き、クリックした位置を知らせる。
 // trace: T-103, T-105
 import { useEffect, useRef, useState } from "react";
-import { AttributionControl, Map as MlMap, NavigationControl, ScaleControl, setWorkerUrl } from "maplibre-gl";
+import {
+  AttributionControl,
+  Map as MlMap,
+  Marker,
+  NavigationControl,
+  ScaleControl,
+  setWorkerUrl,
+} from "maplibre-gl";
 import type { GeoJSONSource, StyleSpecification } from "maplibre-gl";
-import type { candidatesGeoJson, networkGeoJson, overlayGeoJson } from "../track/draft";
+import type {
+  candidatesGeoJson,
+  networkGeoJson,
+  nodesGeoJson,
+  overlayGeoJson,
+} from "../track/draft";
 import "maplibre-gl/dist/maplibre-gl.css";
 // MapLibre 6 は自分の URL（http/https のときだけ）から作業スレッド（Web Worker）の場所を推測する。
 // Tauri のページ（tauri://・http://tauri.localhost）では見つからず、GeoJSON（線形の重ね描き）が描かれないため、
@@ -16,7 +28,16 @@ try {
 } catch {
   // テスト環境（maplibre-gl を差し替えたとき）は何もしない
 }
-import { DEFAULT_LAYER, JAPAN_BOUNDS, JAPAN_VIEW, LAYERS, gsiBase, isWindowsUA, tileTemplate, type LayerDef } from "./layers";
+import {
+  DEFAULT_LAYER,
+  JAPAN_BOUNDS,
+  JAPAN_VIEW,
+  LAYERS,
+  gsiBase,
+  isWindowsUA,
+  tileTemplate,
+  type LayerDef,
+} from "./layers";
 
 export interface MapViewProps {
   /** 出典の文言（Rust の map_attribution から） */
@@ -27,8 +48,13 @@ export interface MapViewProps {
   headless?: boolean;
   /** 重ねて描く線形の下書き */
   overlay?: Overlay;
-  /** 地図をクリックしたとき（経度・緯度） */
-  onMapClick?: (lon: number, lat: number) => void;
+  /** 地図をクリックしたとき（経度・緯度）。確定した線路の上なら、その線路と線路上に寄せた点も渡す */
+  onMapClick?: (lon: number, lat: number, hit: MapHit | null) => void;
+  /** ドラッグで動かせる IP の印（T-105）。locked の印は動かせない */
+  ipMarkers?: readonly { lon: number; lat: number; locked: boolean }[];
+  onIpDrag?: (index: number, lon: number, lat: number) => void;
+  /** 分岐器・平面交差の印 */
+  nodes?: ReturnType<typeof nodesGeoJson>;
   /** 確定した線路網（T-111） */
   network?: ReturnType<typeof networkGeoJson>;
   /** ルート候補（T-113） */
@@ -36,6 +62,37 @@ export interface MapViewProps {
 }
 
 export type Overlay = ReturnType<typeof overlayGeoJson>;
+
+/** クリックした所にある確定した線路と、線路上に寄せた点 */
+export interface MapHit {
+  segment: number;
+  lon: number;
+  lat: number;
+}
+
+/** 画面上の点 p に最も近い、折れ線上の点（画面座標）。 */
+export function nearestOnPolyline(
+  p: [number, number],
+  pts: readonly [number, number][],
+): [number, number] | null {
+  let best: [number, number] | null = null;
+  let bd = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i] as [number, number];
+    const b = pts[i + 1] as [number, number];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+    const q: [number, number] = [a[0] + t * dx, a[1] + t * dy];
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (d < bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  return best;
+}
 
 const OVERLAY_IDS = ["tangents", "line", "ips"] as const;
 
@@ -60,14 +117,33 @@ function addOverlayLayers(m: MlMap) {
     type: "line",
     source: "net",
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#1f4e79", "line-width": ["case", ["get", "parallel"], 2, 3] },
+    paint: {
+      "line-color": ["get", "color"],
+      "line-width": ["case", ["get", "selected"], 6, ["get", "parallel"], 2, 3],
+    },
+  });
+  m.addSource("net-nodes", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "net-nodes",
+    type: "circle",
+    source: "net-nodes",
+    paint: {
+      "circle-radius": 4,
+      "circle-color": ["case", ["==", ["get", "kind"], "switch"], "#f1c40f", "#8e44ad"],
+      "circle-stroke-color": "#333",
+      "circle-stroke-width": 1,
+    },
   });
   for (const id of OVERLAY_IDS) m.addSource(`ov-${id}`, { type: "geojson", data: empty });
   m.addLayer({
     id: "ov-tangents",
     type: "line",
     source: "ov-tangents",
-    paint: { "line-color": "#6b7785", "line-width": 1, "line-dasharray": [3, 3] },
+    paint: {
+      "line-color": "#6b7785",
+      "line-width": 1,
+      "line-dasharray": [3, 3],
+    },
   });
   m.addLayer({
     id: "ov-line",
@@ -80,7 +156,12 @@ function addOverlayLayers(m: MlMap) {
     id: "ov-ips",
     type: "circle",
     source: "ov-ips",
-    paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#1f4e79", "circle-stroke-width": 2 },
+    paint: {
+      "circle-radius": 5,
+      "circle-color": "#ffffff",
+      "circle-stroke-color": "#1f4e79",
+      "circle-stroke-width": 2,
+    },
   });
 }
 
@@ -92,12 +173,18 @@ function setOverlay(m: MlMap, ov: Overlay | undefined) {
 }
 
 function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export function buildStyle(base: string, attribution: string): StyleSpecification {
   const sources: StyleSpecification["sources"] = {};
-  const layers: StyleSpecification["layers"] = [{ id: "bg", type: "background", paint: { "background-color": "#eef1f4" } }];
+  const layers: StyleSpecification["layers"] = [
+    { id: "bg", type: "background", paint: { "background-color": "#eef1f4" } },
+  ];
   for (const l of LAYERS) {
     sources[l.id] = {
       type: "raster",
@@ -105,8 +192,8 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
       tileSize: 256,
       minzoom: l.minzoom,
       maxzoom: l.maxzoom,
-      // 出典は全レイヤ同じ文言（地図表示中は常に表示）
-      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>`,
+      // 出典は全レイヤ共通の文言（地図表示中は常に表示）。レイヤ固有の追記があれば添える
+      attribution: `<a href="#" data-kr-attribution="1">${escapeHtml(attribution)}</a>${l.extra ? `、${escapeHtml(l.extra)}` : ""}`,
     };
     layers.push({
       id: `base-${l.id}`,
@@ -118,13 +205,27 @@ export function buildStyle(base: string, attribution: string): StyleSpecificatio
   return { version: 8, sources, layers };
 }
 
-export function MapView({ attribution, onOpenAttribution, headless, overlay, onMapClick, network, candidates }: MapViewProps) {
+export function MapView({
+  attribution,
+  onOpenAttribution,
+  headless,
+  overlay,
+  onMapClick,
+  network,
+  candidates,
+  ipMarkers,
+  onIpDrag,
+  nodes,
+}: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
   const [ready, setReady] = useState(false);
   // 地図を作り直さずに最新の値を使うため ref に置く
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const dragRef = useRef(onIpDrag);
+  dragRef.current = onIpDrag;
+  const markers = useRef<Marker[]>([]);
   const [layer, setLayer] = useState<LayerDef["id"]>(DEFAULT_LAYER);
   const [zoom, setZoom] = useState(JAPAN_VIEW.zoom);
   const [failed, setFailed] = useState<string | null>(null);
@@ -160,7 +261,32 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
     };
     if (m.isStyleLoaded()) onStyle();
     else m.once("style.load", onStyle);
-    m.on("click", (ev) => clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat));
+    m.on("click", (ev) => {
+      // 確定した線路の上（6px 以内）なら、その線路と、線路上に寄せた点
+      const { x, y } = ev.point;
+      let hit: MapHit | null = null;
+      const f = m.getLayer("net-line")
+        ? m.queryRenderedFeatures(
+            [
+              [x - 6, y - 6],
+              [x + 6, y + 6],
+            ],
+            { layers: ["net-line"] },
+          )[0]
+        : undefined;
+      if (f && f.geometry.type === "LineString") {
+        const pts = (f.geometry.coordinates as [number, number][]).map((c) => {
+          const q = m.project(c);
+          return [q.x, q.y] as [number, number];
+        });
+        const q = nearestOnPolyline([x, y], pts);
+        if (q) {
+          const ll = m.unproject(q);
+          hit = { segment: Number(f.properties?.id), lon: ll.lng, lat: ll.lat };
+        }
+      }
+      clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat, hit);
+    });
     map.current = m;
     return () => {
       setReady(false);
@@ -173,7 +299,8 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
     const m = map.current;
     if (!m) return;
     const apply = () => {
-      for (const l of LAYERS) m.setLayoutProperty(`base-${l.id}`, "visibility", l.id === layer ? "visible" : "none");
+      for (const l of LAYERS)
+        m.setLayoutProperty(`base-${l.id}`, "visibility", l.id === layer ? "visible" : "none");
     };
     if (m.isStyleLoaded()) {
       apply();
@@ -195,6 +322,53 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
   }, [ready, network]);
 
   useEffect(() => {
+    const src = ready
+      ? (map.current?.getSource("net-nodes") as GeoJSONSource | undefined)
+      : undefined;
+    src?.setData(nodes ?? { type: "FeatureCollection", features: [] });
+  }, [ready, nodes]);
+
+  // IP の印（ドラッグで動かす）。数が変わったら作り直し、それ以外は位置だけ合わせる
+  useEffect(() => {
+    const m = map.current;
+    if (!ready || !m) return;
+    const want = ipMarkers ?? [];
+    if (markers.current.length !== want.length) {
+      markers.current.forEach((mk) => mk.remove());
+      markers.current = want.map((p, i) => {
+        const div = document.createElement("div");
+        div.className = "kr-ip-marker";
+        div.textContent = String(i + 1);
+        div.title = p.locked
+          ? "ほかの線路とつながっているので動かせません"
+          : "ドラッグで動かせます";
+        const mk = new Marker({ element: div, draggable: !p.locked })
+          .setLngLat([p.lon, p.lat])
+          .addTo(m);
+        mk.on("dragend", () => {
+          const ll = mk.getLngLat();
+          dragRef.current?.(i, ll.lng, ll.lat);
+        });
+        return mk;
+      });
+    } else {
+      want.forEach((p, i) => {
+        const mk = markers.current[i];
+        mk?.setLngLat([p.lon, p.lat]);
+        mk?.setDraggable(!p.locked);
+        mk?.getElement().classList.toggle("is-locked", p.locked);
+      });
+    }
+  }, [ready, ipMarkers]);
+  useEffect(
+    () => () => {
+      markers.current.forEach((mk) => mk.remove());
+      markers.current = [];
+    },
+    [],
+  );
+
+  useEffect(() => {
     const src = ready ? (map.current?.getSource("cand") as GeoJSONSource | undefined) : undefined;
     src?.setData(candidates ?? { type: "FeatureCollection", features: [] });
   }, [ready, candidates]);
@@ -206,7 +380,9 @@ export function MapView({ attribution, onOpenAttribution, headless, overlay, onM
   // 出典リンクはアプリ内で開かず、Rust 経由で既定のブラウザに渡す
   const onClick = (e: React.MouseEvent) => {
     // MapLibre の出典表示は独自の属性を消すので、その中のリンクも対象にする
-    const a = (e.target as HTMLElement).closest("a[data-kr-attribution], .maplibregl-ctrl-attrib a");
+    const a = (e.target as HTMLElement).closest(
+      "a[data-kr-attribution], .maplibregl-ctrl-attrib a",
+    );
     if (a) {
       e.preventDefault();
       onOpenAttribution();

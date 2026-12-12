@@ -17,6 +17,7 @@
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 /// 標高の格子。セル (i, j) の中心は局所平面の `(x0 + i·cell, y0 + j·cell)`。
 #[derive(Debug, Clone, PartialEq)]
@@ -28,9 +29,20 @@ pub struct ElevGrid {
     pub ny: usize,
     /// 行優先（j·nx + i）。None は水域・欠測
     pub z: Vec<Option<f64>>,
+    /// 通れないセル（2段階探索の回廊の外）。空なら全部通れる
+    pub blocked: Vec<bool>,
+    /// セルに入るときの追加のコスト（距離 1m あたり、既存の線路の近くなど）。空ならなし
+    pub extra: Vec<f32>,
 }
 
 impl ElevGrid {
+    /// 通れないセルか
+    pub fn is_blocked(&self, i: usize, j: usize) -> bool {
+        self.blocked.get(j * self.nx + i).copied().unwrap_or(false)
+    }
+    fn extra_at(&self, i: usize, j: usize) -> f64 {
+        f64::from(self.extra.get(j * self.nx + i).copied().unwrap_or(0.0))
+    }
     pub fn at(&self, i: usize, j: usize) -> Option<f64> {
         self.z.get(j * self.nx + i).copied().flatten()
     }
@@ -158,6 +170,8 @@ pub enum SearchError {
     TooManyStates(usize),
     #[error("制約を満たす経路が見つかりません")]
     NotFound,
+    #[error("取り消しました")]
+    Cancelled,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -191,23 +205,37 @@ pub fn search(
     to: (usize, usize),
     w: &Weights,
     spec: &SearchSpec,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<(usize, usize)>, SearchError> {
     if from.0 >= g.nx || from.1 >= g.ny || to.0 >= g.nx || to.1 >= g.ny {
         return Err(SearchError::OutOfGrid);
     }
     let k = run_steps(spec, g.cell_m);
     let runs = k + 1;
-    let n_states = g.nx * g.ny * 16 * runs;
+    // 通れるセルだけに詰めた番号（2段階探索の回廊なら状態数がずっと少ない）
+    let mut compact = vec![u32::MAX; g.nx * g.ny];
+    let mut cells = Vec::new();
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            if !g.is_blocked(i, j) || (i, j) == from || (i, j) == to {
+                compact[j * g.nx + i] = cells.len() as u32;
+                cells.push((i, j));
+            }
+        }
+    }
+    let n_states = cells.len() * 16 * runs;
     if n_states > spec.max_states || n_states > u32::MAX as usize {
         return Err(SearchError::TooManyStates(n_states));
     }
-    let idx = |i: usize, j: usize, h: usize, r: usize| (((j * g.nx + i) * 16 + h) * runs + r) as u32;
+    let idx = |i: usize, j: usize, h: usize, r: usize| {
+        ((compact[j * g.nx + i] as usize * 16 + h) * runs + r) as u32
+    };
     let unpack = |s: u32| {
         let s = s as usize;
         let r = s % runs;
         let h = (s / runs) % 16;
-        let c = s / runs / 16;
-        (c % g.nx, c / g.nx, h, r)
+        let (i, j) = cells[s / runs / 16];
+        (i, j, h, r)
     };
     let goal = g.center(to.0, to.1);
     let heur = |i: usize, j: usize| {
@@ -228,7 +256,12 @@ pub fn search(
     }
     let imax = spec.max_grade;
     let mut found = None;
+    let mut pops: u64 = 0;
     while let Some(Item { f, state }) = heap.pop() {
+        pops += 1;
+        if (pops == 1 || pops % 4096 == 0) && cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+            return Err(SearchError::Cancelled);
+        }
         let (i, j, h, r) = unpack(state);
         let c0 = cost[state as usize] as f64;
         if f > c0 + heur(i, j) + 1e-3 {
@@ -250,6 +283,9 @@ pub fn search(
                 continue;
             }
             let (ni, nj) = (ni as usize, nj as usize);
+            if compact[nj * g.nx + ni] == u32::MAX {
+                continue; // 回廊の外
+            }
             let d = f64::from(di).hypot(f64::from(dj)) * g.cell_m;
             let steps = (di.abs().max(dj.abs())) as usize;
             let nr = if dh != 0 { 0 } else { (r + steps).min(k) };
@@ -273,6 +309,7 @@ pub fn search(
             if dh != 0 {
                 step += w.curve * (std::f64::consts::PI / 8.0) * CURVE_K;
             }
+            step += g.extra_at(ni, nj) * d;
             let ns = idx(ni, nj, nh, nr);
             let nc = c0 + step;
             if nc < cost[ns as usize] as f64 {
@@ -358,6 +395,8 @@ mod tests {
             nx: n,
             ny: n,
             z,
+            blocked: vec![],
+            extra: vec![],
         }
     }
 
@@ -373,7 +412,15 @@ mod tests {
     #[test]
     fn flat_ground_gives_straight_line() {
         let g = grid(60, 100.0, |_, _| Some(10.0));
-        let p = search(&g, (5, 30), (55, 30), &Weights::SHORTEST, &SearchSpec::default()).unwrap_or_default();
+        let p = search(
+            &g,
+            (5, 30),
+            (55, 30),
+            &Weights::SHORTEST,
+            &SearchSpec::default(),
+            None,
+        )
+        .unwrap_or_default();
         assert_eq!(p.first(), Some(&(5, 30)));
         assert_eq!(p.last(), Some(&(55, 30)));
         assert!((length(&g, &p) - 5000.0).abs() < 1e-6, "{}", length(&g, &p));
@@ -392,8 +439,8 @@ mod tests {
         };
         let g = grid(61, 100.0, hill);
         let spec = SearchSpec::default();
-        let short = search(&g, (5, 30), (55, 30), &Weights::SHORTEST, &spec).unwrap_or_default();
-        let gentle = search(&g, (5, 30), (55, 30), &Weights::GENTLE, &spec).unwrap_or_default();
+        let short = search(&g, (5, 30), (55, 30), &Weights::SHORTEST, &spec, None).unwrap_or_default();
+        let gentle = search(&g, (5, 30), (55, 30), &Weights::GENTLE, &spec, None).unwrap_or_default();
         assert!(
             (length(&g, &short) - 5000.0).abs() < 1e-6,
             "最短距離はまっすぐ {}",
@@ -415,7 +462,7 @@ mod tests {
         let g = grid(80, 50.0, |_, _| Some(0.0));
         let spec = SearchSpec::default();
         assert_eq!(run_steps(&spec, 50.0), 4);
-        let p = search(&g, (10, 10), (60, 60), &Weights::BALANCED, &spec).unwrap_or_default();
+        let p = search(&g, (10, 10), (60, 60), &Weights::BALANCED, &spec, None).unwrap_or_default();
         assert!(p.len() > 2);
         // 方向が変わった点どうしの距離
         let mut turns = Vec::new();
@@ -448,11 +495,26 @@ mod tests {
                 Some(0.0)
             }
         });
-        let p = search(&g, (5, 20), (35, 20), &Weights::BALANCED, &SearchSpec::default()).unwrap_or_default();
+        let p = search(
+            &g,
+            (5, 20),
+            (35, 20),
+            &Weights::BALANCED,
+            &SearchSpec::default(),
+            None,
+        )
+        .unwrap_or_default();
         let wet = p.iter().filter(|c| g.at(c.0, c.1).is_none()).count();
         assert!(wet <= 3, "{wet}");
         assert_eq!(
-            search(&g, (5, 20), (99, 20), &Weights::BALANCED, &SearchSpec::default()),
+            search(
+                &g,
+                (5, 20),
+                (99, 20),
+                &Weights::BALANCED,
+                &SearchSpec::default(),
+                None
+            ),
             Err(SearchError::OutOfGrid)
         );
         let small = SearchSpec {
@@ -460,7 +522,7 @@ mod tests {
             ..SearchSpec::default()
         };
         assert!(matches!(
-            search(&g, (5, 20), (35, 20), &Weights::BALANCED, &small),
+            search(&g, (5, 20), (35, 20), &Weights::BALANCED, &small, None),
             Err(SearchError::TooManyStates(_))
         ));
     }
@@ -477,6 +539,64 @@ mod tests {
         assert!(
             x0 < -1000.0 && y0 < -1000.0 && nx > 120 && ny > 20,
             "{x0} {y0} {nx} {ny}"
+        );
+    }
+
+    #[test]
+    fn blocked_corridor_extra_cost_and_cancel() {
+        // 平地。直線上のセル（j=20）に既存の線路があり、入るのに追加のコストがかかる → 避けて通る
+        let mut g = grid(40, 100.0, |_, _| Some(0.0));
+        g.extra = (0..40 * 40)
+            .map(|k| {
+                if k / 40 == 20 && (10..30).contains(&(k % 40)) {
+                    50.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let p = search(
+            &g,
+            (5, 20),
+            (35, 20),
+            &Weights::BALANCED,
+            &SearchSpec::default(),
+            None,
+        )
+        .unwrap_or_default();
+        let on_line = p.iter().filter(|c| c.1 == 20 && (10..30).contains(&c.0)).count();
+        assert_eq!(on_line, 0, "{p:?}");
+        // 回廊：j=25 の行の近く（±1）しか通れない
+        let mut g2 = grid(40, 100.0, |_, _| Some(0.0));
+        g2.blocked = (0..40 * 40)
+            .map(|k| !((24..=26).contains(&(k / 40)) || k % 40 < 6 || k % 40 > 34))
+            .collect();
+        let p2 = search(
+            &g2,
+            (5, 20),
+            (35, 20),
+            &Weights::SHORTEST,
+            &SearchSpec::default(),
+            None,
+        )
+        .unwrap_or_default();
+        assert!(
+            p2.iter()
+                .all(|c| !g2.is_blocked(c.0, c.1) || *c == (5, 20) || *c == (35, 20)),
+            "{p2:?}"
+        );
+        // 取り消し
+        let stop = AtomicBool::new(true);
+        assert_eq!(
+            search(
+                &g,
+                (5, 20),
+                (35, 20),
+                &Weights::BALANCED,
+                &SearchSpec::default(),
+                Some(&stop)
+            ),
+            Err(SearchError::Cancelled)
         );
     }
 }

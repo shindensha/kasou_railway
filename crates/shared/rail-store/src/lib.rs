@@ -39,4 +39,9 @@ static SHARED_MIGRATIONS: &[Migration] = &[
         name: "track",
         sql: include_str!("../migrations/shared/V2__track.sql"),
     },
+    Migration {
+        version: 3,
+        name: "track_edit",
+        sql: include_str!("../migrations/shared/V3__track_edit.sql"),
+    },
 ];

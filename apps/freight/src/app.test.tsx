@@ -11,7 +11,14 @@ vi.mock("maplibre-gl", () => {
       throw new Error("WebGL は使えません（テスト環境）");
     }
   }
-  return { Map: Fake, AttributionControl: Fake, NavigationControl: Fake, ScaleControl: Fake, setWorkerUrl: () => undefined };
+  return {
+    Map: Fake,
+    Marker: Fake,
+    AttributionControl: Fake,
+    NavigationControl: Fake,
+    ScaleControl: Fake,
+    setWorkerUrl: () => undefined,
+  };
 });
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -38,9 +45,12 @@ describe("ワークスペースの骨格（FT-008）", () => {
         </Routes>
       </MemoryRouter>,
     );
-    for (const m of MODES) expect(screen.getByRole("button", { name: new RegExp(m.label) })).toBeTruthy();
+    for (const m of MODES)
+      expect(screen.getByRole("button", { name: new RegExp(m.label) })).toBeTruthy();
     expect(screen.getByText(ATTRIBUTION)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /輸送計画/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: /輸送計画/ }).getAttribute("aria-current")).toBe(
+      "page",
+    );
     expect(screen.getByText(/M6 で作ります/)).toBeTruthy();
   });
 });
@@ -56,7 +66,9 @@ describe("地図（T-103）", () => {
     );
     expect(screen.getByTestId("map-attribution").textContent).toContain("出典：国土地理院");
     expect(screen.getByRole("alert").textContent).toContain("地図を表示できません");
-    expect(screen.getByRole("radio", { name: "淡色地図" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "淡色地図" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
   });
 
   it("タイルは gsi プロトコル経由で、全レイヤに出典を付ける", () => {
@@ -65,10 +77,19 @@ describe("地図（T-103）", () => {
     expect(isWindowsUA("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131")).toBe(true);
     const style = buildStyle("gsi://localhost/", "出典：国土地理院（地理院タイル）");
     for (const l of LAYERS) {
-      const src = style.sources[l.id] as { tiles: string[]; attribution: string };
+      const src = style.sources[l.id] as {
+        tiles: string[];
+        attribution: string;
+      };
       expect(src.tiles).toEqual([`gsi://localhost/${l.id}/{z}/{x}/{y}`]);
       expect(src.attribution).toContain("出典：国土地理院（地理院タイル）");
     }
+    // 写真・陰影起伏図もある。写真には GRUS 画像の出典を添える
+    expect(LAYERS.map((l) => l.id)).toEqual(["pale", "std", "photo", "hillshade"]);
+    expect((style.sources.photo as { attribution: string }).attribution).toContain(
+      "GRUS画像（© Axelspace）",
+    );
+    expect((style.sources.pale as { attribution: string }).attribution).not.toContain("GRUS");
     // 外部の URL を直接指定しない
     expect(JSON.stringify(style)).not.toMatch(/https?:\/\//);
   });
@@ -86,7 +107,9 @@ describe("通信制限の設定（T-009）", () => {
   it("CSP は設計どおりで、外部への接続元を含まない", () => {
     expect(dir("default-src")).toBe("default-src 'self'");
     // gsi: は Windows 以外、http://gsi.localhost は Windows（WebView2）での地図タイルの取得元（Rust 側の処理）
-    expect(dir("connect-src")).toBe("connect-src 'self' ipc: http://ipc.localhost gsi: http://gsi.localhost");
+    expect(dir("connect-src")).toBe(
+      "connect-src 'self' ipc: http://ipc.localhost gsi: http://gsi.localhost",
+    );
     expect(dir("script-src")).toBe("script-src 'self'");
     expect(dir("object-src")).toBe("object-src 'none'");
     expect(dir("frame-src")).toBe("frame-src 'none'");
@@ -96,7 +119,9 @@ describe("通信制限の設定（T-009）", () => {
   });
 
   it("WebView に http・fs・shell の権限を与えない", () => {
-    const cap = JSON.parse(readFileSync(resolve(root, "src-tauri/capabilities/default.json"), "utf8"));
+    const cap = JSON.parse(
+      readFileSync(resolve(root, "src-tauri/capabilities/default.json"), "utf8"),
+    );
     const perms: string[] = cap.permissions.map((p: string | { identifier: string }) =>
       typeof p === "string" ? p : p.identifier,
     );
@@ -113,8 +138,14 @@ describe("画面側の安全網（T-009・T-010）", () => {
     resetGuardsForTest();
     const log = vi.fn(() => Promise.resolve());
     installGlobalGuards(log);
-    const ev = new Event("securitypolicyviolation") as Event & { violatedDirective: string; blockedURI: string };
-    Object.assign(ev, { violatedDirective: "connect-src", blockedURI: "https://example.com" });
+    const ev = new Event("securitypolicyviolation") as Event & {
+      violatedDirective: string;
+      blockedURI: string;
+    };
+    Object.assign(ev, {
+      violatedDirective: "connect-src",
+      blockedURI: "https://example.com",
+    });
     window.dispatchEvent(ev);
     expect(log).toHaveBeenCalledWith("warn", "CSP違反: connect-src https://example.com");
   });

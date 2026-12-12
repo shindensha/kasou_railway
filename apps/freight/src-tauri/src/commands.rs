@@ -240,8 +240,9 @@ pub async fn profile_compute(
 ) -> ApiResult<app_service_freight::profile::ProfileView> {
     let terrain = st.terrain.clone();
     let w = st.writer.clone();
+    let mut input = input;
     tauri::async_runtime::spawn_blocking(move || {
-        let net = app_service_freight::network::current(&w)?;
+        let net = app_service_freight::network::prepare_profile(&w, &mut input)?;
         app_service_freight::profile::compute_with(&input, terrain.as_ref(), &net)
     })
     .await
@@ -256,8 +257,9 @@ pub async fn network_commit(
 ) -> ApiResult<app_service_freight::network::CommitResult> {
     let terrain = st.terrain.clone();
     let w = st.writer.clone();
+    let mut input = input;
     tauri::async_runtime::spawn_blocking(move || {
-        let net = app_service_freight::network::current(&w)?;
+        let net = app_service_freight::network::prepare_profile(&w, &mut input.profile)?;
         let prepared = app_service_freight::network::prepare_commit(&input, terrain.as_ref(), &net)?;
         app_service_freight::network::commit(&w, prepared)
     })
@@ -273,9 +275,153 @@ pub async fn route_candidates(
 ) -> ApiResult<app_service_freight::route::CandidatesView> {
     let terrain = st.terrain.clone();
     let w = st.writer.clone();
+    let ctl = st.route_ctl.clone();
+    ctl.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    ctl.percent.store(0, std::sync::atomic::Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let net = app_service_freight::network::current(&w)?;
-        app_service_freight::route::compute(&input, terrain.as_ref(), &net)
+        app_service_freight::route::compute(&input, terrain.as_ref(), &net, &ctl)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
+/// 自動ルート候補の探索を取り消す。
+#[tauri::command]
+pub fn route_cancel(st: State<'_, AppState>) {
+    st.route_ctl
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 自動ルート候補の探索の進み具合（0〜100）。
+#[tauri::command]
+pub fn route_progress(st: State<'_, AppState>) -> u32 {
+    st.route_ctl.percent.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 確定した線路の詳細（編集画面用）。
+#[tauri::command]
+pub async fn network_detail(
+    st: State<'_, AppState>,
+    id: i64,
+) -> ApiResult<app_service_freight::netedit::SegDetail> {
+    on_writer(&st, move |w| {
+        let net = app_service_freight::network::current(w)?;
+        app_service_freight::netedit::detail(&net, rail_track::SegmentId::new(id))
+    })
+    .await
+}
+
+/// 確定した線路の変更（制約を確かめてから、元に戻せる操作として記録）。
+#[tauri::command]
+pub async fn network_update(
+    st: State<'_, AppState>,
+    input: app_service_freight::netedit::UpdateInput,
+) -> ApiResult<()> {
+    let terrain = st.terrain.clone();
+    let w = st.writer.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app_service_freight::network::update_checked(&w, terrain.as_ref(), input)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
+/// 確定した線路の削除（親なら並行線も）。
+#[tauri::command]
+pub async fn network_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        app_service_freight::netmodel::edit(w, move |n| {
+            Ok((
+                app_service_freight::netedit::delete(n, rail_track::SegmentId::new(id))?,
+                (),
+            ))
+        })
+    })
+    .await
+}
+
+/// 並行線の追従の解除。
+#[tauri::command]
+pub async fn network_detach(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        app_service_freight::netmodel::edit(w, move |n| {
+            app_service_freight::netedit::detach(n, rail_track::SegmentId::new(id))?;
+            Ok((format!("線路 {id} の追従の解除"), ()))
+        })
+    })
+    .await
+}
+
+/// 渡り線の追加。
+#[tauri::command]
+pub async fn network_crossover(
+    st: State<'_, AppState>,
+    input: app_service_freight::netedit::CrossoverInput,
+) -> ApiResult<i64> {
+    on_writer(&st, move |w| {
+        app_service_freight::netmodel::edit(w, move |n| app_service_freight::netedit::crossover(n, &input))
+    })
+    .await
+}
+
+/// 分岐器の番数。
+#[tauri::command]
+pub async fn network_switch_number(st: State<'_, AppState>, node: i64, number: u8) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        app_service_freight::netmodel::edit(w, move |n| {
+            Ok((
+                app_service_freight::netedit::set_switch_number(n, node, number)?,
+                (),
+            ))
+        })
+    })
+    .await
+}
+
+/// 路線の名前・色・起点キロ程・キロ程の飛び（T-116）。
+#[tauri::command]
+pub async fn network_line_update(
+    st: State<'_, AppState>,
+    input: app_service_freight::netedit::LineInput,
+) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        app_service_freight::netmodel::edit(w, move |n| {
+            Ok((app_service_freight::netedit::update_line(n, &input)?, ()))
+        })
+    })
+    .await
+}
+
+/// 線路の設定（立体交差の離隔・建設費の単価）。
+#[tauri::command]
+pub async fn track_settings_get(
+    st: State<'_, AppState>,
+) -> ApiResult<app_service_freight::network::TrackSettings> {
+    on_writer(&st, app_service_freight::network::settings).await
+}
+
+#[tauri::command]
+pub async fn track_settings_set(
+    st: State<'_, AppState>,
+    settings: app_service_freight::network::TrackSettings,
+) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        app_service_freight::network::set_settings(w, settings)
+    })
+    .await
+}
+
+/// 線路網全体の建設費（T-114）。
+#[tauri::command]
+pub async fn network_cost(st: State<'_, AppState>) -> ApiResult<app_service_freight::network::NetCost> {
+    let terrain = st.terrain.clone();
+    let w = st.writer.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let net = app_service_freight::network::current(&w)?;
+        let set = app_service_freight::network::settings(&w)?;
+        app_service_freight::network::network_cost(&net, terrain.as_ref(), &set)
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?

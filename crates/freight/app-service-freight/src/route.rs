@@ -14,10 +14,11 @@ use crate::network::Network;
 use crate::profile::{self, ProfileInput};
 use rail_core::geo::LonLat;
 use rail_core::ErrorCode;
-use rail_geo::route_search::{grid_extent, run_steps, search, simplify, ElevGrid, SearchSpec, Weights};
+use rail_geo::route_search::{grid_extent, search, simplify, ElevGrid, SearchSpec, Weights};
 use rail_geo::Enu;
 use rail_terrain::{TerrainError, TerrainProvider};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CandidateInput {
@@ -73,28 +74,106 @@ fn err(n: u16, msg: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::new("TRK", n), msg.into())
 }
 
-/// 標高の格子を作る。取得に失敗したら打ち切る（範囲外の点は水域扱い）。
-fn elevation_grid(
-    enu: &Enu,
-    pts: &[(f64, f64)],
-    cell: f64,
-    terrain: &dyn TerrainProvider,
-) -> ApiResult<ElevGrid> {
-    let (x0, y0, nx, ny) = grid_extent(pts, cell);
-    let mut z = Vec::with_capacity(nx * ny);
-    for j in 0..ny {
-        for i in 0..nx {
-            let p = enu.to_lonlat(x0 + i as f64 * cell, y0 + j as f64 * cell);
-            match terrain.elevation_coarse_at(p) {
-                Ok(v) => z.push(v),
-                Err(TerrainError::OutOfCoverage) => z.push(None),
-                Err(e) => {
-                    return Err(err(210, "地表の標高を取得できないため、ルート候補を作れません")
-                        .with_detail(e.to_string()))
-                }
-            }
+/// 探索の進み具合と取り消し（画面から見る・止める）。
+#[derive(Debug, Default)]
+pub struct RouteControl {
+    pub cancel: AtomicBool,
+    /// 0〜100
+    pub percent: AtomicU32,
+}
+
+impl RouteControl {
+    fn set(&self, p: u32) {
+        self.percent.store(p.min(100), Ordering::Relaxed);
+    }
+    fn check(&self) -> ApiResult<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            Err(err(227, "ルート候補の探索を取り消しました"))
+        } else {
+            Ok(())
         }
     }
+}
+
+/// 標高の格子を作る。`blocked` のセルは取得しない。取得に失敗したら打ち切る（範囲外の点は水域扱い）。
+/// 複数タイルを効率よく取るため、行を最大4組に分けて並列に取得する（`NetClient` の同時接続上限4に合わせる）。
+#[allow(clippy::too_many_arguments)]
+fn elevation_grid(
+    enu: &Enu,
+    extent: (f64, f64, usize, usize),
+    cell: f64,
+    blocked: Vec<bool>,
+    terrain: &dyn TerrainProvider,
+    ctl: &RouteControl,
+    progress: (u32, u32),
+) -> ApiResult<ElevGrid> {
+    let (x0, y0, nx, ny) = extent;
+    let total = blocked
+        .iter()
+        .filter(|b| !**b)
+        .count()
+        .max(if blocked.is_empty() { nx * ny } else { 1 });
+    ctl.check()?;
+    let mut z = vec![None; nx * ny];
+    if nx > 0 && ny > 0 {
+        let workers = ny.clamp(1, 4);
+        let rows_per = ny.div_ceil(workers).max(1);
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let first_err: std::sync::Mutex<Option<ApiError>> = std::sync::Mutex::new(None);
+        let blocked_ref = &blocked;
+        let span = (progress.1 - progress.0) as usize;
+        std::thread::scope(|sc| {
+            for (chunk_idx, z_chunk) in z.chunks_mut(rows_per * nx).enumerate() {
+                let j_start = chunk_idx * rows_per;
+                let done_ref = &done;
+                let failed_ref = &failed;
+                let err_ref = &first_err;
+                sc.spawn(move || {
+                    for (dj, row) in z_chunk.chunks_mut(nx).enumerate() {
+                        let j = j_start + dj;
+                        for (i, slot) in row.iter_mut().enumerate() {
+                            if blocked_ref.get(j * nx + i).copied().unwrap_or(false) {
+                                continue;
+                            }
+                            if failed_ref.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            let cur = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                            if cur % 64 == 0 {
+                                if let Err(e) = ctl.check() {
+                                    failed_ref.store(true, Ordering::Relaxed);
+                                    if let Ok(mut g) = err_ref.lock() {
+                                        g.get_or_insert(e);
+                                    }
+                                    return;
+                                }
+                                ctl.set(progress.0 + (span * cur / total) as u32);
+                            }
+                            let p = enu.to_lonlat(x0 + i as f64 * cell, y0 + j as f64 * cell);
+                            match terrain.elevation_coarse_at(p) {
+                                Ok(v) => *slot = v,
+                                Err(TerrainError::OutOfCoverage) => *slot = None,
+                                Err(e) => {
+                                    failed_ref.store(true, Ordering::Relaxed);
+                                    let msg = "地表の標高を取得できないため、ルート候補を作れません";
+                                    let ae = err(210, msg).with_detail(e.to_string());
+                                    if let Ok(mut g) = err_ref.lock() {
+                                        g.get_or_insert(ae);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(e) = first_err.into_inner().ok().flatten() {
+            return Err(e);
+        }
+    }
+    ctl.check()?;
     Ok(ElevGrid {
         x0,
         y0,
@@ -102,7 +181,83 @@ fn elevation_grid(
         nx,
         ny,
         z,
+        blocked,
+        extra: vec![],
     })
+}
+
+/// 既存の線路の近く（格子 1.5 個分以内）のセルに、入るときの追加のコストを付ける（横切るのは高くつく）。
+fn mark_existing(g: &mut ElevGrid, traces: &[Vec<(f64, f64)>]) {
+    let mut extra = vec![0.0f32; g.nx * g.ny];
+    let r = (1.5 * g.cell_m).max(1.0);
+    for t in traces {
+        for w in t.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let n = (((b.0 - a.0).hypot(b.1 - a.1)) / (g.cell_m / 2.0))
+                .ceil()
+                .max(1.0) as usize;
+            for k in 0..=n {
+                let f = k as f64 / n as f64;
+                let (x, y) = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+                let (ci, cj) = (
+                    ((x - g.x0) / g.cell_m).round() as i64,
+                    ((y - g.y0) / g.cell_m).round() as i64,
+                );
+                for dj in -2..=2 {
+                    for di in -2..=2 {
+                        let (i, j) = (ci + di, cj + dj);
+                        if i < 0 || j < 0 || i as usize >= g.nx || j as usize >= g.ny {
+                            continue;
+                        }
+                        let (cx, cy) = g.center(i as usize, j as usize);
+                        if (cx - x).hypot(cy - y) <= r {
+                            extra[j as usize * g.nx + i as usize] = EXISTING_LINE_COST;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g.extra = extra;
+}
+
+/// 既存の線路の近くのセルに入るときの追加コスト（距離 1m あたり）
+const EXISTING_LINE_COST: f32 = 3.0;
+/// 2段階探索の回廊の半幅 [m]
+const CORRIDOR_M: f64 = 1200.0;
+
+/// 経由点の間ごとの折れ線（失敗なら理由）
+type LegsResult = Result<Vec<Vec<(f64, f64)>>, String>;
+
+/// 経由点の間ごとに探して、局所平面の折れ線（端は置いた IP そのもの）にする。
+fn search_legs(
+    g: &ElevGrid,
+    pts: &[(f64, f64)],
+    w: &Weights,
+    spec: &SearchSpec,
+    ctl: &RouteControl,
+) -> LegsResult {
+    let cells: Vec<(usize, usize)> = pts
+        .iter()
+        .map(|&(x, y)| {
+            g.cell_of(x, y)
+                .ok_or_else(|| "IP が探索範囲の外にあります".to_string())
+        })
+        .collect::<Result<_, _>>()?;
+    let mut legs = Vec::new();
+    for k in 0..cells.len() - 1 {
+        let path =
+            search(g, cells[k], cells[k + 1], w, spec, Some(&ctl.cancel)).map_err(|e| e.to_string())?;
+        let mut leg: Vec<(f64, f64)> = path.iter().map(|c| g.center(c.0, c.1)).collect();
+        if let Some(f) = leg.first_mut() {
+            *f = pts[k];
+        }
+        if let Some(l) = leg.last_mut() {
+            *l = pts[k + 1];
+        }
+        legs.push(leg);
+    }
+    Ok(legs)
 }
 
 /// ルート候補を作る。
@@ -110,6 +265,7 @@ pub fn compute(
     input: &CandidateInput,
     terrain: &dyn TerrainProvider,
     net: &Network,
+    ctl: &RouteControl,
 ) -> ApiResult<CandidatesView> {
     if input.ips.len() < 2 {
         return Err(err(211, "始点と終点（IP を2つ以上）を置いてください"));
@@ -131,31 +287,19 @@ pub fn compute(
     if dist > MAX_LEN_M {
         return Err(err(206, "ルート候補は 150 km までの区間で作ります"));
     }
-    // 格子の大きさ：近ければ細かく。状態数が上限を超えるなら粗くする
+    // 格子：8km までは 50m の1段階。それより長ければ、粗い格子で全体を探してから、その周り（回廊）だけを細かく探す
     let spec = SearchSpec::default();
-    let mut cell: f64 = if dist <= 8_000.0 {
-        50.0
+    let (fine, coarse) = if dist <= 8_000.0 {
+        (50.0, None)
     } else if dist <= 40_000.0 {
-        100.0
+        (50.0, Some(200.0))
     } else {
-        200.0
+        (100.0, Some(400.0))
     };
-    loop {
-        let (_, _, nx, ny) = grid_extent(&pts, cell);
-        if nx * ny * 16 * (run_steps(&spec, cell) + 1) <= spec.max_states {
-            break;
-        }
-        cell *= 2.0;
-    }
-    let grid = elevation_grid(&enu, &pts, cell, terrain)?;
-    let cells: Vec<(usize, usize)> = pts
-        .iter()
-        .map(|&(x, y)| {
-            grid.cell_of(x, y)
-                .ok_or_else(|| err(212, "IP が探索範囲の外にあります"))
-        })
-        .collect::<ApiResult<_>>()?;
-
+    let existing: Vec<Vec<(f64, f64)>> = crate::network::committed_traces(net, &enu)
+        .into_iter()
+        .map(|t| t.trace.pts)
+        .collect();
     let mut sets: Vec<(&'static str, &'static str, Weights)> = vec![
         ("shortest", "最短距離", Weights::SHORTEST),
         ("gentle", "勾配優先", Weights::GENTLE),
@@ -164,35 +308,94 @@ pub fn compute(
     if input.cost_mode {
         sets.push(("cost", "建設費優先", Weights::COST_FIRST));
     }
-    let mut out = Vec::new();
-    let mut notes = Vec::new();
-    for (key, name, w) in sets {
-        // 経由点の間ごとに探す
-        let mut legs: Vec<Vec<(f64, f64)>> = Vec::new();
-        let mut failed = None;
-        for k in 0..cells.len() - 1 {
-            match search(&grid, cells[k], cells[k + 1], &w, &spec) {
-                Ok(path) => {
-                    let mut leg: Vec<(f64, f64)> = path.iter().map(|c| grid.center(c.0, c.1)).collect();
-                    // 端は格子の中心ではなく、置いた IP そのもの
-                    if let Some(f) = leg.first_mut() {
-                        *f = pts[k];
-                    }
-                    if let Some(l) = leg.last_mut() {
-                        *l = pts[k + 1];
-                    }
-                    legs.push(leg);
-                }
-                Err(e) => {
-                    failed = Some(e.to_string());
-                    break;
-                }
+    ctl.set(0);
+    let mut paths: Vec<LegsResult> = Vec::new();
+    let cell;
+    match coarse {
+        None => {
+            cell = fine;
+            let mut g = elevation_grid(&enu, grid_extent(&pts, fine), fine, vec![], terrain, ctl, (0, 40))?;
+            mark_existing(&mut g, &existing);
+            for (k, (_, _, w)) in sets.iter().enumerate() {
+                ctl.check()?;
+                paths.push(search_legs(&g, &pts, w, &spec, ctl));
+                ctl.set(40 + 40 * (k as u32 + 1) / sets.len() as u32);
             }
         }
-        if let Some(e) = failed {
-            notes.push(format!("{name}：{e}"));
-            continue;
+        Some(cc) => {
+            // 1段階目：粗い格子
+            let mut g1 = elevation_grid(&enu, grid_extent(&pts, cc), cc, vec![], terrain, ctl, (0, 15))?;
+            mark_existing(&mut g1, &existing);
+            let rough: Vec<LegsResult> = sets
+                .iter()
+                .map(|(_, _, w)| {
+                    ctl.check().map_err(|e| e.message_ja)?;
+                    search_legs(&g1, &pts, w, &spec, ctl)
+                })
+                .collect();
+            ctl.check()?;
+            ctl.set(25);
+            // 回廊：粗い経路（すべての案）から CORRIDOR_M 以内の細かいセル
+            let ext = grid_extent(&pts, fine);
+            let (x0, y0, nx, ny) = ext;
+            let mut blocked = vec![true; nx * ny];
+            let r = (CORRIDOR_M / fine).ceil() as i64;
+            for legs in rough.iter().flatten() {
+                for leg in legs {
+                    for w in leg.windows(2) {
+                        let n = (((w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)) / fine)
+                            .ceil()
+                            .max(1.0) as usize;
+                        for k in 0..=n {
+                            let f = k as f64 / n as f64;
+                            let (x, y) = (w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f);
+                            let (ci, cj) =
+                                (((x - x0) / fine).round() as i64, ((y - y0) / fine).round() as i64);
+                            for dj in -r..=r {
+                                for di in -r..=r {
+                                    let (i, j) = (ci + di, cj + dj);
+                                    if i >= 0
+                                        && j >= 0
+                                        && (i as usize) < nx
+                                        && (j as usize) < ny
+                                        && ((di * di + dj * dj) as f64) <= (r * r) as f64
+                                    {
+                                        blocked[j as usize * nx + i as usize] = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut g2 = elevation_grid(&enu, ext, fine, blocked, terrain, ctl, (25, 50))?;
+            mark_existing(&mut g2, &existing);
+            cell = fine;
+            for (k, (_, _, w)) in sets.iter().enumerate() {
+                ctl.check()?;
+                // 細かい探索ができなければ、粗い経路を使う
+                let fine_path = search_legs(&g2, &pts, w, &spec, ctl);
+                paths.push(match fine_path {
+                    Ok(p) => Ok(p),
+                    Err(_) => rough[k].clone(),
+                });
+                ctl.set(50 + 30 * (k as u32 + 1) / sets.len() as u32);
+            }
         }
+    }
+    ctl.check()?;
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    for (k, ((key, name, _), legs)) in sets.into_iter().zip(paths).enumerate() {
+        ctl.check()?;
+        ctl.set(80 + 20 * k as u32 / 4);
+        let legs = match legs {
+            Ok(l) => l,
+            Err(e) => {
+                notes.push(format!("{name}：{e}"));
+                continue;
+            }
+        };
         // 間引きを強めながら、曲線が成り立つ IP の列を探す
         let mut chosen = None;
         for mult in [1.0, 2.0, 4.0, 8.0] {
@@ -234,6 +437,7 @@ pub fn compute(
                 relaxed: false,
                 track_count: 1,
                 cost_mode: true,
+                ..Default::default()
             },
             terrain,
             net,
@@ -384,7 +588,8 @@ mod tests {
             cost_mode: true,
             class: "main".into(),
         };
-        let v = compute(&input, &Hill, &Network::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let v = compute(&input, &Hill, &Network::default(), &RouteControl::default())
+            .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(v.cell_m, 50.0);
         let keys: Vec<&str> = v.candidates.iter().map(|c| c.key).collect();
         assert_eq!(keys, vec!["shortest", "gentle", "balanced", "cost"]);
@@ -431,6 +636,7 @@ mod tests {
                 relaxed: false,
                 track_count: 1,
                 cost_mode: true,
+                ..Default::default()
             },
             &Hill,
             &Network::default(),
@@ -439,7 +645,8 @@ mod tests {
         assert_eq!(again.total_len_m, c.stats.length_m);
         assert_eq!(again.cost.map(|x| x.total), c.stats.cost);
         // 決定的（同じ入力なら同じ候補）
-        let v2 = compute(&input, &Hill, &Network::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let v2 = compute(&input, &Hill, &Network::default(), &RouteControl::default())
+            .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(v2, v);
     }
 
@@ -451,7 +658,9 @@ mod tests {
             class: "main".into(),
         };
         assert_eq!(
-            compute(&one, &Hill, &Network::default()).err().map(|e| e.code),
+            compute(&one, &Hill, &Network::default(), &RouteControl::default())
+                .err()
+                .map(|e| e.code),
             Some("E-TRK-211".into())
         );
         let far = CandidateInput {
@@ -460,7 +669,9 @@ mod tests {
             class: "main".into(),
         };
         assert_eq!(
-            compute(&far, &Hill, &Network::default()).err().map(|e| e.code),
+            compute(&far, &Hill, &Network::default(), &RouteControl::default())
+                .err()
+                .map(|e| e.code),
             Some("E-TRK-206".into())
         );
         let near = CandidateInput {
@@ -469,15 +680,75 @@ mod tests {
             class: "main".into(),
         };
         assert_eq!(
-            compute(&near, &Offline, &Network::default())
+            compute(&near, &Offline, &Network::default(), &RouteControl::default())
                 .err()
                 .map(|e| e.code),
             Some("E-TRK-210".into())
         );
         // 建設費モードでなければ3案で、費用は出さない
-        let v = compute(&near, &Hill, &Network::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let v = compute(&near, &Hill, &Network::default(), &RouteControl::default())
+            .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(v.candidates.len(), 3);
         assert!(v.candidates.iter().all(|c| c.stats.cost.is_none()));
+    }
+
+    #[test]
+    fn cancel_and_avoid_existing_line() {
+        let enu = Enu::new(LonLat::new(139.70, 35.60));
+        let end = enu.to_lonlat(6000.0, 0.0);
+        let input = CandidateInput {
+            ips: vec![ip(139.70, 35.60), ip(end.lon, end.lat)],
+            cost_mode: false,
+            class: "main".into(),
+        };
+        // 取り消し
+        let ctl = RouteControl::default();
+        ctl.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(
+            compute(&input, &Hill, &Network::default(), &ctl)
+                .err()
+                .map(|e| e.code),
+            Some("E-TRK-227".into())
+        );
+        // 始点と終点の間を南北に横切る既存の線路が2本あると、最短距離の案は横切る回数を最小（各1回）にする
+        let mut net = Network::default();
+        for x in [2000.0, 4000.0] {
+            let a = enu.to_lonlat(x, -3000.0);
+            let b = enu.to_lonlat(x, 3000.0);
+            let c = crate::network::CommitInput {
+                profile: crate::profile::ProfileInput {
+                    ips: vec![ip(a.lon, a.lat), ip(b.lon, b.lat)],
+                    vips: Some(vec![
+                        crate::profile::VipInput {
+                            s_m: 0.0,
+                            z_m: 0.0,
+                            rv_m: None,
+                        },
+                        crate::profile::VipInput {
+                            s_m: 6000.0,
+                            z_m: 0.0,
+                            rv_m: None,
+                        },
+                    ]),
+                    class: "main".into(),
+                    track_count: 1,
+                    ..Default::default()
+                },
+                track_count: 1,
+                ..Default::default()
+            };
+            crate::netedit::commit_into(&mut net, &c).unwrap_or_else(|e| panic!("{e:?}"));
+        }
+        let ctl = RouteControl::default();
+        let v = compute(&input, &Hill, &net, &ctl).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            ctl.percent.load(Ordering::Relaxed),
+            100.min(ctl.percent.load(Ordering::Relaxed))
+        );
+        assert!(ctl.percent.load(Ordering::Relaxed) >= 80);
+        // 既存の線路とは立体交差の判定がかかる（高さ 0m の線路と、地表なりの候補）
+        let shortest = &v.candidates[0];
+        assert!(shortest.stats.length_m < 6300.0, "{}", shortest.stats.length_m);
     }
 
     /// 起伏のある地形（性能の計測用）
@@ -514,7 +785,8 @@ mod tests {
             class: "main".into(),
         };
         let t = std::time::Instant::now();
-        let v = compute(&input, &Rolling, &Network::default()).unwrap_or_else(|e| panic!("{e:?}"));
+        let v = compute(&input, &Rolling, &Network::default(), &RouteControl::default())
+            .unwrap_or_else(|e| panic!("{e:?}"));
         let el = t.elapsed();
         eprintln!("30km：{:?}、格子 {}m、候補 {}", el, v.cell_m, v.candidates.len());
         for c in &v.candidates {

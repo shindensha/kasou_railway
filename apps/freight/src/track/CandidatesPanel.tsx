@@ -11,10 +11,14 @@ export interface CandidatesPanelProps {
   onSelect: (key: string) => void;
   onUse: (key: string) => void;
   onClose: () => void;
+  /** 進み具合（0〜100）と取り消し */
+  progress?: number;
+  onCancel?: () => void;
 }
 
 const km = (m: number) => (m / 1000).toFixed(2);
-const minutes = (s: number) => `${Math.floor(s / 60)}分${String(Math.round(s % 60)).padStart(2, "0")}秒`;
+const minutes = (s: number) =>
+  `${Math.floor(s / 60)}分${String(Math.round(s % 60)).padStart(2, "0")}秒`;
 
 export function CandidatesPanel(p: CandidatesPanelProps) {
   if (!p.view && !p.busy && !p.error) return null;
@@ -22,7 +26,19 @@ export function CandidatesPanel(p: CandidatesPanelProps) {
   return (
     <section className="kr-track" aria-label="ルート候補">
       <h2>ルート候補</h2>
-      {p.busy ? <p className="kr-muted kr-small">標高を取得して探索しています…（初回は数秒〜十数秒）</p> : null}
+      {p.busy ? (
+        <div className="row kr-small">
+          <progress max={100} value={p.progress ?? 0} aria-label="探索の進み具合" />
+          <span className="kr-muted">
+            {p.progress ?? 0}%（標高の取得 → 粗い探索 → 細かい探索 → 評価）
+          </span>
+          {p.onCancel ? (
+            <button type="button" onClick={p.onCancel}>
+              取り消す
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {p.error ? (
         <p className="ng kr-small" role="status">
           {p.error}
@@ -55,7 +71,12 @@ export function CandidatesPanel(p: CandidatesPanelProps) {
                     onClick={() => p.onSelect(c.key)}
                   >
                     <td>
-                      <span className="kr-swatch" style={{ background: CANDIDATE_COLORS[c.key] ?? "#555" }} />
+                      <span
+                        className="kr-swatch"
+                        style={{
+                          background: CANDIDATE_COLORS[c.key] ?? "#555",
+                        }}
+                      />
                       {c.name}
                     </td>
                     <td>{km(c.stats.length_m)}</td>
@@ -66,12 +87,18 @@ export function CandidatesPanel(p: CandidatesPanelProps) {
                     <td>{km(c.stats.tunnel_m)}</td>
                     <td>{km(c.stats.bridge_viaduct_m)}</td>
                     <td>{(c.stats.earthwork_m3 / 1000).toFixed(0)}</td>
-                    {showCost ? <td>{c.stats.cost === null ? "—" : c.stats.cost.toFixed(0)}</td> : null}
+                    {showCost ? (
+                      <td>{c.stats.cost === null ? "—" : c.stats.cost.toFixed(0)}</td>
+                    ) : null}
                     <td>{minutes(c.stats.run_time_s)}</td>
                     <td>
                       <button
                         type="button"
-                        title={c.valid ? "下書きをこの案にします" : `制約違反 ${c.errors} 件（使った後に直せます）`}
+                        title={
+                          c.valid
+                            ? "下書きをこの案にします"
+                            : `制約違反 ${c.errors} 件（使った後に直せます）`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           p.onUse(c.key);
@@ -90,7 +117,10 @@ export function CandidatesPanel(p: CandidatesPanelProps) {
               {n}
             </p>
           ))}
-          <p className="kr-muted kr-small">格子 {p.view.cell_m}m で探索。勾配は自動縦断（切り盛り・構造物）で上限以内にしています。</p>
+          <p className="kr-muted kr-small">
+            格子 {p.view.cell_m}m
+            で探索（長い区間は粗い格子で探してから周りを細かく）。既存の線路を横切る所は避けます。勾配は自動縦断（切り盛り・構造物）で上限以内にしています。
+          </p>
         </>
       ) : null}
       <div className="row">

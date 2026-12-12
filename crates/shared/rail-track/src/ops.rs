@@ -6,7 +6,7 @@
 //!
 //! trace: T-111, T-112
 
-use crate::graph::{Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph};
+use crate::graph::{CrossingLegs, Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph};
 use crate::{NodeId, SegmentId};
 use rail_core::geo::LonLat;
 use rail_core::id::IdGen;
@@ -68,15 +68,67 @@ impl TrackGraph {
             set.remove(&s);
         }
         self.incident.entry(n).or_default().insert(s);
-        // b 側の分岐器の脚の付け替え（自己ループで a == b の場合は a 側の脚は s のまま）
-        if let Some(node) = self.nodes.get_mut(&seg.b) {
-            if let NodeKind::Switch(legs) = &mut node.kind {
-                if seg.a != seg.b {
-                    replace_leg(legs, s, rest);
+        // b 側の分岐器・平面交差の脚の付け替え（自己ループで a == b の場合は a 側の脚は s のまま）
+        if seg.a != seg.b {
+            if let Some(node) = self.nodes.get_mut(&seg.b) {
+                match &mut node.kind {
+                    NodeKind::Switch(legs) => replace_leg(legs, s, rest),
+                    NodeKind::Crossing(legs) => {
+                        for p in &mut legs.pairs {
+                            if p.0 == s {
+                                p.0 = rest;
+                            }
+                            if p.1 == s {
+                                p.1 = rest;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
         Ok((n, rest))
+    }
+
+    /// 2本の線路が交わる点（`s1` の a から `o1`、`s2` の a から `o2`）に平面交差（ダイヤモンドクロッシング）を入れる。
+    /// 両方の線路を同じ新しいノードで分ける。返り値は（交差のノード、`s1` の後半、`s2` の後半）。
+    pub fn insert_diamond(
+        &mut self,
+        s1: SegmentId,
+        o1: f64,
+        s2: SegmentId,
+        o2: f64,
+        pos: LonLat,
+    ) -> Result<(NodeId, SegmentId, SegmentId), TrackError> {
+        if s1 == s2 {
+            return Err(TrackError::SameSegment(s1));
+        }
+        let len2 = self.segments.get(&s2).ok_or(TrackError::NoSegment(s2))?.length_m;
+        if !(o2.is_finite() && o2 > 0.0 && o2 < len2) {
+            return Err(TrackError::BadOffset {
+                seg: s2,
+                offset_m: o2,
+            });
+        }
+        let (n, rest1) = self.split_segment(s1, o1, pos)?;
+        let (n2, rest2) = self.split_segment(s2, o2, pos)?;
+        // s2 の分割でできたノード n2 を n にまとめる
+        if let Some(x) = self.segments.get_mut(&s2) {
+            x.b = n;
+        }
+        if let Some(x) = self.segments.get_mut(&rest2) {
+            x.a = n;
+        }
+        self.incident.entry(n).or_default().extend([s2, rest2]);
+        self.incident.remove(&n2);
+        self.nodes.remove(&n2);
+        self.set_kind(
+            n,
+            NodeKind::Crossing(CrossingLegs {
+                pairs: [(s1, rest1), (s2, rest2)],
+            }),
+        )?;
+        Ok((n, rest1, rest2))
     }
 
     /// 線路 `s` の途中（a から `offset_m`、位置 `pos`）に分岐器を入れ、`to` へ向かう新しい線路（長さ `branch_len_m`）を
@@ -170,6 +222,44 @@ impl TrackGraph {
             }),
         )?;
         Ok((n1, n2, x))
+    }
+
+    /// ノードの位置を変える（線形の端を動かしたとき）。
+    pub fn set_node_pos(&mut self, n: NodeId, pos: LonLat) -> Result<(), TrackError> {
+        self.nodes.get_mut(&n).ok_or(TrackError::NoNode(n))?.pos = pos;
+        Ok(())
+    }
+
+    /// 2つの普通の接続点（それぞれちょうど2本）を1つの平面交差にまとめる。`drop` の線路は `keep` につなぎ替える。
+    /// 交差の組は、それぞれのノードでつながっていた2本。
+    pub fn join_as_crossing(&mut self, keep: NodeId, drop: NodeId) -> Result<(), TrackError> {
+        let pair = |g: &TrackGraph, n: NodeId| -> Result<(SegmentId, SegmentId), TrackError> {
+            let node = g.nodes.get(&n).ok_or(TrackError::NoNode(n))?;
+            let segs = g.segments_at(n);
+            if node.kind != NodeKind::Plain || segs.len() != 2 {
+                return Err(TrackError::NodeInUse {
+                    node: n,
+                    count: segs.len(),
+                });
+            }
+            Ok((segs[0], segs[1]))
+        };
+        let p1 = pair(self, keep)?;
+        let p2 = pair(self, drop)?;
+        for s in [p2.0, p2.1] {
+            if let Some(x) = self.segments.get_mut(&s) {
+                if x.a == drop {
+                    x.a = keep;
+                }
+                if x.b == drop {
+                    x.b = keep;
+                }
+            }
+            self.incident.entry(keep).or_default().insert(s);
+        }
+        self.incident.remove(&drop);
+        self.nodes.remove(&drop);
+        self.set_kind(keep, NodeKind::Crossing(CrossingLegs { pairs: [p1, p2] }))
     }
 
     /// 線路の実長を変える（線形を変えたとき）。
@@ -434,5 +524,74 @@ mod tests {
         g3.remove_segments(&[s]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(g3.nodes().count(), 0);
         assert!(!g.validate().iter().any(|i| i.kind == IssueKind::IsolatedEnd));
+    }
+
+    #[test]
+    fn diamond_crossing_goes_straight_only() {
+        let mut g = TrackGraph::new();
+        let ew = line(&mut g, 0.0, 2000.0);
+        let a = g.add_node(p(5.0, -5.0), NodeKind::BufferStop);
+        let b = g.add_node(p(5.0, 5.0), NodeKind::BufferStop);
+        let ns = g.add_segment(a, b, 1000.0).unwrap_or_else(|e| panic!("{e}"));
+        let (n, ew2, ns2) = g
+            .insert_diamond(ew, 1000.0, ns, 500.0, p(5.0, 0.0))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(g.validate().is_empty(), "{:?}", g.validate());
+        assert_eq!(g.segments_at(n).len(), 4);
+        // 東西は東西へ、南北は南北へ。曲がれない
+        assert_eq!(
+            g.next(Travel {
+                seg: ew,
+                dir: Dir::AtoB
+            }),
+            vec![Travel {
+                seg: ew2,
+                dir: Dir::AtoB
+            }]
+        );
+        assert_eq!(
+            g.next(Travel {
+                seg: ns,
+                dir: Dir::AtoB
+            }),
+            vec![Travel {
+                seg: ns2,
+                dir: Dir::AtoB
+            }]
+        );
+        assert_eq!(
+            g.next(Travel {
+                seg: ns2,
+                dir: Dir::BtoA
+            }),
+            vec![Travel {
+                seg: ns,
+                dir: Dir::BtoA
+            }]
+        );
+        assert!(g
+            .route(
+                Travel {
+                    seg: ew,
+                    dir: Dir::AtoB
+                },
+                ns2
+            )
+            .is_none());
+        // 交差の先の線路を分割しても脚が付け替わる
+        let (_, tail) = g
+            .split_segment(ew, 100.0, p(1.0, 0.0))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(g.validate().is_empty(), "{:?}", g.validate());
+        assert_eq!(
+            g.next(Travel {
+                seg: tail,
+                dir: Dir::AtoB
+            }),
+            vec![Travel {
+                seg: ew2,
+                dir: Dir::AtoB
+            }]
+        );
     }
 }

@@ -39,6 +39,29 @@ pub enum NodeKind {
     BufferStop,
     /// 分岐器
     Switch(SwitchLegs),
+    /// ダイヤモンドクロッシング（平面交差、T-109）：2組の線路がそれぞれ直進で通り抜ける。組の間は行き来できない
+    Crossing(CrossingLegs),
+}
+
+/// 平面交差の脚：直進で通り抜ける2組。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrossingLegs {
+    pub pairs: [(SegmentId, SegmentId); 2],
+}
+
+impl CrossingLegs {
+    /// `s` と組になる線路
+    pub fn partner(&self, s: SegmentId) -> Option<SegmentId> {
+        self.pairs.iter().find_map(|&(a, b)| {
+            if a == s {
+                Some(b)
+            } else if b == s {
+                Some(a)
+            } else {
+                None
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -240,6 +263,7 @@ impl TrackGraph {
                     vec![]
                 }
             }
+            NodeKind::Crossing(legs) => legs.partner(t.seg).into_iter().collect(),
         };
         let mut out = Vec::new();
         for s in others {
