@@ -168,6 +168,11 @@ function SettingsEditor({
     Object.fromEntries(Object.entries(settings.unit_costs).map(([k, v]) => [k, String(v)])),
   );
   const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    setC(Object.fromEntries(Object.entries(settings.clearance).map(([k, v]) => [k, String(v)])));
+    setU(Object.fromEntries(Object.entries(settings.unit_costs).map(([k, v]) => [k, String(v)])));
+    setErr(null);
+  }, [settings]);
   const save = () => {
     const num = (o: Record<string, string>) =>
       Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Number(v)]));

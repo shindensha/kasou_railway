@@ -26,14 +26,15 @@ const CLASS: Record<string, string> = {
 export function SegmentPanel(p: SegmentPanelProps) {
   const d = p.detail;
   const [to, setTo] = useState<number | null>(p.neighbors[0] ?? null);
+  const target = to !== null && p.neighbors.includes(to) ? to : (p.neighbors[0] ?? null);
   const [at, setAt] = useState(String(Math.round(d.length_m / 2)));
   const [reverse, setReverse] = useState(false);
   const [num, setNum] = useState("10");
   const crossover = () => {
     const at_m = Number(at);
     const number = Number(num);
-    if (to === null || !(at_m > 0 && at_m < d.length_m) || !(number >= 4 && number <= 40)) return;
-    p.onCrossover({ from: d.id, to, at_m, reverse, number });
+    if (target === null || !(at_m > 0 && at_m < d.length_m) || !(number >= 4 && number <= 40)) return;
+    p.onCrossover({ from: d.id, to: target, at_m, reverse, number });
   };
   return (
     <section className="kr-track" aria-label="選んだ線路">
@@ -113,7 +114,7 @@ export function SegmentPanel(p: SegmentPanelProps) {
               渡る先
               <select
                 aria-label="渡る先の線路"
-                value={to ?? ""}
+                value={target ?? ""}
                 onChange={(e) => setTo(Number(e.target.value))}
               >
                 {p.neighbors.map((n) => (

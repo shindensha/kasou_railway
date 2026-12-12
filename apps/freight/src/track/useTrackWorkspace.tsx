@@ -456,6 +456,7 @@ export function useTrackWorkspace(
       />
       {detail && !editing ? (
         <SegmentPanel
+          key={detail.id}
           detail={detail}
           neighbors={neighbors}
           busy={busy}

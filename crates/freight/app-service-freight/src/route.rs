@@ -96,6 +96,7 @@ impl RouteControl {
 }
 
 /// 標高の格子を作る。`blocked` のセルは取得しない。取得に失敗したら打ち切る（範囲外の点は水域扱い）。
+/// 複数タイルを効率よく取るため、行を最大4組に分けて並列に取得する（`NetClient` の同時接続上限4に合わせる）。
 #[allow(clippy::too_many_arguments)]
 fn elevation_grid(
     enu: &Enu,
@@ -112,30 +113,69 @@ fn elevation_grid(
         .filter(|b| !**b)
         .count()
         .max(if blocked.is_empty() { nx * ny } else { 1 });
-    let mut done = 0usize;
-    let mut z = Vec::with_capacity(nx * ny);
-    for j in 0..ny {
-        for i in 0..nx {
-            if blocked.get(j * nx + i).copied().unwrap_or(false) {
-                z.push(None);
-                continue;
+    ctl.check()?;
+    let mut z = vec![None; nx * ny];
+    if nx > 0 && ny > 0 {
+        let workers = ny.clamp(1, 4);
+        let rows_per = ny.div_ceil(workers).max(1);
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let failed = AtomicBool::new(false);
+        let first_err: std::sync::Mutex<Option<ApiError>> = std::sync::Mutex::new(None);
+        let blocked_ref = &blocked;
+        let span = (progress.1 - progress.0) as usize;
+        std::thread::scope(|sc| {
+            for (chunk_idx, z_chunk) in z.chunks_mut(rows_per * nx).enumerate() {
+                let j_start = chunk_idx * rows_per;
+                let done_ref = &done;
+                let failed_ref = &failed;
+                let err_ref = &first_err;
+                sc.spawn(move || {
+                    for (dj, row) in z_chunk.chunks_mut(nx).enumerate() {
+                        let j = j_start + dj;
+                        for (i, slot) in row.iter_mut().enumerate() {
+                            if blocked_ref.get(j * nx + i).copied().unwrap_or(false) {
+                                continue;
+                            }
+                            if failed_ref.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            let cur = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                            if cur % 64 == 0 {
+                                if let Err(e) = ctl.check() {
+                                    failed_ref.store(true, Ordering::Relaxed);
+                                    if let Ok(mut g) = err_ref.lock() {
+                                        g.get_or_insert(e);
+                                    }
+                                    return;
+                                }
+                                ctl.set(progress.0 + (span * cur / total) as u32);
+                            }
+                            let p = enu.to_lonlat(x0 + i as f64 * cell, y0 + j as f64 * cell);
+                            match terrain.elevation_coarse_at(p) {
+                                Ok(v) => *slot = v,
+                                Err(TerrainError::OutOfCoverage) => *slot = None,
+                                Err(e) => {
+                                    failed_ref.store(true, Ordering::Relaxed);
+                                    let msg = "地表の標高を取得できないため、ルート候補を作れません";
+                                    let ae = err(210, msg).with_detail(e.to_string());
+                                    if let Ok(mut g) = err_ref.lock() {
+                                        g.get_or_insert(ae);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                });
             }
-            done += 1;
-            if done % 256 == 0 {
-                ctl.check()?;
-                ctl.set(progress.0 + ((progress.1 - progress.0) as usize * done / total) as u32);
-            }
-            let p = enu.to_lonlat(x0 + i as f64 * cell, y0 + j as f64 * cell);
-            match terrain.elevation_coarse_at(p) {
-                Ok(v) => z.push(v),
-                Err(TerrainError::OutOfCoverage) => z.push(None),
-                Err(e) => {
-                    return Err(err(210, "地表の標高を取得できないため、ルート候補を作れません")
-                        .with_detail(e.to_string()))
-                }
+        });
+        if let Ok(mut g) = first_err.lock() {
+            if let Some(e) = g.take() {
+                return Err(e);
             }
         }
     }
+    ctl.check()?;
     Ok(ElevGrid {
         x0,
         y0,

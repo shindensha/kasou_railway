@@ -533,8 +533,11 @@ pub fn commit_into(net: &mut Network, input: &CommitInput) -> ApiResult<CommitRe
     }
     let attrs = input.attrs.to_attrs(class)?;
     let mut center_ips_v = center_ips(&p.ips);
-    // 既存の線路への接続：先に分割して、分割点を端にする
+    // 既存の線路への接続：先に分割して、分割点を端にする。
+    // 両端が同じ線路を指すときは、距離が大きい側（後ろ側）を先に分割し、
+    // 続く手前側の分割で後ろ側の分岐器の脚（a 側）が後半の線路に付け替わるのを反映する。
     let mut ends: [SplitEnd; 2] = [None, None];
+    let mut plan: Vec<(usize, SegmentId, f64)> = Vec::new();
     for (k, c) in [input.connect_start, input.connect_end].iter().enumerate() {
         let Some(c) = c else { continue };
         let t = SegmentId::new(c.segment);
@@ -542,6 +545,18 @@ pub fn commit_into(net: &mut Network, input: &CommitInput) -> ApiResult<CommitRe
             return Err(not_found("線路", c.segment));
         }
         let o = connect_offset(net, c)?;
+        plan.push((k, t, o));
+    }
+    let same_seg = plan.len() == 2 && plan[0].1 == plan[1].1;
+    if same_seg {
+        if (plan[0].2 - plan[1].2).abs() < 2.0 {
+            return Err(err(214, "始点と終点の接続位置が近すぎます"));
+        }
+        if plan[0].2 < plan[1].2 {
+            plan.swap(0, 1);
+        }
+    }
+    for (step, &(k, t, o)) in plan.iter().enumerate() {
         let (n, rest, dir) = split_with_geometry(net, t, o)?;
         let pos = net
             .graph
@@ -551,6 +566,12 @@ pub fn commit_into(net: &mut Network, input: &CommitInput) -> ApiResult<CommitRe
         let idx = if k == 0 { 0 } else { center_ips_v.len() - 1 };
         center_ips_v[idx].p = pos;
         ends[k] = Some((n, t, rest, dir));
+        if same_seg && step == 1 {
+            let hi_k = plan[0].0;
+            if let Some((hi_n, _, hi_rest, hi_dir)) = ends[hi_k] {
+                ends[hi_k] = Some((hi_n, rest, hi_rest, hi_dir));
+            }
+        }
     }
     let center = solve_ips(&center_ips_v)?;
     let offs = track_offsets(input.track_count, TRACK_SPACING_M);
@@ -1067,6 +1088,12 @@ pub fn crossover(net: &mut Network, c: &CrossoverInput) -> ApiResult<(String, i6
     if a == b {
         return Err(err(223, "渡り線は別の線路との間に置いてください"));
     }
+    if !(4..=40).contains(&c.number) {
+        return Err(err(224, "番数は 4〜40 で指定してください"));
+    }
+    if !c.at_m.is_finite() {
+        return Err(err(223, "渡り線の位置が正しくありません"));
+    }
     let ha = solve_ips(&net.ips_of(a)?)?;
     let hb = solve_ips(&net.ips_of(b)?)?;
     let enu = ha.enu;
@@ -1224,7 +1251,7 @@ pub fn update_line(net: &mut Network, l: &LineInput) -> ApiResult<String> {
     let r = net.lines.get_mut(&l.id).ok_or_else(|| not_found("路線", l.id))?;
     let mut breaks = Vec::new();
     for b in &l.breaks {
-        if !(b.distance_m.is_finite() && b.km_m.is_finite()) {
+        if !(b.distance_m.is_finite() && b.km_m.is_finite()) || b.distance_m < -1e-6 {
             return Err(err(225, "キロ程の飛びが正しくありません"));
         }
         // 路線の起点からの距離 → 線路とその a 端からの距離
@@ -1930,5 +1957,66 @@ mod tests {
                 east_end
             )
             .is_some());
+    }
+
+    #[test]
+    fn connect_both_ends_to_same_segment() {
+        // 同じ本線の 500m から分岐し、2500m で同じ本線へ合流する待避線
+        let mut net = Network::default();
+        let a = commit(&mut net, vec![ip(0.0, 0.0), ip(3000.0, 0.0)], 1, 0.0);
+        let main_id = a.segments[0];
+        let input = CommitInput {
+            profile: ProfileInput {
+                ips: vec![
+                    ip(500.0, 0.0),
+                    ip(1000.0, 100.0),
+                    ip(2000.0, 100.0),
+                    ip(2500.0, 0.0),
+                ],
+                vips: Some(flat(2100.0, 0.0)),
+                class: "submain".into(),
+                track_count: 1,
+                ..Default::default()
+            },
+            track_count: 1,
+            connect_start: Some(Connect {
+                segment: main_id,
+                offset_m: Some(500.0),
+                ..Default::default()
+            }),
+            connect_end: Some(Connect {
+                segment: main_id,
+                offset_m: Some(2500.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = commit_into(&mut net, &input).unwrap_or_else(|e| panic!("{e:?}"));
+        ok(&net);
+        let siding = SegmentId::new(r.segments[0]);
+        // 本線の西端から待避線経由で東端まで経路がつながる
+        let route = net.graph.route(
+            Travel {
+                seg: SegmentId::new(main_id),
+                dir: Dir::AtoB,
+            },
+            siding,
+        );
+        assert!(route.is_some());
+        // 負のキロ程の飛びは拒否
+        let bad_line = LineInput {
+            id: a.line_id,
+            name: "本線".into(),
+            color: None,
+            start_km_m: 0.0,
+            breaks: vec![BreakInput {
+                distance_m: -10.0,
+                km_m: 0.0,
+            }],
+        };
+        assert_eq!(
+            update_line(&mut net, &bad_line).err().map(|e| e.code),
+            Some("E-TRK-225".into())
+        );
     }
 }
