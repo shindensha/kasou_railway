@@ -106,6 +106,7 @@ dependencies = [
  "rail-core",
  "rail-geo",
  "rail-net",
+ "rail-runcalc",
  "rail-store",
  "rail-terrain",
  "rail-track",
@@ -3210,6 +3211,17 @@ version = "0.1.0"
 dependencies = [
  "highs",
  "rail-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rail-runcalc"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rail-track",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
