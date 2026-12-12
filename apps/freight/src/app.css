@@ -49,3 +49,6 @@ input[type="text"] { font: inherit; padding: 5px 8px; border: 1px solid var(--kr
 .kr-cross-ok line, .kr-cross-ng line { stroke-width: 1.5; stroke-dasharray: 2 2; }
 .kr-cross-ok line { stroke: #2e7d32; } .kr-cross-ok rect { fill: #2e7d32; }
 .kr-cross-ng line { stroke: #c0392b; } .kr-cross-ng rect { fill: #c0392b; }
+.kr-cand-scroll { overflow-x: auto; }
+.kr-cand-sel td { background: var(--kr-sel, #e8f0f8); }
+.kr-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }

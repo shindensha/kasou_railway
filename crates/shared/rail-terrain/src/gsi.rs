@@ -10,7 +10,7 @@ use crate::source::{DemLayer, TileKind, TileSource};
 use crate::webmerc::{world_px, TileId, TILE_PX};
 use crate::{Attribution, Coverage, LayerId, TerrainError, TerrainProvider, TileBytes};
 use rail_core::geo::LonLat;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 pub const ATTRIBUTION: Attribution = Attribution {
@@ -33,30 +33,59 @@ pub const JAPAN: Coverage = Coverage {
 
 type Key = (DemLayer, TileId);
 
+/// タイル不在（404）の記憶上限（実データを持たないため軽量。ディスクには書かない）
+const MISSING_CAP: usize = 4096;
+
 /// デコード済みタイルのメモリ上の一時保持（ディスクには書かない）。
+/// 404（不在）は実データを持たないので、実タイルの上限（既定 64 枚）とは別に保持する。
 struct MemCache {
     cap: usize,
-    map: BTreeMap<Key, Option<Arc<DemTile>>>,
+    map: BTreeMap<Key, Arc<DemTile>>,
     order: VecDeque<Key>,
+    missing: BTreeSet<Key>,
+    missing_order: VecDeque<Key>,
 }
 
 impl MemCache {
     fn get(&mut self, k: &Key) -> Option<Option<Arc<DemTile>>> {
-        let v = self.map.get(k).cloned()?;
-        self.order.retain(|x| x != k);
-        self.order.push_back(*k);
-        Some(v)
+        if let Some(v) = self.map.get(k).cloned() {
+            self.order.retain(|x| x != k);
+            self.order.push_back(*k);
+            return Some(Some(v));
+        }
+        if self.missing.contains(k) {
+            return Some(None);
+        }
+        None
     }
     fn put(&mut self, k: Key, v: Option<Arc<DemTile>>) {
-        if self.map.insert(k, v).is_none() {
-            self.order.push_back(k);
-        }
-        while self.map.len() > self.cap {
-            match self.order.pop_front() {
-                Some(old) => {
-                    self.map.remove(&old);
+        match v {
+            Some(tile) => {
+                self.missing.remove(&k);
+                if self.map.insert(k, tile).is_none() {
+                    self.order.push_back(k);
                 }
-                None => break,
+                while self.map.len() > self.cap {
+                    match self.order.pop_front() {
+                        Some(old) => {
+                            self.map.remove(&old);
+                        }
+                        None => break,
+                    }
+                }
+            }
+            None => {
+                if self.missing.insert(k) {
+                    self.missing_order.push_back(k);
+                }
+                while self.missing.len() > MISSING_CAP {
+                    match self.missing_order.pop_front() {
+                        Some(old) => {
+                            self.missing.remove(&old);
+                        }
+                        None => break,
+                    }
+                }
             }
         }
     }
@@ -79,6 +108,8 @@ impl GsiTerrain {
                 cap: tiles.max(4),
                 map: BTreeMap::new(),
                 order: VecDeque::new(),
+                missing: BTreeSet::new(),
+                missing_order: VecDeque::new(),
             }),
         }
     }
@@ -181,6 +212,15 @@ impl TerrainProvider for GsiTerrain {
         }
         let (x, y) = world_px(p, 15);
         self.bilinear(x, y, &|i, j| self.z15_value(i, j))
+    }
+
+    /// DEM10B（z14）だけを補間する。z15 の3層を読むより取得するタイルが少ない（T-113）。
+    fn elevation_coarse_at(&self, p: LonLat) -> Result<Option<f64>, TerrainError> {
+        if !JAPAN.contains(p) {
+            return Err(TerrainError::OutOfCoverage);
+        }
+        let (x, y) = world_px(p, 14);
+        self.bilinear(x, y, &|i, j| self.pixel(DemLayer::Dem10b, i, j))
     }
 
     fn raster_tile(&self, layer: LayerId, z: u8, x: u32, y: u32) -> Result<TileBytes, TerrainError> {
@@ -335,6 +375,24 @@ mod tests {
     }
 
     #[test]
+    fn coarse_reads_only_dem10b() -> Result<(), TerrainError> {
+        // 5A は 100m、10B は 300m：粗い標高は 10B だけを読む（T-113）
+        let a: PixelFn = Box::new(|_, _| Some(100.0));
+        let c: PixelFn = Box::new(|_, _| Some(300.0));
+        let s = src(vec![(DemLayer::Dem5a, a), (DemLayer::Dem10b, c)], vec![]);
+        let calls = s.calls.clone();
+        let g = GsiTerrain::new(Box::new(s));
+        let (gi, gj) = base();
+        assert_eq!(g.elevation_coarse_at(center(gi, gj))?, Some(300.0));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "10B のタイル1枚だけ");
+        assert!(matches!(
+            g.elevation_coarse_at(LonLat::new(0.0, 0.0)),
+            Err(TerrainError::OutOfCoverage)
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn tiles_are_fetched_once_and_out_of_range_is_rejected() -> Result<(), TerrainError> {
         let f: PixelFn = Box::new(|_, _| Some(5.0));
         let s = src(vec![(DemLayer::Dem5a, f)], vec![]);
@@ -380,6 +438,30 @@ mod tests {
         assert!((s.last().map(|x| x.dist_m).unwrap_or(0.0) - len).abs() < 1e-9);
         assert_eq!(s.len(), (len / 10.0).ceil() as usize + 1);
         assert!(s.iter().all(|x| x.elev_m == Some(1.0)));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_tiles_do_not_evict_loaded_tiles() -> Result<(), TerrainError> {
+        // 404（不在）のタイルが増えても、デコード済み実タイルのキャッシュ枠（cap=4）を押し出さない
+        let (gi, gj) = base();
+        let tx0 = gi / 256;
+        let f: PixelFn = Box::new(move |i, _| if i / 256 == tx0 { Some(12.0) } else { None });
+        let s = src(vec![(DemLayer::Dem5a, f)], vec![]);
+        let calls = s.calls.clone();
+        let g = GsiTerrain::with_capacity(Box::new(s), 4);
+        assert_eq!(g.elevation_at(center(gi, gj))?, Some(12.0));
+        // 別の 8 タイル（DEM10B は不在）を参照して 404 記憶を増やす
+        for k in 1..=8 {
+            let _ = g.elevation_coarse_at(center(gi + k * 512, gj))?;
+        }
+        let after_first = calls.load(Ordering::SeqCst);
+        // 同じ実タイルと 404 タイルを再参照しても HTTP 取得が増えない
+        assert_eq!(g.elevation_at(center(gi, gj))?, Some(12.0));
+        for k in 1..=8 {
+            let _ = g.elevation_coarse_at(center(gi + k * 512, gj))?;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), after_first);
         Ok(())
     }
 }

@@ -63,3 +63,30 @@ describe("確定した線路網の GeoJSON（T-111）", () => {
     expect(g.features[0]?.properties).toEqual({ id: 1, parallel: false });
   });
 });
+
+describe("ルート候補（T-113）", () => {
+  it("下書きを候補の IP に置き換え、地図用の線を作る", async () => {
+    const { draftReducer: r, candidatesGeoJson } = await import("./draft");
+    const s = r([{ lon: 1, lat: 1, radius_m: 500, transition: false }], {
+      type: "replace",
+      ips: [
+        { lon: 2, lat: 2, radius_m: null, transition: true },
+        { lon: Number.NaN, lat: 2, radius_m: null, transition: true },
+        { lon: 3, lat: 3, radius_m: null, transition: true },
+      ],
+    });
+    expect(s.map((p) => p.lon)).toEqual([2, 3]);
+    const g = candidatesGeoJson(
+      [
+        { key: "shortest", line: [[0, 0], [1, 1]] },
+        { key: "gentle", line: [[0, 0], [1, 2]] },
+      ],
+      "gentle",
+    );
+    expect(g.features.map((f) => [f.properties.key, f.properties.selected])).toEqual([
+      ["shortest", false],
+      ["gentle", true],
+    ]);
+    expect(g.features[0]?.properties.color).toBe("#e67e22");
+  });
+});

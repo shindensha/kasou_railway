@@ -154,6 +154,10 @@ pub trait TerrainProvider: Send + Sync {
     fn attribution(&self) -> Attribution;
     /// 任意点の標高。None は海・湖・欠測。
     fn elevation_at(&self, p: LonLat) -> Result<Option<f64>, TerrainError>;
+    /// 粗い標高（10m 格子程度。広い範囲を格子で調べる自動ルート探索用、T-113）。既定は [`Self::elevation_at`]。
+    fn elevation_coarse_at(&self, p: LonLat) -> Result<Option<f64>, TerrainError> {
+        self.elevation_at(p)
+    }
     /// 折れ線に沿って `step_m` 間隔で標高を取る（始点・終点を含む）。
     fn elevation_profile(&self, line: &[LonLat], step_m: f64) -> Result<Vec<ElevSample>, TerrainError> {
         let step = step_m.clamp(2.0, 50.0);

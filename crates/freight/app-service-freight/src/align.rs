@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 const FAR_LIMIT_M: f64 = 150_000.0;
 
 /// 画面から受け取る IP。
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IpInput {
     pub lon: f64,
     pub lat: f64,

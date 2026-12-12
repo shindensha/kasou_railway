@@ -5,13 +5,14 @@ import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { ATTRIBUTION, MODES } from "../modes";
 import { api } from "../ipc";
 import { useApp } from "../store";
-import { draftReducer, networkGeoJson, overlayGeoJson } from "../track/draft";
+import { candidatesGeoJson, draftReducer, networkGeoJson, overlayGeoJson } from "../track/draft";
+import { CandidatesPanel } from "../track/CandidatesPanel";
 import { NetworkList } from "../track/NetworkList";
 import { CostTable } from "../track/CostTable";
 import { TrackPanel } from "../track/TrackPanel";
 import { ProfilePanel } from "../track/ProfilePanel";
 import { VipList } from "../track/VipList";
-import type { AlignView, NetView, ProfileView, VipInput } from "../ipc";
+import type { AlignView, CandidatesView, NetView, ProfileView, VipInput } from "../ipc";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -155,6 +156,40 @@ export function Workspace() {
         : !profile.can_commit
           ? "制約違反があるため確定できません"
           : null;
+  // 自動ルート候補（T-113）
+  const [cands, setCands] = useState<CandidatesView | null>(null);
+  const [candBusy, setCandBusy] = useState(false);
+  const [candErr, setCandErr] = useState<string | null>(null);
+  const [candSel, setCandSel] = useState<string | null>(null);
+  const findRoutes = () => {
+    setCandBusy(true);
+    setCandErr(null);
+    setCands(null);
+    api
+      .routeCandidates({ ips, cost_mode: costMode, class: lineClass })
+      .then(
+        (v) => {
+          setCands(v);
+          setCandSel(v.candidates[0]?.key ?? null);
+        },
+        (e: ApiError) => setCandErr(formatApiError(e)),
+      )
+      .finally(() => setCandBusy(false));
+  };
+  const closeCands = () => {
+    setCands(null);
+    setCandErr(null);
+    setCandSel(null);
+  };
+  const useCand = (key: string) => {
+    const c = cands?.candidates.find((x) => x.key === key);
+    if (!c) return;
+    dispatch({ type: "replace", ips: c.ips });
+    closeCands();
+    toast.success(`下書きを「${c.name}」にしました`);
+  };
+  const candGeo = useMemo(() => (cands ? candidatesGeoJson(cands.candidates, candSel) : undefined), [cands, candSel]);
+
   const commit = () => {
     setCommitting(true);
     api
@@ -224,6 +259,17 @@ export function Workspace() {
               commitBlock={commitBlock}
               committing={committing}
               onCommit={commit}
+              onFindRoutes={findRoutes}
+              finding={candBusy}
+            />
+            <CandidatesPanel
+              view={cands}
+              busy={candBusy}
+              error={candErr}
+              selected={candSel}
+              onSelect={setCandSel}
+              onUse={useCand}
+              onClose={closeCands}
             />
             <VipList view={profile} onChange={setVips} />
             <CostTable cost={profile?.cost ?? null} />
@@ -273,6 +319,7 @@ export function Workspace() {
           onOpenAttribution={() => void api.openAttributionLink().catch((e: ApiError) => toast.error(formatApiError(e)))}
           overlay={isTrack ? overlay : undefined}
           network={netGeo}
+          candidates={isTrack ? candGeo : undefined}
           onMapClick={isTrack ? (lon, lat) => dispatch({ type: "add", lon, lat }) : undefined}
         />
       ) : (

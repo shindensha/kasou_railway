@@ -16,6 +16,9 @@ export interface TrackPanelProps {
   commitBlock: string | null;
   committing: boolean;
   onCommit: () => void;
+  /** 自動ルート候補（T-113） */
+  onFindRoutes: () => void;
+  finding: boolean;
 }
 
 function RadiusInput({
@@ -60,7 +63,7 @@ function RadiusInput({
   );
 }
 
-export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCount, commitBlock, committing, onCommit }: TrackPanelProps) {
+export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCount, commitBlock, committing, onCommit, onFindRoutes, finding }: TrackPanelProps) {
   const curveAt = new Map((view?.curves ?? []).map((c) => [c.ip, c]));
   return (
     <section className="kr-track" aria-label="線形の下書き">
@@ -155,6 +158,14 @@ export function TrackPanel({ ips, view, error, dispatch, trackCount, onTrackCoun
         </label>
         <button type="button" className="primary" disabled={commitBlock !== null || committing} title={commitBlock ?? "線路網に加えます（元に戻せます）"} onClick={onCommit}>
           {committing ? "確定中…" : "確定"}
+        </button>
+        <button
+          type="button"
+          disabled={ips.length < 2 || finding}
+          title="置いた IP を始点・経由点・終点にして、地形から候補を探します"
+          onClick={onFindRoutes}
+        >
+          {finding ? "探索中…" : "ルート候補"}
         </button>
         <button type="button" disabled={ips.length === 0} onClick={() => dispatch({ type: "clear" })}>
           すべて消す

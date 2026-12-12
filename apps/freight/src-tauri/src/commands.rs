@@ -265,6 +265,22 @@ pub async fn network_commit(
     .map_err(|e| ApiError::internal(e.to_string()))?
 }
 
+/// 自動ルート候補（T-113）。下書きの IP を始点・経由点・終点にして、最短距離・勾配優先・バランス（・建設費優先）を作る。
+#[tauri::command]
+pub async fn route_candidates(
+    st: State<'_, AppState>,
+    input: app_service_freight::route::CandidateInput,
+) -> ApiResult<app_service_freight::route::CandidatesView> {
+    let terrain = st.terrain.clone();
+    let w = st.writer.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let net = app_service_freight::network::current(&w)?;
+        app_service_freight::route::compute(&input, terrain.as_ref(), &net)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+}
+
 /// 建設費モード（T-114）。
 #[tauri::command]
 pub async fn cost_mode_get(st: State<'_, AppState>) -> ApiResult<bool> {

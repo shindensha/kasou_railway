@@ -14,7 +14,8 @@ export type DraftAction =
   | { type: "remove"; index: number }
   | { type: "setRadius"; index: number; radius: number | null }
   | { type: "setTransition"; index: number; on: boolean }
-  | { type: "clear" };
+  | { type: "clear" }
+  | { type: "replace"; ips: readonly DraftIp[] };
 
 /** IP の上限（Rust 側の上限と同じ）。 */
 export const MAX_IPS = 500;
@@ -35,6 +36,8 @@ export function draftReducer(s: readonly DraftIp[], a: DraftAction): DraftIp[] {
       return s.map((p, i) => (i === a.index ? { ...p, transition: a.on } : p));
     case "clear":
       return [];
+    case "replace":
+      return a.ips.filter((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat)).slice(0, MAX_IPS).map((p) => ({ ...p }));
   }
 }
 
@@ -91,6 +94,28 @@ export function networkGeoJson(segments: readonly { id: number; parallel: boolea
         type: "Feature" as const,
         properties: { id: s.id, parallel: s.parallel },
         geometry: { type: "LineString" as const, coordinates: s.line.map((p) => [...p]) },
+      })),
+  };
+}
+
+/** ルート候補の色（地図と比較表で同じ）。 */
+export const CANDIDATE_COLORS: Record<string, string> = {
+  shortest: "#e67e22",
+  gentle: "#27ae60",
+  balanced: "#8e44ad",
+  cost: "#16a085",
+};
+
+/** ルート候補の GeoJSON（地図用、T-113）。 */
+export function candidatesGeoJson(cands: readonly { key: string; line: readonly [number, number][] }[], selected: string | null) {
+  return {
+    type: "FeatureCollection" as const,
+    features: cands
+      .filter((c) => c.line.length >= 2)
+      .map((c) => ({
+        type: "Feature" as const,
+        properties: { key: c.key, color: CANDIDATE_COLORS[c.key] ?? "#555", selected: c.key === selected },
+        geometry: { type: "LineString" as const, coordinates: c.line.map((p) => [...p]) },
       })),
   };
 }
