@@ -40,3 +40,6 @@ T-202,実装済み,2026-12-12,crates/shared/rail-station/src/platform.rs、app-s
 T-203,実装済み,2026-12-12,crates/shared/rail-station/src/switch.rs、app-service-freight/src/station.rs,分岐器の番数・開き方向（線形から）・リード長（概算）・分岐側の制限速度（番数から既定値、上書き可、switch.speed_kmh）。上書きは分岐側の速度帯に反映
 T-204,実装済み,2026-12-12,crates/shared/rail-station/src/priority.rs・model.rs,線路の種別（本線・副本線・側線・車両基地）と用途（通過線・待避線・折返し線・入出庫線・留置線）。種別・用途から進路の既定優先度
 FT-003,実装済み,2026-12-12,crates/shared/rail-station/src/model.rs,CR-02：駅の種別に操車場・引き込み線・コンテナ駅、線路の用途に着発線・仕訳線・出発線・引上線・荷役線・コンテナホーム・機回し線・ハンプを追加。配線図の属性で選んで保存
+T-206,実装済み,2026-12-13,crates/shared/rail-station/src/capability.rs、app-service-freight/src/station.rs、apps/freight/src/station/CapabilityPanel.tsx,駅の線路グラフを分岐器の向きに従ってたどり、交換・同時進入（過走余裕 100 m、安全側線）・1線スルー・追越し（通過側の制限速度）・折返しを判定。テンプレート11種の判定が期待表と一致。配線図の上にバッジ、列車長を変えて判定
+T-205,実装済み,2026-12-13,app-service-freight/src/template.rs,配線テンプレート11種（単線行違い・安全側線付き・2面3線・頭端式・Y形分岐・小駅・平面操車場（小）・コンテナ駅（E&S）・2面4線（複線）・相対式2線（複線）・車両基地）。本線の線形に沿って番線を作り、全体で1回の元に戻す。島式・3面6線などは線路を引く操作の後。駅の境界ノードの自動作成も追加
+T-213,実装済み,2026-12-13,crates/shared/rail-station/src/depot.rs、app-service-freight/src/station.rs,留置線の収容能力（有効長と編成長から）、留置計画の検査（収容超過・行き止まりの順序の矛盾）。車両基地のテンプレート。計画は検査のみで保存しない

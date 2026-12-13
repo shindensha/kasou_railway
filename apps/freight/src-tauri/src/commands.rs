@@ -653,3 +653,48 @@ pub async fn station_switch_speed(st: State<'_, AppState>, node: i64, speed: Opt
 pub async fn station_add_track(st: State<'_, AppState>, input: stn::AddTrackInput) -> ApiResult<i64> {
     on_writer(&st, move |w| net_edit(w, move |n| stn::add_track(n, &input))).await
 }
+
+// ---- 配線テンプレート・配線能力・留置線（M3：T-205・T-206・T-213） ----
+
+/// 配線テンプレートの一覧。
+#[tauri::command]
+pub fn station_templates() -> Vec<app_service_freight::template::TemplateView> {
+    app_service_freight::template::list()
+}
+
+/// テンプレートを駅に当てはめる（全体で1つの「元に戻す」操作）。返り値は作った番線。
+#[tauri::command]
+pub async fn station_apply_template(
+    st: State<'_, AppState>,
+    input: app_service_freight::template::ApplyTemplateInput,
+) -> ApiResult<Vec<i64>> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| app_service_freight::template::apply(n, &input))
+    })
+    .await
+}
+
+/// 駅の配線能力（列車長 `len` で判定）と、操車場・留置線の集計。
+#[tauri::command]
+pub async fn station_capability(
+    st: State<'_, AppState>,
+    id: i64,
+    len: f64,
+) -> ApiResult<stn::CapabilityView> {
+    on_writer(&st, move |w| {
+        stn::capability(&app_service_freight::network::current(w)?, id, len)
+    })
+    .await
+}
+
+/// 留置計画を調べる（収容超過・出庫の順の矛盾）。
+#[tauri::command]
+pub async fn station_stabling_check(
+    st: State<'_, AppState>,
+    input: stn::StablingInput,
+) -> ApiResult<Vec<stn::StablingResult>> {
+    on_writer(&st, move |w| {
+        stn::check_stabling(&app_service_freight::network::current(w)?, &input)
+    })
+    .await
+}

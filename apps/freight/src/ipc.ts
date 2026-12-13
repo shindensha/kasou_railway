@@ -390,6 +390,14 @@ export const api = {
   stationSwitchSpeed: (node: number, speed: number | null) =>
     call<void>(inv, "station_switch_speed", { node, speed }),
   stationAddTrack: (input: AddTrackInput) => call<number>(inv, "station_add_track", { input }),
+  // 配線テンプレート・配線能力・留置線（M3：T-205・T-206・T-213）
+  stationTemplates: () => call<TemplateView[]>(inv, "station_templates"),
+  stationApplyTemplate: (station: number, template: string) =>
+    call<number[]>(inv, "station_apply_template", { input: { station, template } }),
+  stationCapability: (id: number, len: number) =>
+    call<CapabilityView>(inv, "station_capability", { id, len }),
+  stationStablingCheck: (input: StablingInput) =>
+    call<StablingResult[]>(inv, "station_stabling_check", { input }),
 };
 
 // ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
@@ -664,4 +672,77 @@ export interface AddTrackInput {
   ends: string;
   class: string;
   name: string;
+}
+
+// ---- 配線テンプレート・配線能力・留置線（M3：T-205・T-206・T-213） ----
+
+export interface TemplateView {
+  id: string;
+  name: string;
+  description: string;
+  /** single（単線）・double（複線）・any・terminal（線路の終端がある駅） */
+  need: "single" | "double" | "any" | "terminal";
+  min_len_m: number;
+  kind: string | null;
+}
+
+export interface CrossCap {
+  possible: boolean;
+  simultaneous: boolean;
+  through_track: boolean;
+  pairs: [number, number][];
+}
+
+export interface OvertakeCap {
+  wait: number;
+  /** 通過側の制限速度（null は分岐器の制限なし） */
+  pass_speed_kmh: number | null;
+}
+
+export interface Capability {
+  train_len_m: number;
+  entries_a: number;
+  entries_b: number;
+  /** 交換（複線などでは null） */
+  cross: CrossCap | null;
+  overtake_ab: OvertakeCap | null;
+  overtake_ba: OvertakeCap | null;
+  turnback_a: number | null;
+  turnback_b: number | null;
+}
+
+export interface StablingTrackView {
+  segment: number;
+  number: string;
+  effective_len_m: number;
+  capacity: number;
+  access: "one_end" | "both_ends";
+}
+
+export interface CapabilityView {
+  capability: Capability;
+  yard: {
+    arrival_departure: number;
+    classification: number;
+    classification_cars: number;
+    stabling: StablingTrackView[];
+  };
+}
+
+export interface Stabled {
+  name: string;
+  length_m: number;
+  depart_order: number;
+}
+
+export interface StablingInput {
+  tracks: { segment: number; consists: Stabled[] }[];
+}
+
+export interface StablingResult {
+  segment: number;
+  number: string;
+  effective_len_m: number;
+  used_m: number;
+  issues: string[];
 }
