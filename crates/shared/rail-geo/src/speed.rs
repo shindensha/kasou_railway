@@ -122,6 +122,9 @@ pub struct SwitchZone {
     pub from_m: f64,
     pub to_m: f64,
     pub number: u8,
+    /// 制限速度の上書き [km/h]（None なら番数から、T-203）
+    #[serde(default)]
+    pub speed_kmh: Option<f64>,
 }
 
 /// 手動の速度制限区間。
@@ -177,7 +180,7 @@ pub fn speed_profile(
         parts.push(SpeedSpan {
             from_m: s.from_m,
             to_m: s.to_m,
-            v_kmh: switch_speed(s.number),
+            v_kmh: s.speed_kmh.unwrap_or_else(|| switch_speed(s.number)),
             reason: SpeedReason::Switch { number: s.number },
         });
     }
@@ -333,6 +336,7 @@ mod tests {
             ],
         };
         let sw = [SwitchZone {
+            speed_kmh: None,
             from_m: total - 100.0,
             to_m: total - 50.0,
             number: 10,

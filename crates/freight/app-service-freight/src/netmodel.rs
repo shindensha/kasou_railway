@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub type Rows = BTreeMap<(&'static str, Vec<i64>), Map<String, Json>>;
 
 /// 親から子の順の表と、主キーの列
-const TABLES: [(&str, &[&str]); 10] = [
+const TABLES: [(&str, &[&str]); 13] = [
     ("node", &["id"]),
     ("segment", &["id"]),
     ("switch", &["node_id"]),
@@ -33,6 +33,9 @@ const TABLES: [(&str, &[&str]); 10] = [
     ("speed_restriction", &["id"]),
     ("line", &["id"]),
     ("line_segment", &["line_id", "seq"]),
+    ("station", &["id"]),
+    ("track_role", &["segment_id"]),
+    ("platform_face", &["id"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
@@ -71,15 +74,26 @@ pub(crate) fn structure_from_id(s: &str) -> Option<StructureKind> {
 pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
     {
         let mut st = conn
-            .prepare("SELECT node_id, number FROM switch WHERE number IS NOT NULL")
+            .prepare("SELECT node_id, number, speed_kmh FROM switch")
             .map_err(db)?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<f64>>(2)?,
+                ))
+            })
             .map_err(db)?;
         for x in rows {
-            let (n, num) = x.map_err(db)?;
-            net.switch_numbers
-                .insert(rail_track::NodeId::new(n), u8::try_from(num).unwrap_or(u8::MAX));
+            let (n, num, v) = x.map_err(db)?;
+            let n = rail_track::NodeId::new(n);
+            if let Some(num) = num {
+                net.switch_numbers.insert(n, u8::try_from(num).unwrap_or(u8::MAX));
+            }
+            if let Some(v) = v {
+                net.switch_speeds.insert(n, v);
+            }
         }
     }
     {
@@ -141,6 +155,7 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
             ));
         }
     }
+    load_stations(conn, net)?;
     {
         let mut st = conn.prepare("SELECT id, color FROM line").map_err(db)?;
         let rows = st
@@ -149,6 +164,99 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
         for x in rows {
             let (id, c) = x.map_err(db)?;
             net.line_colors.insert(id, c);
+        }
+    }
+    Ok(())
+}
+
+/// 駅・線路の役割・ホームを読み込む（共通スキーマ v5）。
+fn load_stations(conn: &Connection, net: &mut Network) -> ApiResult<()> {
+    use rail_station::{PlatformFace, Side, Station, StationKind, TrackRole, TrackUse};
+    {
+        let mut st = conn
+            .prepare("SELECT id, name, kind, area_json FROM station")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (id, name, kind, area) = x.map_err(db)?;
+            let kind = StationKind::from_code(&kind).ok_or_else(|| bad(format!("駅の種別：{kind}")))?;
+            let area: Vec<(f64, f64)> =
+                serde_json::from_str(&area).map_err(|e| bad(format!("駅 {id} のエリア：{e}")))?;
+            net.stations.insert(id, Station { name, kind, area });
+        }
+    }
+    {
+        let mut st = conn
+            .prepare("SELECT segment_id, number, uses FROM track_role")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (sid, number, uses) = x.map_err(db)?;
+            let uses = uses
+                .split(',')
+                .filter(|u| !u.is_empty())
+                .map(|u| TrackUse::from_code(u).ok_or_else(|| bad(format!("線路の用途：{u}"))))
+                .collect::<ApiResult<Vec<_>>>()?;
+            net.roles.insert(SegmentId::new(sid), TrackRole { number, uses });
+        }
+    }
+    {
+        let mut st = conn
+            .prepare(
+                "SELECT id, station_id, segment_id, from_m, to_m, side, platform_group, effective_len_m
+                 FROM platform_face ORDER BY id",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, f64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, f64>(7)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (id, station, sid, from_m, to_m, side, group, eff) = x.map_err(db)?;
+            let side = match side.as_str() {
+                "left" => Side::Left,
+                "right" => Side::Right,
+                _ => return Err(bad(format!("ホームの側：{side}"))),
+            };
+            net.platforms.insert(
+                id,
+                PlatformFace {
+                    station,
+                    segment: SegmentId::new(sid),
+                    from_m,
+                    to_m,
+                    side,
+                    group,
+                    effective_len_m: eff,
+                },
+            );
         }
     }
     Ok(())
@@ -176,6 +284,7 @@ pub fn to_rows(net: &Network) -> Rows {
                     obj(json!({
                         "node_id": id,
                         "number": net.switch_numbers.get(&n.id).map(|x| i64::from(*x)),
+                        "speed_kmh": net.switch_speeds.get(&n.id),
                         "leg_toe": legs.toe.raw(),
                         "leg_normal": legs.branches.first().map(|s| s.raw()),
                         "leg_reverse": legs.branches.get(1).map(|s| s.raw()),
@@ -258,6 +367,33 @@ pub fn to_rows(net: &Network) -> Rows {
                     "dir": if t.dir == Dir::AtoB { "ab" } else { "ba" }})),
             );
         }
+    }
+    for (id, st) in &net.stations {
+        out.insert(
+            ("station", vec![*id]),
+            obj(json!({
+                "id": id, "name": st.name, "kind": st.kind.code(),
+                "area_json": serde_json::to_string(&st.area).unwrap_or_else(|_| "[]".into()),
+            })),
+        );
+    }
+    for (sid, r) in &net.roles {
+        let uses: Vec<&str> = r.uses.iter().map(|u| u.code()).collect();
+        out.insert(
+            ("track_role", vec![sid.raw()]),
+            obj(json!({"segment_id": sid.raw(), "number": r.number, "uses": uses.join(",")})),
+        );
+    }
+    for (id, f) in &net.platforms {
+        out.insert(
+            ("platform_face", vec![*id]),
+            obj(json!({
+                "id": id, "station_id": f.station, "segment_id": f.segment.raw(),
+                "from_m": f.from_m, "to_m": f.to_m,
+                "side": if f.side == rail_station::Side::Left { "left" } else { "right" },
+                "platform_group": f.group, "effective_len_m": f.effective_len_m,
+            })),
+        );
     }
     out
 }

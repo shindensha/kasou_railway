@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { MapView } from "../map/MapView";
 import { AppShell, formatApiError, toast, type ApiError } from "@kasou/ui-core";
@@ -7,6 +7,7 @@ import { api } from "../ipc";
 import { useApp } from "../store";
 import { useTrackWorkspace } from "../track/useTrackWorkspace";
 import { useStockWorkspace } from "../stock/useStockWorkspace";
+import { useStationWorkspace } from "../station/useStationWorkspace";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -26,12 +27,17 @@ export function Workspace() {
       () => undefined,
     );
   }, []);
+  // 貨物駅モード（駅エリア・配線図・番線・ホーム・分岐器、M3）。番線を足すと線路網も読み直す
+  const isStation = m?.id === "station";
+  const trackRefresh = useRef<() => void>(() => undefined);
+  const station = useStationWorkspace(isStation, project !== null, () => trackRefresh.current());
   // 地図を使うモード（M2 で地図を表示し、線路・産業の編集は各段階で足す）
-  const usesMap = m?.id === "industry" || m?.id === "track";
+  const usesMap = m?.id === "industry" || m?.id === "track" || (isStation && station.showMap);
   const isTrack = m?.id === "track";
 
   // 線路モード（下書き・確定した線路の編集・縦断・ルート候補・路線）。状態はモードを切り替えても残る
   const track = useTrackWorkspace(isTrack, usesMap, project !== null);
+  trackRefresh.current = track.refresh;
   // 車両モード（形式・個体・編成・走行計算、M3）
   const isStock = m?.id === "stock";
   const stock = useStockWorkspace(isStock, project !== null);
@@ -67,6 +73,7 @@ export function Workspace() {
               toast.info(`元に戻しました：${await api.editUndo()}`);
               track.refresh();
               stock.refresh();
+              station.refresh();
             })}
           >
             元に戻す
@@ -78,6 +85,7 @@ export function Workspace() {
               toast.info(`やり直しました：${await api.editRedo()}`);
               track.refresh();
               stock.refresh();
+              station.refresh();
             })}
           >
             やり直す
@@ -89,6 +97,8 @@ export function Workspace() {
           track.right
         ) : isStock ? (
           stock.right
+        ) : isStation ? (
+          station.right
         ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
@@ -111,6 +121,8 @@ export function Workspace() {
           track.dock
         ) : isStock ? (
           stock.dock
+        ) : isStation ? (
+          station.dock
         ) : (
           <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
         )
@@ -125,9 +137,12 @@ export function Workspace() {
             void api.openAttributionLink().catch((e: ApiError) => toast.error(formatApiError(e)))
           }
           {...track.map}
+          {...(isStation ? station.map : {})}
         />
       ) : isStock ? (
         stock.center
+      ) : isStation ? (
+        station.center
       ) : (
         <div className="placeholder">
           <div>

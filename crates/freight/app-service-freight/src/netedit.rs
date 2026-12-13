@@ -236,10 +236,49 @@ pub fn split_with_geometry(
         v1.clear();
         v2.clear();
     }
+    if let Some(f) = net
+        .platforms
+        .values()
+        .find(|f| f.segment == s && f.from_m < o - 1e-6 && f.to_m > o + 1e-6)
+    {
+        return Err(crate::station::err(
+            404,
+            format!(
+                "線路 {} の {o:.0}m はホーム（{:.0}〜{:.0}m）の途中なので分けられません",
+                s.raw(),
+                f.from_m,
+                f.to_m
+            ),
+        ));
+    }
     let (n, rest) = net.graph.split_segment(s, o, pos).map_err(track_err)?;
+    for f in net.platforms.values_mut() {
+        if f.segment == s && f.from_m >= o - 1e-6 {
+            f.segment = rest;
+            f.from_m = (f.from_m - o).max(0.0);
+            f.to_m -= o;
+        }
+    }
+    if let Some(r) = net.roles.get(&s).cloned() {
+        net.roles.insert(rest, r);
+    }
     let (l1, l2) = (solve_ips(&first)?.total_len, solve_ips(&second)?.total_len);
     net.graph.set_length(s, l1).map_err(track_err)?;
     net.graph.set_length(rest, l2).map_err(track_err)?;
+    // 分割で線路が短くなったぶん、ホームの範囲と有効長が新しい線路長を超えないよう収める
+    for f in net.platforms.values_mut() {
+        let limit = if f.segment == s {
+            Some(l1)
+        } else if f.segment == rest {
+            Some(l2)
+        } else {
+            None
+        };
+        if let Some(lim) = limit {
+            f.to_m = f.to_m.min(lim);
+            f.effective_len_m = f.effective_len_m.min(lim);
+        }
+    }
     net.geom.insert(
         s,
         SegGeom {
@@ -930,6 +969,7 @@ pub fn update(net: &mut Network, u: &UpdateInput) -> ApiResult<String> {
                 .collect(),
         );
     }
+    crate::station::check_platforms_fit(net)?;
     Ok(format!("線路 {} の変更", u.segment))
 }
 
@@ -952,6 +992,8 @@ pub fn delete(net: &mut Network, s: SegmentId) -> ApiResult<String> {
         net.geom.remove(x);
         net.structures.remove(x);
         net.speeds.remove(x);
+        net.roles.remove(x);
+        net.platforms.retain(|_, f| f.segment != *x);
     }
     net.graph.remove_segments(&group).map_err(track_err)?;
     for n in touched {
@@ -1034,14 +1076,17 @@ fn normalize_node(net: &mut Network, n: NodeId) -> ApiResult<()> {
         0 => {
             net.graph.remove_node(n).map_err(track_err)?;
             net.switch_numbers.remove(&n);
+            net.switch_speeds.remove(&n);
         }
         1 => {
             net.graph.set_kind(n, NodeKind::BufferStop).map_err(track_err)?;
             net.switch_numbers.remove(&n);
+            net.switch_speeds.remove(&n);
         }
         2 if matches!(node.kind, NodeKind::Switch(_) | NodeKind::Crossing(_)) => {
             net.graph.set_kind(n, NodeKind::Plain).map_err(track_err)?;
             net.switch_numbers.remove(&n);
+            net.switch_speeds.remove(&n);
         }
         _ => {}
     }
@@ -1341,6 +1386,7 @@ pub(crate) fn switch_zones(net: &Network, s: SegmentId) -> Vec<crate::profile::S
             from_m: f,
             to_m: t,
             number: n,
+            speed_kmh: net.switch_speeds.get(&end).copied(),
         });
     }
     out

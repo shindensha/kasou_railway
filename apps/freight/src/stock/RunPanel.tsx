@@ -1,13 +1,21 @@
 // 走行計算（T-304・FT-005）：編成を確定した路線に沿って走らせ、所要時分を出す。
-// 停車位置は駅（T-201）ができるまで、路線の起点からの距離で指定する。
-// trace: T-304, FT-005
+// 駅の番線を経由でき（T-201）、ホームに停車させると有効長を調べる（T-202）。距離での停車もできる。
+// trace: T-304, FT-005, T-201, T-202
 import { useState } from "react";
 import type { ConsistView, NetView, RunInput, RunView } from "../ipc";
 import { fmt1, fmtDuration, parseStops } from "./format";
 
+/** 経由・停車に選べる駅の番線とホーム */
+export type StationTrackOption = { id: number; label: string };
+export type PlatformOption = { id: number; segment: number; label: string };
+
 type Props = {
   consists: ConsistView[];
   lines: NetView["lines"];
+  /** 経由できる駅の線路 */
+  tracks?: StationTrackOption[];
+  /** 停車できるホーム */
+  platforms?: PlatformOption[];
   busy: boolean;
   result: RunView | null;
   error: string | null;
@@ -20,6 +28,16 @@ export function RunPanel(p: Props) {
   const [line, setLine] = useState<string>("");
   const [reverse, setReverse] = useState(false);
   const [stops, setStops] = useState("");
+  const [via, setVia] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [dwell, setDwell] = useState("60");
+  const tracks = p.tracks ?? [];
+  const platforms = p.platforms ?? [];
+  const viaId = tracks.some((t) => String(t.id) === via) ? via : "";
+  const pf = platforms.find((x) => String(x.id) === platform);
+  const platformId = pf ? platform : "";
+  const dwellN = dwell.trim() === "" ? NaN : Number(dwell);
+  const dwellOk = Number.isFinite(dwellN) && dwellN >= 0;
   const cid = runnable.some((c) => String(c.id) === consist)
     ? consist
     : String(runnable[0]?.id ?? "");
@@ -80,22 +98,76 @@ export function RunPanel(p: Props) {
                 onChange={(e) => setStops(e.target.value)}
               />
             </label>
+            {tracks.length > 0 ? (
+              <label>
+                経由
+                <select
+                  aria-label="経由する番線"
+                  value={viaId}
+                  onChange={(e) => setVia(e.target.value)}
+                >
+                  <option value="">（路線どおり）</option>
+                  {tracks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {platforms.length > 0 ? (
+              <>
+                <label>
+                  ホーム
+                  <select
+                    aria-label="停車するホーム"
+                    value={platformId}
+                    onChange={(e) => setPlatform(e.target.value)}
+                  >
+                    <option value="">（ホームに停車しない）</option>
+                    {platforms.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {pf ? (
+                  <label>
+                    停車時間
+                    <input
+                      aria-label="ホームの停車時間"
+                      inputMode="decimal"
+                      value={dwell}
+                      aria-invalid={!dwellOk}
+                      onChange={(e) => setDwell(e.target.value)}
+                    />
+                    <span className="kr-small">秒</span>
+                  </label>
+                ) : null}
+              </>
+            ) : null}
           </div>
           <p className="kr-small">
             停車は「距離 m:停車 秒」をカンマで区切って入れます（秒を省くと 30
-            秒）。距離は走り始める端から測ります。
+            秒）。距離は走り始める端から測ります。ホームに停車すると、編成長＋5 m
+            が有効長に収まるかを調べます（経由を選ばないときは、そのホームの番線を経由します）。
           </p>
           <button
             type="button"
-            disabled={p.busy || parsed === null || !cid || !lid}
-            onClick={() =>
+            disabled={
+              p.busy || parsed === null || !cid || !lid || (pf !== undefined && !dwellOk)
+            }
+            onClick={() => {
+              const viaIds = viaId ? [Number(viaId)] : pf ? [pf.segment] : [];
               p.onRun({
                 consist_id: Number(cid),
                 line_id: Number(lid),
                 reverse,
-                stops: parsed ?? [],
-              })
-            }
+                stops: [...(parsed ?? []), ...(pf ? [{ platform: pf.id, dwell_s: dwellN }] : [])],
+                via: viaIds,
+              });
+            }}
           >
             計算する
           </button>

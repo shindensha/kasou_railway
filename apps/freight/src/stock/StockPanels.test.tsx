@@ -292,6 +292,7 @@ describe("走行計算（T-304）", () => {
       line_id: 5,
       reverse: true,
       stops: [{ at_m: 2000, dwell_s: 60 }],
+      via: [],
     });
     expect(screen.getByTestId("run-total").textContent).toBe("6分0秒");
     expect(screen.getByLabelText("駅間の時分").textContent).toContain("3分20秒");

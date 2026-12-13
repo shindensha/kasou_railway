@@ -47,6 +47,14 @@ pub struct Network {
     /// 手動の速度制限（ID、区間）
     pub speeds: BTreeMap<SegmentId, Vec<(i64, rail_geo::speed::ManualLimit)>>,
     pub line_colors: BTreeMap<i64, Option<String>>,
+    /// 分岐側の制限速度の上書き [km/h]（T-203。なければ番数から）
+    pub switch_speeds: BTreeMap<rail_track::NodeId, f64>,
+    /// 駅（T-201。線路は持たず、エリアの内側の線路が駅の線路）
+    pub stations: BTreeMap<i64, rail_station::Station>,
+    /// 線路の役割（番線名・用途、T-204・FT-003）
+    pub roles: BTreeMap<SegmentId, rail_station::TrackRole>,
+    /// ホームの面（T-202）
+    pub platforms: BTreeMap<i64, rail_station::PlatformFace>,
 }
 
 pub(crate) fn db(e: rusqlite::Error) -> ApiError {

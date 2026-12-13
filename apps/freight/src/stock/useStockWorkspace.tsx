@@ -4,9 +4,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { api, type NetView, type RunInput, type RunView, type StockView } from "../ipc";
+import { loadRunOptions } from "../station/runOptions";
 import { ConsistEditor } from "./ConsistEditor";
 import { RunChart } from "./RunChart";
-import { RunPanel } from "./RunPanel";
+import { RunPanel, type PlatformOption, type StationTrackOption } from "./RunPanel";
 import { TypeEditor } from "./TypeEditor";
 import { UnitsPanel } from "./UnitsPanel";
 
@@ -22,6 +23,8 @@ const EMPTY: StockView = { types: [], units: [], consists: [] };
 export function useStockWorkspace(active: boolean, hasProject: boolean) {
   const [view, setView] = useState<StockView>(EMPTY);
   const [lines, setLines] = useState<NetView["lines"]>([]);
+  const [stTracks, setStTracks] = useState<StationTrackOption[]>([]);
+  const [stPlatforms, setStPlatforms] = useState<PlatformOption[]>([]);
   const [rev, setRev] = useState(0);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("consist");
@@ -33,17 +36,21 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     if (!hasProject) {
       setView(EMPTY);
       setLines([]);
+      setStTracks([]);
+      setStPlatforms([]);
       setRun(null);
       setRunErr(null);
       return;
     }
     if (!active) return;
     let alive = true;
-    Promise.all([api.stockView(), api.networkView()]).then(
-      ([v, n]) => {
+    Promise.all([api.stockView(), api.networkView(), loadRunOptions()]).then(
+      ([v, n, o]) => {
         if (!alive) return;
         setView(v);
         setLines(n.lines);
+        setStTracks(o.tracks);
+        setStPlatforms(o.platforms);
       },
       (e: ApiError) => toast.error(formatApiError(e)),
     );
@@ -202,6 +209,8 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     <RunPanel
       consists={view.consists}
       lines={lines}
+      tracks={stTracks}
+      platforms={stPlatforms}
       busy={busy}
       result={run}
       error={runErr}
