@@ -698,3 +698,61 @@ pub async fn station_stabling_check(
     })
     .await
 }
+
+// ---- 軌道回路・信号機（T-207・T-208） ----
+
+use app_service_freight::signalling as sig;
+
+/// 信号設備の全体（継目・信号機・軌道回路・検査の結果）。
+#[tauri::command]
+pub async fn signalling_view(st: State<'_, AppState>) -> ApiResult<sig::SignallingView> {
+    on_writer(&st, |w| Ok(sig::view(&app_service_freight::network::current(w)?))).await
+}
+
+/// 自動の継目・信号機を置き直す（手動の要素と消した印は残す）。
+#[tauri::command]
+pub async fn signalling_generate(
+    st: State<'_, AppState>,
+    input: sig::GenerateInput,
+) -> ApiResult<sig::GenerateResult> {
+    on_writer(&st, move |w| net_edit(w, move |n| sig::generate_into(n, &input))).await
+}
+
+/// 信号設備をすべて消す。
+#[tauri::command]
+pub async fn signalling_clear(st: State<'_, AppState>) -> ApiResult<usize> {
+    on_writer(&st, |w| net_edit(w, sig::clear)).await
+}
+
+/// 信号機を足す（手動）。
+#[tauri::command]
+pub async fn signal_add(st: State<'_, AppState>, input: sig::AddSignalInput) -> ApiResult<i64> {
+    on_writer(&st, move |w| net_edit(w, move |n| sig::add_signal(n, &input))).await
+}
+
+/// 信号機を直す（名前・種別・位置・向き・現示体系）。
+#[tauri::command]
+pub async fn signal_update(st: State<'_, AppState>, input: sig::UpdateSignalInput) -> ApiResult<()> {
+    on_writer(&st, move |w| net_edit(w, move |n| sig::update_signal(n, &input))).await
+}
+
+/// 信号機を消す。
+#[tauri::command]
+pub async fn signal_remove(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| net_edit(w, move |n| sig::remove_signal(n, id))).await
+}
+
+/// 継目を足す（軌道回路を分ける）。
+#[tauri::command]
+pub async fn joint_add(st: State<'_, AppState>, segment: i64, at_m: f64) -> ApiResult<i64> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| sig::add_joint(n, segment, at_m))
+    })
+    .await
+}
+
+/// 継目を消す（軌道回路をつなぐ）。
+#[tauri::command]
+pub async fn joint_remove(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| net_edit(w, move |n| sig::remove_joint(n, id))).await
+}

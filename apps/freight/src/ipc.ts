@@ -398,6 +398,16 @@ export const api = {
     call<CapabilityView>(inv, "station_capability", { id, len }),
   stationStablingCheck: (input: StablingInput) =>
     call<StablingResult[]>(inv, "station_stabling_check", { input }),
+  // 軌道回路・信号機（M3：T-207・T-208）
+  signallingView: () => call<SignallingView>(inv, "signalling_view"),
+  signallingGenerate: (aspects: AspectSet) =>
+    call<GenerateResult>(inv, "signalling_generate", { input: { aspects } }),
+  signallingClear: () => call<number>(inv, "signalling_clear"),
+  signalAdd: (input: AddSignalInput) => call<number>(inv, "signal_add", { input }),
+  signalUpdate: (input: UpdateSignalInput) => call<void>(inv, "signal_update", { input }),
+  signalRemove: (id: number) => call<void>(inv, "signal_remove", { id }),
+  jointAdd: (segment: number, atM: number) => call<number>(inv, "joint_add", { segment, atM }),
+  jointRemove: (id: number) => call<void>(inv, "joint_remove", { id }),
 };
 
 // ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
@@ -578,8 +588,14 @@ export interface StationView {
 }
 
 /** 配線図：x は駅の軸に沿った距離 [m]、lane は線間（4m）単位の段（左が正） */
+/** 配線図の線路（横位置・段の折れ線） */
+export interface SchematicSeg {
+  id: number;
+  points: [number, number][];
+}
+
 export interface SchematicLayout {
-  segs: { id: number; points: [number, number][] }[];
+  segs: SchematicSeg[];
   switches: { id: number; x: number; lane: number }[];
   x_min: number;
   x_max: number;
@@ -745,4 +761,89 @@ export interface StablingResult {
   effective_len_m: number;
   used_m: number;
   issues: string[];
+}
+
+// ---- 軌道回路・信号機（M3：T-207・T-208） ----
+
+/** 現示体系（3〜6 現示） */
+export type AspectSet = "3" | "4" | "5" | "6";
+/** 信号機の種別 */
+export type SignalKindCode = "home" | "starting" | "block" | "distant" | "repeater" | "shunt";
+
+export interface JointView {
+  id: number;
+  segment: number;
+  at_m: number;
+  /** auto：自動、pinned：手動 */
+  origin: string;
+  lon: number;
+  lat: number;
+}
+
+export interface SignalView {
+  id: number;
+  name: string;
+  kind: SignalKindCode;
+  kind_label: string;
+  segment: number;
+  at_m: number;
+  /** 列車の進む向き（ab：線路の a 端から b 端へ） */
+  dir: "ab" | "ba";
+  aspects: AspectSet;
+  origin: string;
+  station: number | null;
+  lon: number;
+  lat: number;
+  bearing_deg: number;
+  /** 停止信号から手前へ並ぶときの現示の例 */
+  chain: string[];
+}
+
+export interface TvdView {
+  index: number;
+  name: string;
+  length_m: number;
+  pieces: { segment: number; from_m: number; to_m: number }[];
+  nodes: number[];
+}
+
+export interface SignalIssue {
+  kind: "cover" | "spacing" | "fouling" | "no_joint";
+  error: boolean;
+  message: string;
+  signals: number[];
+  joints: number[];
+  suggest_kmh: number | null;
+}
+
+export interface SignallingView {
+  joints: JointView[];
+  signals: SignalView[];
+  tvds: TvdView[];
+  issues: SignalIssue[];
+  removed: number;
+}
+
+export interface GenerateResult {
+  signals: number;
+  joints: number;
+  replaced: number;
+}
+
+export interface AddSignalInput {
+  segment: number;
+  at_m: number;
+  dir: "ab" | "ba";
+  kind: SignalKindCode;
+  aspects?: AspectSet;
+  name?: string;
+}
+
+export interface UpdateSignalInput {
+  id: number;
+  name?: string;
+  kind?: SignalKindCode;
+  at_m?: number;
+  dir?: "ab" | "ba";
+  aspects?: AspectSet;
 }

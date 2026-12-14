@@ -10,6 +10,7 @@ members = [
   "crates/shared/rail-track",
   "crates/shared/rail-runcalc",
   "crates/shared/rail-station",
+  "crates/shared/rail-interlock",
   "crates/shared/rail-app-support",
   "crates/freight/freight-world",
   "crates/freight/app-service-freight",
@@ -34,6 +35,7 @@ rail-terrain = { path = "crates/shared/rail-terrain" }
 rail-track = { path = "crates/shared/rail-track" }
 rail-runcalc = { path = "crates/shared/rail-runcalc" }
 rail-station = { path = "crates/shared/rail-station" }
+rail-interlock = { path = "crates/shared/rail-interlock" }
 rail-app-support = { path = "crates/shared/rail-app-support" }
 freight-world = { path = "crates/freight/freight-world" }
 app-service-freight = { path = "crates/freight/app-service-freight" }

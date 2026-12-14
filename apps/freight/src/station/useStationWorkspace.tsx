@@ -1,12 +1,14 @@
 // 貨物駅モード（M3：T-201〜T-204・FT-003）。
 // 中央は「地図」（駅エリアを描く・直す）と「配線図」（番線・分岐器・ホームを選んで直す）を切り替える。
 // 右に駅の一覧・作成、テンプレート・配線能力・留置計画と、選んだものの属性。下ドックに駅の線路の一覧。
-// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213
+// 信号・軌道回路（T-207・T-208）：右に自動配置・検査、配線図に継目・信号機、地図に信号機の点。
+// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
   type CapabilityView,
+  type SignallingView,
   type StablingResult,
   type StationDetail,
   type StationView,
@@ -22,6 +24,7 @@ import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
 import { Schematic, type Pick } from "./Schematic";
+import { JointInspector, SignalInspector, SignallingPanel, signalsGeoJson } from "./SignalPanel";
 
 export type StationTab = "map" | "schematic";
 
@@ -48,6 +51,10 @@ export function useStationWorkspace(
   const [templates, setTemplates] = useState<TemplateView[]>([]);
   const [consists, setConsists] = useState<{ name: string; length_m: number }[]>([]);
   const [stabling, setStabling] = useState<StablingResult[] | null>(null);
+  // 信号設備（T-207・T-208）
+  const [sigView, setSigView] = useState<SignallingView | null>(null);
+  const [showTvd, setShowTvd] = useState(false);
+  const [addingJoint, setAddingJoint] = useState(false);
 
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
@@ -65,6 +72,9 @@ export function useStationWorkspace(
       setCap(null);
       setConsists([]);
       setStabling(null);
+      setSigView(null);
+      setShowTvd(false);
+      setAddingJoint(false);
       return;
     }
     if (!active) return;
@@ -142,6 +152,20 @@ export function useStationWorkspace(
   }, [currentId, rev]);
 
   useEffect(() => {
+    if (!active || !hasProject) return;
+    let alive = true;
+    api.signallingView().then(
+      (v) => {
+        if (alive) setSigView(v);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, hasProject, rev]);
+
+  useEffect(() => {
     if (current) {
       setName(current.name);
       setKind(current.kind);
@@ -187,6 +211,7 @@ export function useStationWorkspace(
   const map: Partial<MapViewProps> = active
     ? {
         areas,
+        signals: signalsGeoJson(sigView, pick?.kind === "signal" ? pick.id : null),
         ...(draft
           ? {
               ipMarkers: draft.map(([lon, lat]) => ({ lon, lat, locked: false })),
@@ -228,11 +253,26 @@ export function useStationWorkspace(
             ) : (
               <>
                 {cap ? <CapabilityBadges c={cap.capability} /> : null}
-                <Schematic detail={detail} selected={pick} onSelect={setPick} />
+                <Schematic
+                  detail={detail}
+                  selected={pick}
+                  onSelect={setPick}
+                  signalling={sigView}
+                  showTvd={showTvd}
+                  onAddJoint={
+                    addingJoint
+                      ? (seg, at) =>
+                          void op(
+                            () => api.jointAdd(seg, at),
+                            `継目を足しました（線路 ${seg} の ${Math.round(at)} m、軌道回路を分けました）`,
+                          )
+                      : undefined
+                  }
+                />
               </>
             )}
             <p className="kr-small">
-              線をクリックすると番線、丸をクリックすると分岐器、四角をクリックするとホームを選べます。配線図は線路網と同じ線路を表示します。
+              線をクリックすると番線、丸をクリックすると分岐器、四角をクリックするとホームを選べます。短い縦線は軌道回路の継目、旗の形の印は信号機（矢印が列車の進む向き）です。配線図は線路網と同じ線路を表示します。
             </p>
           </>
         )}
@@ -240,7 +280,48 @@ export function useStationWorkspace(
     ) : null;
 
   const inspector = (() => {
-    if (!detail || !pick) return null;
+    if (!pick) return null;
+    if (pick.kind === "signal") {
+      const g = sigView?.signals.find((x) => x.id === pick.id);
+      if (!g) return null;
+      return (
+        <SignalInspector
+          s={g}
+          segLength={detail?.tracks.find((t) => t.id === g.segment)?.length_m ?? null}
+          busy={busy}
+          onSave={(u) => void op(() => api.signalUpdate(u), "信号機を保存しました")}
+          onDelete={() =>
+            void op(async () => {
+              await api.signalRemove(g.id);
+              setPick(null);
+            }, "信号機を消しました")
+          }
+        />
+      );
+    }
+    if (pick.kind === "joint") {
+      const j = sigView?.joints.find((x) => x.id === pick.id);
+      if (!j) return null;
+      const tv = sigView?.tvds.find((t) =>
+        t.pieces.some(
+          (p) => p.segment === j.segment && p.from_m <= j.at_m + 1e-6 && j.at_m <= p.to_m + 1e-6,
+        ),
+      );
+      return (
+        <JointInspector
+          j={j}
+          tvdName={tv?.name ?? null}
+          busy={busy}
+          onDelete={() =>
+            void op(async () => {
+              await api.jointRemove(j.id);
+              setPick(null);
+            }, "継目を消しました（軌道回路をつなぎました）")
+          }
+        />
+      );
+    }
+    if (!detail) return null;
     if (pick.kind === "track") {
       const t = detail.tracks.find((x) => x.id === pick.id);
       if (!t) return null;
@@ -531,6 +612,39 @@ export function useStationWorkspace(
             />
           ) : null}
         </>
+      ) : null}
+      {!draft ? (
+        <SignallingPanel
+          view={sigView}
+          busy={busy}
+          showTvd={showTvd}
+          onShowTvd={(v) => {
+            setShowTvd(v);
+            if (v) setTab("schematic");
+          }}
+          addingJoint={addingJoint}
+          onAddingJoint={(v) => {
+            setAddingJoint(v);
+            if (v) setTab("schematic");
+          }}
+          onGenerate={(aspects) =>
+            void op(async () => {
+              const r = await api.signallingGenerate(aspects);
+              toast.success(`信号を置きました（信号機 ${r.signals}・継目 ${r.joints}）`);
+            })
+          }
+          onClear={() =>
+            void op(async () => {
+              await api.signallingClear();
+              setPick(null);
+            }, "信号設備をすべて消しました")
+          }
+          onPickIssue={(signal, joint) => {
+            setTab("schematic");
+            if (signal !== null) setPick({ kind: "signal", id: signal });
+            else if (joint !== null) setPick({ kind: "joint", id: joint });
+          }}
+        />
       ) : null}
     </div>
   );

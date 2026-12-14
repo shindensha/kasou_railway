@@ -973,7 +973,7 @@ pub(crate) mod tests {
 
     const O: (f64, f64) = (139.70, 35.60);
 
-    fn ll(x: f64, y: f64) -> [f64; 2] {
+    pub(crate) fn ll(x: f64, y: f64) -> [f64; 2] {
         let p = Enu::new(LonLat::new(O.0, O.1)).to_lonlat(x, y);
         [p.lon, p.lat]
     }

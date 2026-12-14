@@ -14,6 +14,7 @@
 //! - [`runpath`]：確定した線路網の路線に沿った走行計算（T-304・FT-005）
 //! - [`station`]：駅・番線・ホーム・分岐器の属性と配線図（T-201〜T-204・FT-003）、配線能力と留置線（T-206・T-213）
 //! - [`template`]：配線テンプレート（T-205）
+//! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
 //!
 //! trace: T-007, FT-008, T-301, T-304
 
@@ -26,6 +27,7 @@ pub mod network;
 pub mod profile;
 pub mod route;
 pub mod runpath;
+pub mod signalling;
 pub mod station;
 pub mod stock;
 pub mod stock_presets;

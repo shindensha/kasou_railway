@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub type Rows = BTreeMap<(&'static str, Vec<i64>), Map<String, Json>>;
 
 /// 親から子の順の表と、主キーの列
-const TABLES: [(&str, &[&str]); 13] = [
+const TABLES: [(&str, &[&str]); 15] = [
     ("node", &["id"]),
     ("segment", &["id"]),
     ("switch", &["node_id"]),
@@ -36,6 +36,8 @@ const TABLES: [(&str, &[&str]); 13] = [
     ("station", &["id"]),
     ("track_role", &["segment_id"]),
     ("platform_face", &["id"]),
+    ("tvd_joint", &["id"]),
+    ("signal", &["id"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
@@ -156,6 +158,7 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
         }
     }
     load_stations(conn, net)?;
+    load_signalling(conn, net)?;
     {
         let mut st = conn.prepare("SELECT id, color FROM line").map_err(db)?;
         let rows = st
@@ -165,6 +168,78 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
             let (id, c) = x.map_err(db)?;
             net.line_colors.insert(id, c);
         }
+    }
+    Ok(())
+}
+
+/// 軌道回路の継目・信号機を読み込む（共通スキーマ v6）。
+fn load_signalling(conn: &Connection, net: &mut Network) -> ApiResult<()> {
+    use rail_interlock::{AspectSystem, Joint, Loc, Origin, Signal, SignalKind};
+    let origin = |s: &str| Origin::from_code(s).ok_or_else(|| bad(format!("信号設備の出どころ：{s}")));
+    {
+        let mut st = conn
+            .prepare("SELECT id, segment_id, at_m, origin FROM tvd_joint")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (id, sid, at_m, o) = x.map_err(db)?;
+            net.joints.insert(
+                id,
+                Joint {
+                    loc: Loc {
+                        seg: SegmentId::new(sid),
+                        at_m,
+                    },
+                    origin: origin(&o)?,
+                },
+            );
+        }
+    }
+    let mut st = conn
+        .prepare("SELECT id, name, kind, segment_id, at_m, dir, aspect_set, sight_m, origin FROM signal")
+        .map_err(db)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, f64>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<f64>>(7)?,
+                r.get::<_, String>(8)?,
+            ))
+        })
+        .map_err(db)?;
+    for x in rows {
+        let (id, name, kind, sid, at_m, dir, aspects, sight_m, o) = x.map_err(db)?;
+        net.signals.insert(
+            id,
+            Signal {
+                name,
+                kind: SignalKind::from_code(&kind).ok_or_else(|| bad(format!("信号機の種別：{kind}")))?,
+                loc: Loc {
+                    seg: SegmentId::new(sid),
+                    at_m,
+                },
+                dir: if dir == "ba" { Dir::BtoA } else { Dir::AtoB },
+                aspects: AspectSystem::from_code(&aspects)
+                    .ok_or_else(|| bad(format!("現示体系：{aspects}")))?,
+                sight_m,
+                origin: origin(&o)?,
+            },
+        );
     }
     Ok(())
 }
@@ -382,6 +457,30 @@ pub fn to_rows(net: &Network) -> Rows {
         out.insert(
             ("track_role", vec![sid.raw()]),
             obj(json!({"segment_id": sid.raw(), "number": r.number, "uses": uses.join(",")})),
+        );
+    }
+    // 信号設備：線路が消えたものは出さない。線路が短くなったら位置を線路の中に収める
+    // （線路を分けたときの付け替えは netedit::split_with_geometry）
+    let seg_len = |s: SegmentId| net.graph.segment(s).map(|x| x.length_m);
+    for (id, j) in &net.joints {
+        let Some(len) = seg_len(j.loc.seg) else { continue };
+        out.insert(
+            ("tvd_joint", vec![*id]),
+            obj(
+                json!({"id": id, "segment_id": j.loc.seg.raw(), "at_m": j.loc.at_m.clamp(0.0, len),
+                "origin": j.origin.code()}),
+            ),
+        );
+    }
+    for (id, s) in &net.signals {
+        let Some(len) = seg_len(s.loc.seg) else { continue };
+        out.insert(
+            ("signal", vec![*id]),
+            obj(json!({
+                "id": id, "name": s.name, "kind": s.kind.code(), "segment_id": s.loc.seg.raw(),
+                "at_m": s.loc.at_m.clamp(0.0, len), "dir": if s.dir == Dir::AtoB { "ab" } else { "ba" },
+                "aspect_set": s.aspects.code(), "sight_m": s.sight_m, "origin": s.origin.code(),
+            })),
         );
     }
     for (id, f) in &net.platforms {

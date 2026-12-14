@@ -528,3 +528,32 @@ input[type="text"] {
   border-top: 1px solid var(--kr-line);
   padding: 4px 0;
 }
+/* 信号・軌道回路（T-207・T-208） */
+.kr-sch-joint {
+  stroke: #333;
+}
+.kr-sch-joint.is-selected {
+  stroke: #e67e22;
+}
+.kr-sch-tvd {
+  pointer-events: none;
+}
+.kr-issue-links {
+  list-style: none;
+  padding-left: 0;
+}
+.kr-issue-links li {
+  margin: 2px 0;
+}
+.kr-link {
+  display: block;
+  white-space: normal;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  font: inherit;
+}
