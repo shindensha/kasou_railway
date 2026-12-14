@@ -69,11 +69,11 @@ pub fn check_track(effective_len_m: f64, access: Access, consists: &[Stabled]) -
             effective_m: effective_len_m,
         });
     }
-    // 出庫の順に、出せる端から取り出せるか
+    // 出庫の順に、出せる端から取り出せるか（同じ出庫順なら手前側から先に出す）
     let mut rest: Vec<&Stabled> = consists.iter().collect();
-    let mut order: Vec<&Stabled> = consists.iter().collect();
-    order.sort_by_key(|c| c.depart_order);
-    for c in order {
+    let mut order: Vec<(usize, &Stabled)> = consists.iter().enumerate().collect();
+    order.sort_by_key(|(idx, c)| (c.depart_order, std::cmp::Reverse(*idx)));
+    for (_, c) in order {
         let last = rest.len() - 1;
         let at_outer = std::ptr::eq(rest[last], c);
         let at_inner = access == Access::BothEnds && std::ptr::eq(rest[0], c);
@@ -150,6 +150,8 @@ mod tests {
         );
         // 両端から出られる線路なら奥（a 端側）からも出られる
         assert!(check_track(1000.0, Access::BothEnds, &[st("A", 100.0, 0), st("B", 100.0, 1)]).is_empty());
+        // 同じ出庫順なら手前側から出せるので矛盾しない
+        assert!(check_track(1000.0, Access::OneEnd, &[st("A", 100.0, 1), st("B", 100.0, 1)]).is_empty());
         // 3本の真ん中が最初に出るのは両端開きでも矛盾
         let v = check_track(
             1000.0,

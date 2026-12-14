@@ -235,11 +235,11 @@ impl CapInput<'_> {
     /// 止まった線路 `t` の過走余裕（出口から [`OVERLAP_M`]）が、相手の経路の節点 `other` に
     /// かからないか。安全側線へ分かれる分岐器に達したら、そこで守られる。
     fn overlap_ok(&self, t: Travel, other: &BTreeSet<NodeId>) -> bool {
-        // （線路の向き, その出口の節点までの距離）
+        // （線路の向き, その出口の節点までの距離）。同じ線路へより短い距離で着いたら再探索する
         let mut stack = vec![(t, 0.0)];
-        let mut seen = BTreeSet::from([t]);
+        let mut best: BTreeMap<Travel, f64> = BTreeMap::from([(t, 0.0)]);
         while let Some((cur, d)) = stack.pop() {
-            if d > OVERLAP_M {
+            if d > OVERLAP_M || best.get(&cur).is_some_and(|b| d > *b + 1e-9) {
                 continue;
             }
             let Some((_, n)) = self.seg_ends(cur) else {
@@ -254,8 +254,10 @@ impl CapInput<'_> {
             }
             for nx in self.graph.next(cur) {
                 let len = self.graph.segment(nx.seg).map_or(0.0, |s| s.length_m);
-                if seen.insert(nx) {
-                    stack.push((nx, d + len));
+                let nd = d + len;
+                if nd <= OVERLAP_M && best.get(&nx).is_none_or(|b| nd + 1e-9 < *b) {
+                    best.insert(nx, nd);
+                    stack.push((nx, nd));
                 }
             }
         }

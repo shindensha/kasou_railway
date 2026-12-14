@@ -1,6 +1,6 @@
 // 配線能力（T-206）・配線テンプレート（T-205）・留置計画（T-213）の画面部品。
 // trace: T-205, T-206, T-213
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   Capability,
   CapabilityView,
@@ -46,7 +46,10 @@ type CapProps = {
 export function CapabilityDetail({ view, len, onLen, nameOf }: CapProps) {
   const nm = nameOf ?? ((id: number) => `線路 ${id}`);
   const [text, setText] = useState(String(len));
-  const n = Number(text);
+  useEffect(() => {
+    setText(String(len));
+  }, [len]);
+  const n = text.trim() === "" ? NaN : Number(text);
   const ok = Number.isFinite(n) && n >= 10 && n <= 2000;
   const c = view?.capability;
   return (
@@ -172,14 +175,24 @@ export function StablingPlanner({ tracks: all, consists, busy, results, onCheck 
   const hidden = all.length - tracks.length;
   const rows = (s: number) => plan[s] ?? [];
   const setRows = (s: number, r: Row[]) => setPlan((p) => ({ ...p, [s]: r }));
+  const orderNum = (s: string) => (s.trim() === "" ? NaN : Number(s));
+  const orderOk = (s: string) => {
+    const n = orderNum(s);
+    return Number.isInteger(n) && n >= 0;
+  };
+  const resolveConsist = (name: string) => consists.find((x) => x.name === name) ?? consists[0];
   const input: StablingInput = {
     tracks: tracks
       .filter((t) => rows(t.segment).length > 0)
       .map((t) => ({
         segment: t.segment,
         consists: rows(t.segment).map((r) => {
-          const c = consists.find((x) => x.name === r.consist);
-          return { name: r.consist, length_m: c?.length_m ?? 0, depart_order: Number(r.order) };
+          const c = resolveConsist(r.consist);
+          return {
+            name: c?.name ?? r.consist,
+            length_m: c?.length_m ?? 0,
+            depart_order: orderNum(r.order),
+          };
         }),
       })),
   };
@@ -216,7 +229,7 @@ export function StablingPlanner({ tracks: all, consists, busy, results, onCheck 
               <div className="kr-row" key={i}>
                 <select
                   aria-label={`${t.number || t.segment} の ${i + 1} 番目の編成`}
-                  value={r.consist}
+                  value={resolveConsist(r.consist)?.name ?? ""}
                   onChange={(e) =>
                     setRows(
                       t.segment,
@@ -236,6 +249,7 @@ export function StablingPlanner({ tracks: all, consists, busy, results, onCheck 
                   className="kr-num"
                   aria-label={`${t.number || t.segment} の ${i + 1} 番目の出庫順`}
                   inputMode="numeric"
+                  aria-invalid={!orderOk(r.order)}
                   value={r.order}
                   onChange={(e) =>
                     setRows(

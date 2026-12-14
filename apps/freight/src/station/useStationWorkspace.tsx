@@ -61,6 +61,10 @@ export function useStationWorkspace(
       setEditArea(false);
       setName("");
       setKind("freight");
+      setCapLen(200);
+      setCap(null);
+      setConsists([]);
+      setStabling(null);
       return;
     }
     if (!active) return;

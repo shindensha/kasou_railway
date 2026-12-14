@@ -141,13 +141,17 @@ describe("留置計画（T-213）", () => {
         },
       ],
     });
-    // 出庫順が数でなければ調べられない
+    // 出庫順が数でない・空のときは調べられない
     fireEvent.change(screen.getByLabelText("留置1 の 2 番目の出庫順"), { target: { value: "x" } });
     expect(check.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("留置1 の 2 番目の出庫順"), { target: { value: "" } });
+    expect(check.disabled).toBe(true);
+    // 選択していた編成名が消えても残っている編成で再計算できる
+    fireEvent.change(screen.getByLabelText("留置1 の 2 番目の出庫順"), { target: { value: "1" } });
     rerender(
       <StablingPlanner
         tracks={view.yard.stabling}
-        consists={consists}
+        consists={[{ name: "見本C", length_m: 150 }]}
         busy={false}
         results={[
           {
@@ -163,6 +167,7 @@ describe("留置計画（T-213）", () => {
         onCheck={onCheck}
       />,
     );
+    expect(check.disabled).toBe(false);
     expect(screen.getByRole("list", { name: "留置計画の結果" }).textContent).toContain(
       "留置1：収容超過",
     );

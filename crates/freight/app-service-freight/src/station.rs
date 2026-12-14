@@ -232,20 +232,23 @@ pub fn save_station(net: &mut Network, i: &StationInput) -> ApiResult<(String, i
     if !issues.is_empty() {
         return Err(err(401, issues.join("。")));
     }
-    let (label, id) = match i.id {
+    let (label, id, area_changed) = match i.id {
         None => (
             format!("駅「{}」の作成（{}）", st.name, kind.label_ja()),
             net.stations.keys().next_back().copied().unwrap_or(0) + 1,
+            true,
         ),
         Some(id) => {
-            if !net.stations.contains_key(&id) {
+            let Some(prev) = net.stations.get(&id) else {
                 return Err(not_found("駅", id));
-            }
-            (format!("駅「{}」の変更", st.name), id)
+            };
+            (format!("駅「{}」の変更", st.name), id, prev.area != st.area)
         }
     };
     net.stations.insert(id, st.clone());
-    split_at_boundary(net, &st);
+    if area_changed {
+        split_at_boundary(net, &st);
+    }
     Ok((label, id))
 }
 
