@@ -61,6 +61,18 @@ export interface MapViewProps {
   candidates?: ReturnType<typeof candidatesGeoJson>;
   /** 駅エリアの多角形（T-201） */
   areas?: AreasGeoJson;
+  /** 信号機・軌道回路の継目（T-207・T-208） */
+  signals?: SignalsGeoJson;
+}
+
+/** 信号機（kind：home・starting・block・shunt…、selected）と継目（kind：joint）の点 */
+export interface SignalsGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { id: number; kind: string; selected: boolean; name: string };
+    geometry: { type: "Point"; coordinates: [number, number] };
+  }[];
 }
 
 /** 駅エリアの多角形（selected：選んだ駅、draft：描いている途中） */
@@ -153,6 +165,46 @@ function addOverlayLayers(m: MlMap) {
     paint: {
       "line-color": ["get", "color"],
       "line-width": ["case", ["get", "selected"], 6, ["get", "parallel"], 2, 3],
+    },
+  });
+  // 信号機・継目（T-207・T-208。線路網の上、分岐器の印の下に描く）
+  m.addSource("sig", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "sig-joint",
+    type: "circle",
+    source: "sig",
+    minzoom: 12,
+    filter: ["==", ["get", "kind"], "joint"],
+    paint: {
+      "circle-radius": 2.5,
+      "circle-color": "#ffffff",
+      "circle-stroke-color": "#555",
+      "circle-stroke-width": 1,
+    },
+  });
+  m.addLayer({
+    id: "sig-signal",
+    type: "circle",
+    source: "sig",
+    minzoom: 10,
+    filter: ["!=", ["get", "kind"], "joint"],
+    paint: {
+      "circle-radius": ["case", ["get", "selected"], 7, 4.5],
+      "circle-color": [
+        "match",
+        ["get", "kind"],
+        "home",
+        "#c0392b",
+        "starting",
+        "#27ae60",
+        "block",
+        "#2471a3",
+        "shunt",
+        "#7f8c8d",
+        "#8e44ad",
+      ],
+      "circle-stroke-color": ["case", ["get", "selected"], "#e67e22", "#ffffff"],
+      "circle-stroke-width": ["case", ["get", "selected"], 3, 1.5],
     },
   });
   m.addSource("net-nodes", { type: "geojson", data: empty });
@@ -250,6 +302,7 @@ export function MapView({
   onIpDrag,
   nodes,
   areas,
+  signals,
 }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
@@ -368,6 +421,10 @@ export function MapView({
       : undefined;
     src?.setData(areas ?? { type: "FeatureCollection", features: [] });
   }, [ready, areas]);
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("sig") as GeoJSONSource | undefined) : undefined;
+    src?.setData(signals ?? { type: "FeatureCollection", features: [] });
+  }, [ready, signals]);
 
   // IP の印（ドラッグで動かす）。数が変わったら作り直し、それ以外は位置だけ合わせる
   useEffect(() => {

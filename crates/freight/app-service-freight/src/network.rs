@@ -55,6 +55,10 @@ pub struct Network {
     pub roles: BTreeMap<SegmentId, rail_station::TrackRole>,
     /// ホームの面（T-202）
     pub platforms: BTreeMap<i64, rail_station::PlatformFace>,
+    /// 軌道回路の継目（T-207。軌道回路は継目で線路を区切って求める）
+    pub joints: BTreeMap<i64, rail_interlock::Joint>,
+    /// 信号機（T-208）
+    pub signals: BTreeMap<i64, rail_interlock::Signal>,
 }
 
 pub(crate) fn db(e: rusqlite::Error) -> ApiError {

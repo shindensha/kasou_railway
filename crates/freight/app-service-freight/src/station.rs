@@ -96,7 +96,7 @@ fn class_from(s: &str) -> Option<TrackClass> {
 }
 
 /// 線路の折れ線（経度緯度、約 5 m 間隔）。
-fn seg_polyline(net: &Network, s: SegmentId) -> ApiResult<Vec<LonLat>> {
+pub(crate) fn seg_polyline(net: &Network, s: SegmentId) -> ApiResult<Vec<LonLat>> {
     Ok(solve_ips(&net.ips_of(s)?)?.polyline(5.0))
 }
 

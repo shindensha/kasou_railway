@@ -1,18 +1,89 @@
 // 配線図（模式図、T-201）：駅の線路を、駅の軸に沿った距離（横）と線間の段（縦）で描く。
 // 線路網と同じ線路を表示するだけで、独自の線路は持たない（STN-016）。
 // 設計の Konva の代わりに SVG で描く（画面のテストと E2E で要素を直接扱えるため）。
-// trace: T-201, T-202, T-203
-import type { PlatformView, StationDetail } from "../ipc";
+// 信号機・軌道回路の継目（T-207・T-208）も、線路の a 端からの距離を同じ比例で横位置に直して描く。
+// trace: T-201, T-202, T-203, T-207, T-208
+import type { MouseEvent } from "react";
+import type { PlatformView, SchematicSeg, SignallingView, StationDetail } from "../ipc";
 import { trackName } from "./labels";
+import { SIGNAL_COLOR } from "./SignalPanel";
 
 export type Pick =
-  { kind: "track"; id: number } | { kind: "switch"; id: number } | { kind: "platform"; id: number };
+  | { kind: "track"; id: number }
+  | { kind: "switch"; id: number }
+  | { kind: "platform"; id: number }
+  | { kind: "signal"; id: number }
+  | { kind: "joint"; id: number };
 
 type Props = {
   detail: StationDetail;
   selected: Pick | null;
   onSelect: (p: Pick | null) => void;
+  /** 信号設備（あれば継目・信号機を描く） */
+  signalling?: SignallingView | null;
+  /** 軌道回路を色分けする */
+  showTvd?: boolean;
+  /** 渡すと、線路をクリックしたときに選ぶ代わりに、その位置に継目を足す */
+  onAddJoint?: (segment: number, atM: number) => void;
 };
+
+/** 軌道回路の色（番号で回す） */
+const TVD_COLORS = [
+  "#e74c3c",
+  "#3498db",
+  "#2ecc71",
+  "#f39c12",
+  "#9b59b6",
+  "#1abc9c",
+  "#d35400",
+  "#34495e",
+];
+
+/** 折れ線（配線図の座標）の横位置 x での段（間は直線で補う） */
+export function laneAt(points: [number, number][], x: number): number {
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [x0, l0] = points[i]!;
+    const [x1, l1] = points[i + 1]!;
+    if (x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && x1 !== x0) {
+      return l0 + ((l1 - l0) * (x - x0)) / (x1 - x0);
+    }
+  }
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return 0;
+  return Math.abs(x - first[0]) <= Math.abs(x - last[0]) ? first[1] : last[1];
+}
+
+/** 線路の a 端からの距離 → 配線図の横位置（線路の両端の間で比例。ホームと同じ） */
+export function xOnSeg(seg: SchematicSeg, lengthM: number, atM: number): number {
+  const x0 = seg.points[0]?.[0] ?? 0;
+  const x1 = seg.points[seg.points.length - 1]?.[0] ?? x0;
+  return x0 + ((x1 - x0) * atM) / Math.max(lengthM, 1);
+}
+
+/** 配線図の横位置 → 線路の a 端からの距離（線路の中に収める） */
+export function atOnSeg(seg: SchematicSeg, lengthM: number, x: number): number {
+  const x0 = seg.points[0]?.[0] ?? 0;
+  const x1 = seg.points[seg.points.length - 1]?.[0] ?? x0;
+  if (x1 === x0) return 0;
+  const t = (x - x0) / (x1 - x0);
+  return Math.min(Math.max(t, 0), 1) * lengthM;
+}
+
+/** 折れ線のうち横位置 xa〜xb の部分 */
+function clip(points: [number, number][], xa: number, xb: number): [number, number][] {
+  const lo = Math.min(xa, xb);
+  const hi = Math.max(xa, xb);
+  const inner = points.filter(([x]) => x > lo && x < hi);
+  const fwd = (points[points.length - 1]?.[0] ?? 0) >= (points[0]?.[0] ?? 0);
+  const body = [
+    [lo, laneAt(points, lo)] as [number, number],
+    ...inner,
+    [hi, laneAt(points, hi)] as [number, number],
+  ];
+  body.sort((a, b) => (fwd ? a[0] - b[0] : b[0] - a[0]));
+  return body;
+}
 
 const W = 1000;
 const LANE_PX = 44;
@@ -41,7 +112,7 @@ function bodyLane(points: [number, number][]): number {
   return best;
 }
 
-export function Schematic({ detail, selected, onSelect }: Props) {
+export function Schematic({ detail, selected, onSelect, signalling, showTvd, onAddJoint }: Props) {
   const L = detail.layout;
   const span = Math.max(L.x_max - L.x_min, 1);
   const lanes = L.lane_max - L.lane_min;
@@ -51,6 +122,29 @@ export function Schematic({ detail, selected, onSelect }: Props) {
   const isSel = (k: Pick["kind"], id: number) => selected?.kind === k && selected.id === id;
   const trackById = new Map(detail.tracks.map((t) => [t.id, t]));
   const segById = new Map(L.segs.map((s) => [s.id, s]));
+  const unsx = (px: number) => L.x_min + ((px - PAD_X) * span) / (W - 2 * PAD_X);
+  /** 線路の上の点（画面座標）と、a→b が画面の右向きか */
+  const posOn = (segment: number, atM: number): { x: number; y: number; right: boolean } | null => {
+    const seg = segById.get(segment);
+    const t = trackById.get(segment);
+    if (!seg || !t || seg.points.length < 2) return null;
+    const x = xOnSeg(seg, t.length_m, atM);
+    const x0 = seg.points[0]![0];
+    const x1 = seg.points[seg.points.length - 1]![0];
+    return { x: sx(x), y: sy(laneAt(seg.points, x)), right: x1 >= x0 };
+  };
+  /** クリックした位置（画面の横位置）。SVG の座標変換が使えなければ clientX をそのまま使う */
+  const clickX = (e: MouseEvent<SVGElement>) => {
+    const svg = e.currentTarget.ownerSVGElement;
+    const ctm = svg?.getScreenCTM?.();
+    if (svg && ctm && typeof svg.createSVGPoint === "function") {
+      const p = svg.createSVGPoint();
+      p.x = e.clientX;
+      p.y = e.clientY;
+      return p.matrixTransform(ctm.inverse()).x;
+    }
+    return e.clientX;
+  };
 
   /** ホームの位置：線路の a 端からの距離を、配線図の横位置に直す（線路の両端の間で比例） */
   const platformRect = (p: PlatformView) => {
@@ -122,6 +216,34 @@ export function Schematic({ detail, selected, onSelect }: Props) {
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+            {showTvd && signalling && t
+              ? signalling.tvds.flatMap((tv) =>
+                  tv.pieces
+                    .filter((p) => p.segment === s.id)
+                    .map((p, k) => (
+                      <polyline
+                        key={`tvd${tv.index}-${k}`}
+                        className="kr-sch-tvd"
+                        data-testid={`tvd-${tv.index}`}
+                        points={clip(
+                          s.points,
+                          xOnSeg(s, t.length_m, p.from_m),
+                          xOnSeg(s, t.length_m, p.to_m),
+                        )
+                          .map(([x, l]) => `${sx(x)},${sy(l)}`)
+                          .join(" ")}
+                        fill="none"
+                        stroke={TVD_COLORS[tv.index % TVD_COLORS.length]}
+                        strokeWidth={7}
+                        strokeOpacity={0.45}
+                      >
+                        <title>
+                          軌道回路 {tv.name}（{Math.round(tv.length_m)} m）
+                        </title>
+                      </polyline>
+                    )),
+                )
+              : null}
             {/* クリックしやすい太い透明の線 */}
             <polyline
               points={pts}
@@ -132,7 +254,11 @@ export function Schematic({ detail, selected, onSelect }: Props) {
               style={{ cursor: "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
-                onSelect({ kind: "track", id: s.id });
+                if (onAddJoint && t) {
+                  onAddJoint(s.id, atOnSeg(s, t.length_m, unsx(clickX(e))));
+                } else {
+                  onSelect({ kind: "track", id: s.id });
+                }
               }}
             >
               <title>{t ? `${trackName(t)}（${Math.round(t.length_m)} m）` : `線路 ${s.id}`}</title>
@@ -171,6 +297,74 @@ export function Schematic({ detail, selected, onSelect }: Props) {
           </g>
         );
       })}
+      {signalling
+        ? signalling.joints.map((j) => {
+            const p = posOn(j.segment, j.at_m);
+            if (!p) return null;
+            const sel = isSel("joint", j.id);
+            return (
+              <line
+                key={`j${j.id}`}
+                data-testid={`joint-${j.id}`}
+                className={`kr-sch-joint${sel ? " is-selected" : ""}`}
+                x1={p.x}
+                x2={p.x}
+                y1={p.y - 8}
+                y2={p.y + 8}
+                strokeWidth={sel ? 4 : 2}
+                style={{ cursor: "pointer" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect({ kind: "joint", id: j.id });
+                }}
+              >
+                <title>
+                  継目（線路 {j.segment} の {Math.round(j.at_m)} m）
+                </title>
+              </line>
+            );
+          })
+        : null}
+      {signalling
+        ? signalling.signals.map((g) => {
+            const p = posOn(g.segment, g.at_m);
+            if (!p) return null;
+            // 列車の進む向き（画面の右なら +1）。信号機は進む向きの左（画面では右向きなら上）に描く
+            const dx = (g.dir === "ab") === p.right ? 1 : -1;
+            const y = p.y - dx * 14;
+            const sel = isSel("signal", g.id);
+            const r = sel ? 7 : 5;
+            return (
+              <g
+                key={`g${g.id}`}
+                data-testid={`signal-${g.id}`}
+                className={`kr-sch-signal${sel ? " is-selected" : ""}`}
+                style={{ cursor: "pointer" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect({ kind: "signal", id: g.id });
+                }}
+              >
+                <line x1={p.x} x2={p.x} y1={p.y} y2={y} stroke="#555" strokeWidth={1} />
+                <circle
+                  cx={p.x}
+                  cy={y}
+                  r={r}
+                  fill={SIGNAL_COLOR[g.kind] ?? "#555"}
+                  stroke={sel ? "#e67e22" : "#fff"}
+                  strokeWidth={sel ? 3 : 1.5}
+                />
+                <polygon
+                  points={`${p.x + dx * (r + 2)},${y - 4} ${p.x + dx * (r + 8)},${y} ${p.x + dx * (r + 2)},${y + 4}`}
+                  fill="#555"
+                />
+                <title>
+                  {g.name}（{g.kind_label}・{g.aspects}現示）
+                </title>
+              </g>
+            );
+          })
+        : null}
     </svg>
   );
 }

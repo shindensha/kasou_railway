@@ -1,0 +1,18 @@
+[package]
+name = "rail-interlock"
+description = "共有コア：軌道回路（TVD）・信号機・現示・閉塞・連動（04章 §4〜8）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-track.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+rail-core.workspace = true
+
+[lints]
+workspace = true

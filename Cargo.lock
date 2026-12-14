@@ -105,6 +105,7 @@ dependencies = [
  "freight-world",
  "rail-core",
  "rail-geo",
+ "rail-interlock",
  "rail-net",
  "rail-runcalc",
  "rail-station",
@@ -3193,6 +3194,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rail-interlock"
+version = "0.1.0"
+dependencies = [
+ "rail-core",
+ "rail-track",
+ "serde",
 ]
 
 [[package]]

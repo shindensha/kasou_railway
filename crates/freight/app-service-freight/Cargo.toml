@@ -15,6 +15,7 @@ rail-geo.workspace = true
 rail-track.workspace = true
 rail-runcalc.workspace = true
 rail-station.workspace = true
+rail-interlock.workspace = true
 rail-terrain.workspace = true
 freight-world.workspace = true
 serde.workspace = true

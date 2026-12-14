@@ -262,6 +262,18 @@ pub fn split_with_geometry(
     if let Some(r) = net.roles.get(&s).cloned() {
         net.roles.insert(rest, r);
     }
+    // 継目・信号機：分けた点より先にあるものは後ろの線路へ
+    for loc in net
+        .joints
+        .values_mut()
+        .map(|j| &mut j.loc)
+        .chain(net.signals.values_mut().map(|x| &mut x.loc))
+    {
+        if loc.seg == s && loc.at_m > o + 1e-6 {
+            loc.seg = rest;
+            loc.at_m -= o;
+        }
+    }
     let (l1, l2) = (solve_ips(&first)?.total_len, solve_ips(&second)?.total_len);
     net.graph.set_length(s, l1).map_err(track_err)?;
     net.graph.set_length(rest, l2).map_err(track_err)?;
@@ -994,6 +1006,8 @@ pub fn delete(net: &mut Network, s: SegmentId) -> ApiResult<String> {
         net.speeds.remove(x);
         net.roles.remove(x);
         net.platforms.retain(|_, f| f.segment != *x);
+        net.joints.retain(|_, j| j.loc.seg != *x);
+        net.signals.retain(|_, g| g.loc.seg != *x);
     }
     net.graph.remove_segments(&group).map_err(track_err)?;
     for n in touched {
