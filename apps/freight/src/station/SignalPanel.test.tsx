@@ -205,6 +205,23 @@ describe("信号・軌道回路のパネル（T-207・T-208）", () => {
     expect(onGenerate).toHaveBeenCalledWith("3");
     fireEvent.click(screen.getByLabelText("軌道回路を色分け"));
     expect(onShowTvd).toHaveBeenCalledWith(true);
+    // 手動で消した印だけが残っているときも「すべて消す」が押せる
+    cleanup();
+    const removedOnly: SignallingView = { joints: [], signals: [], tvds: [], issues: [], removed: 2 };
+    render(
+      <SignallingPanel
+        view={removedOnly}
+        busy={false}
+        showTvd={false}
+        onShowTvd={() => undefined}
+        addingJoint={false}
+        onAddingJoint={() => undefined}
+        onGenerate={() => undefined}
+        onClear={() => undefined}
+        onPickIssue={() => undefined}
+      />,
+    );
+    expect((screen.getByText("すべて消す") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("検査の結果を出し、押すと関係する信号機を選ぶ", () => {
@@ -268,6 +285,9 @@ describe("信号・軌道回路のパネル（T-207・T-208）", () => {
     expect(screen.getByText(/位置は 0〜800 m/)).toBeTruthy();
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("信号機の位置"), { target: { value: "700" } });
+    fireEvent.change(screen.getByLabelText("信号機の名前"), { target: { value: "あ".repeat(31) } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("信号機の名前"), { target: { value: "見本駅 出発1" } });
     fireEvent.change(screen.getByLabelText("信号機の種別"), { target: { value: "shunt" } });
     fireEvent.click(save);
     expect(onSave).toHaveBeenCalledWith({

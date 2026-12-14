@@ -280,14 +280,14 @@ export function useStationWorkspace(
     ) : null;
 
   const inspector = (() => {
-    if (!detail || !pick) return null;
+    if (!pick) return null;
     if (pick.kind === "signal") {
       const g = sigView?.signals.find((x) => x.id === pick.id);
       if (!g) return null;
       return (
         <SignalInspector
           s={g}
-          segLength={detail.tracks.find((t) => t.id === g.segment)?.length_m ?? null}
+          segLength={detail?.tracks.find((t) => t.id === g.segment)?.length_m ?? null}
           busy={busy}
           onSave={(u) => void op(() => api.signalUpdate(u), "信号機を保存しました")}
           onDelete={() =>
@@ -304,7 +304,7 @@ export function useStationWorkspace(
       if (!j) return null;
       const tv = sigView?.tvds.find((t) =>
         t.pieces.some(
-          (p) => p.segment === j.segment && p.from_m < j.at_m && p.to_m >= j.at_m - 0.5,
+          (p) => p.segment === j.segment && p.from_m <= j.at_m + 1e-6 && j.at_m <= p.to_m + 1e-6,
         ),
       );
       return (
@@ -321,6 +321,7 @@ export function useStationWorkspace(
         />
       );
     }
+    if (!detail) return null;
     if (pick.kind === "track") {
       const t = detail.tracks.find((x) => x.id === pick.id);
       if (!t) return null;

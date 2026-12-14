@@ -188,8 +188,12 @@ pub fn generate_into(net: &mut Network, input: &GenerateInput) -> ApiResult<(Str
     }
     // 名前：駅の信号は「駅名 場内1」のように駅ごとに、閉塞信号は線路網全体で通し番号
     let mut counters: BTreeMap<(Option<i64>, SignalKind), usize> = BTreeMap::new();
-    for s in net.signals.values() {
-        let st = station_of.get(&s.loc.seg).copied();
+    for s in net.signals.values().filter(|s| s.origin.is_live()) {
+        let st = if s.kind == SignalKind::Block {
+            None
+        } else {
+            station_of.get(&s.loc.seg).copied()
+        };
         *counters.entry((st, s.kind)).or_default() += 1;
     }
     let first_s = crate::netmodel::next_key(&net.signals);
@@ -316,7 +320,11 @@ pub fn add_signal(net: &mut Network, i: &AddSignalInput) -> ApiResult<(String, i
         _ => format!(
             "{}{}",
             kind.label_ja(),
-            net.signals.values().filter(|s| s.kind == kind).count() + 1
+            net.signals
+                .values()
+                .filter(|s| s.origin.is_live() && s.kind == kind)
+                .count()
+                + 1
         ),
     };
     if name.chars().count() > 30 {
@@ -338,6 +346,10 @@ pub fn add_signal(net: &mut Network, i: &AddSignalInput) -> ApiResult<(String, i
             },
         );
     }
+    // 同じ位置・同じ向きの「消した印」があれば置き換える
+    net.signals.retain(|_, s| {
+        s.origin.is_live() || s.dir != dir || s.loc.seg != loc.seg || (s.loc.at_m - loc.at_m).abs() > 1.0
+    });
     let id = crate::netmodel::next_key(&net.signals);
     let label = format!("信号機の追加（{name}）");
     net.signals.insert(
@@ -408,6 +420,8 @@ pub fn update_signal(net: &mut Network, u: &UpdateSignalInput) -> ApiResult<(Str
             .values()
             .any(|j| j.origin.is_live() && j.loc.seg == s.loc.seg && (j.loc.at_m - s.loc.at_m).abs() <= 1.0)
     {
+        net.joints
+            .retain(|_, j| !(j.loc.seg == s.loc.seg && (j.loc.at_m - s.loc.at_m).abs() <= 1.0));
         let jid = crate::netmodel::next_key(&net.joints);
         net.joints.insert(
             jid,
@@ -417,6 +431,13 @@ pub fn update_signal(net: &mut Network, u: &UpdateSignalInput) -> ApiResult<(Str
             },
         );
     }
+    net.signals.retain(|k, x| {
+        *k == u.id
+            || x.origin.is_live()
+            || x.dir != s.dir
+            || x.loc.seg != s.loc.seg
+            || (x.loc.at_m - s.loc.at_m).abs() > 1.0
+    });
     let label = format!("信号機の変更（{}）", s.name);
     net.signals.insert(u.id, s);
     Ok((label, ()))
@@ -970,6 +991,24 @@ mod tests {
         remove_signal(&mut n, auto_s).unwrap();
         assert_eq!(n.signals[&auto_s].origin, Origin::Removed);
         assert!(!view(&n).signals.iter().any(|s| s.id == auto_s));
+        // 自動信号を消した同じ位置・向きに手動で置き直すと、消した印は置き換わる
+        let removed_loc = n.signals[&auto_s].loc;
+        let removed_dir = n.signals[&auto_s].dir;
+        let removed_before = view(&n).removed;
+        let (_, replaced_id) = add_signal(
+            &mut n,
+            &AddSignalInput {
+                segment: removed_loc.seg.raw(),
+                at_m: removed_loc.at_m,
+                dir: dir_code(removed_dir).into(),
+                kind: "block".into(),
+                aspects: None,
+                name: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(view(&n).removed, removed_before - 1);
+        remove_signal(&mut n, replaced_id).unwrap();
         // 入力の誤り
         let bad = AddSignalInput {
             segment: blk.loc.seg.raw(),

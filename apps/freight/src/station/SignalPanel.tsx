@@ -128,7 +128,11 @@ export function SignallingPanel({
         </button>
         <button
           type="button"
-          disabled={busy || !view || (view.signals.length === 0 && view.joints.length === 0)}
+          disabled={
+            busy ||
+            !view ||
+            (view.signals.length === 0 && view.joints.length === 0 && view.removed === 0)
+          }
           onClick={onClear}
         >
           すべて消す
@@ -207,6 +211,8 @@ export function SignalInspector({ s, segLength, busy, onSave, onDelete }: Signal
     setDir(s.dir);
     setAt(String(Math.round(s.at_m * 10) / 10));
   }, [s]);
+  const nameLen = [...name.trim()].length;
+  const nameOk = nameLen >= 1 && nameLen <= 30;
   const atNum = Number(at);
   const atOk =
     at.trim() !== "" &&
@@ -228,7 +234,12 @@ export function SignalInspector({ s, segLength, busy, onSave, onDelete }: Signal
       <div className="kr-form">
         <label>
           名前
-          <input aria-label="信号機の名前" value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            aria-label="信号機の名前"
+            aria-invalid={!nameOk}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
         <label>
           種別
@@ -274,11 +285,13 @@ export function SignalInspector({ s, segLength, busy, onSave, onDelete }: Signal
           <input
             aria-label="信号機の位置"
             inputMode="decimal"
+            aria-invalid={!atOk}
             value={at}
             onChange={(e) => setAt(e.target.value)}
           />
         </label>
       </div>
+      {!nameOk ? <p className="kr-warn">名前は 1〜30 文字で入れてください。</p> : null}
       {!atOk ? (
         <p className="kr-warn">
           位置は 0〜{segLength !== null ? Math.round(segLength) : "線路の長さ"} m で入れてください。
@@ -290,7 +303,7 @@ export function SignalInspector({ s, segLength, busy, onSave, onDelete }: Signal
       <div className="kr-row">
         <button
           type="button"
-          disabled={busy || !changed || !atOk || name.trim() === ""}
+          disabled={busy || !changed || !atOk || !nameOk}
           onClick={() =>
             onSave({
               id: s.id,

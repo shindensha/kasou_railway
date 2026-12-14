@@ -251,7 +251,7 @@ export function Schematic({ detail, selected, onSelect, signalling, showTvd, onA
               stroke="transparent"
               strokeWidth={14}
               data-testid={`track-${s.id}`}
-              style={{ cursor: "pointer" }}
+              style={{ cursor: onAddJoint ? "crosshair" : "pointer" }}
               onClick={(e) => {
                 e.stopPropagation();
                 if (onAddJoint && t) {
