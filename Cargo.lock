@@ -3232,6 +3232,7 @@ dependencies = [
 name = "rail-station"
 version = "0.1.0"
 dependencies = [
+ "rail-core",
  "rail-geo",
  "rail-track",
  "serde",

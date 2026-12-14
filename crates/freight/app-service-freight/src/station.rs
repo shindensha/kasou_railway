@@ -13,6 +13,7 @@
 //! - E-STN-405 番線を足せない（範囲・間隔・番数）
 //! - E-STN-406 有効長が足りない（編成長＋停止余裕 > 有効長、T-202）
 //! - E-STN-407 経由・停車の指定が経路と合わない（[`crate::runpath`]）
+//! - E-STN-408 テンプレートを当てはめられない（駅の条件・長さ・位置、[`crate::template`]）
 //!
 //! trace: T-201, T-202, T-203, T-204, FT-003
 
@@ -163,6 +164,63 @@ pub struct StationInput {
     pub area: Vec<[f64; 2]>,
 }
 
+/// 駅エリアの境界と交わる線路を、交わる所で分ける（境界ノード、04章 §2.1）。
+/// 曲線部・ホームの途中・線路の端の近く（5 m 以内）など分けられない所は分けない。返り値は分けた数。
+pub fn split_at_boundary(net: &mut Network, st: &Station) -> usize {
+    let enu = area_enu(st);
+    let poly: Vec<(f64, f64)> = st
+        .area
+        .iter()
+        .map(|p| enu.to_local(LonLat::new(p.0, p.1)))
+        .collect();
+    let mut cuts: Vec<(SegmentId, f64)> = Vec::new();
+    let ids: Vec<SegmentId> = net.graph.segments().map(|s| s.id).collect();
+    for s in ids {
+        let Ok(ips) = net.ips_of(s) else { continue };
+        let Ok(h) = solve_ips(&ips) else { continue };
+        let len = h.total_len;
+        let inside = |x: f64| {
+            let (px, py, _) = h.pose_at(x);
+            rail_station::area::contains(&poly, enu.to_local(h.enu.to_lonlat(px, py)))
+        };
+        let n = len.ceil().max(1.0) as usize;
+        let mut prev = inside(0.0);
+        for k in 1..=n {
+            let x = (k as f64).min(len);
+            let cur = inside(x);
+            if cur != prev {
+                // 境界の位置を二分法で細かく求める
+                let (mut lo, mut hi) = ((x - 1.0).max(0.0), x);
+                for _ in 0..30 {
+                    let m = (lo + hi) / 2.0;
+                    if inside(m) == prev {
+                        lo = m;
+                    } else {
+                        hi = m;
+                    }
+                }
+                let o = (lo + hi) / 2.0;
+                if o > 5.0 && o < len - 5.0 {
+                    cuts.push((s, o));
+                }
+            }
+            prev = cur;
+        }
+    }
+    // 同じ線路では後ろから分ける（前の位置は元の線路のまま）
+    cuts.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    let mut done = 0;
+    for (s, o) in cuts {
+        let before = net.clone();
+        if crate::netedit::split_with_geometry(net, s, o).is_ok() {
+            done += 1;
+        } else {
+            *net = before;
+        }
+    }
+    done
+}
+
 pub fn save_station(net: &mut Network, i: &StationInput) -> ApiResult<(String, i64)> {
     let kind = StationKind::from_code(&i.kind).ok_or_else(|| err(401, "駅の種別が正しくありません"))?;
     let st = Station {
@@ -174,19 +232,23 @@ pub fn save_station(net: &mut Network, i: &StationInput) -> ApiResult<(String, i
     if !issues.is_empty() {
         return Err(err(401, issues.join("。")));
     }
-    let (label, id) = match i.id {
+    let (label, id, area_changed) = match i.id {
         None => (
             format!("駅「{}」の作成（{}）", st.name, kind.label_ja()),
             net.stations.keys().next_back().copied().unwrap_or(0) + 1,
+            true,
         ),
         Some(id) => {
-            if !net.stations.contains_key(&id) {
+            let Some(prev) = net.stations.get(&id) else {
                 return Err(not_found("駅", id));
-            }
-            (format!("駅「{}」の変更", st.name), id)
+            };
+            (format!("駅「{}」の変更", st.name), id, prev.area != st.area)
         }
     };
-    net.stations.insert(id, st);
+    net.stations.insert(id, st.clone());
+    if area_changed {
+        split_at_boundary(net, &st);
+    }
     Ok((label, id))
 }
 
@@ -586,6 +648,226 @@ pub fn add_track(net: &mut Network, i: &AddTrackInput) -> ApiResult<(String, i64
     Ok((label, new_s.raw()))
 }
 
+// ---- 配線能力（T-206）・車両基地（T-213） ----
+
+/// 貨車1両の換算長 [m]（仕訳線の収容両数の目安、F05 §4.1）
+pub const WAGON_LEN_M: f64 = 15.0;
+
+/// 駅の線路ごとの有効長（ホームがあればその最大、なければ既定値）。
+pub fn effective_map(net: &Network, segs: &[SegmentId]) -> std::collections::BTreeMap<SegmentId, f64> {
+    segs.iter()
+        .map(|s| {
+            let from_platform = net
+                .platforms
+                .values()
+                .filter(|f| f.segment == *s)
+                .map(|f| f.effective_len_m)
+                .reduce(f64::max);
+            (*s, from_platform.unwrap_or_else(|| default_effective(net, *s)))
+        })
+        .collect()
+}
+
+/// 駅の線路の端の節点が A 側（駅の軸の小さい側）か B 側か。
+fn node_sides(
+    net: &Network,
+    st: &Station,
+    segs: &[SegmentId],
+) -> ApiResult<std::collections::BTreeMap<NodeId, rail_station::End>> {
+    let enu = area_enu(st);
+    let mut inputs = Vec::new();
+    let mut nodes = std::collections::BTreeSet::new();
+    for s in segs {
+        let Some(seg) = net.graph.segment(*s) else {
+            continue;
+        };
+        nodes.insert(seg.a);
+        nodes.insert(seg.b);
+        inputs.push(SchematicInput {
+            id: s.raw(),
+            line: seg_polyline(net, *s)?
+                .into_iter()
+                .map(|p| enu.to_local(p))
+                .collect(),
+            main: seg.attrs.track_class == TrackClass::Main,
+        });
+    }
+    let pts: Vec<(i64, (f64, f64))> = nodes
+        .iter()
+        .filter_map(|n| Some((n.raw(), enu.to_local(net.graph.node(*n)?.pos))))
+        .collect();
+    let l = layout(&inputs, &pts, TRACK_SPACING_M);
+    let (lo, hi) = l
+        .switches
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |a, w| {
+            (a.0.min(w.x), a.1.max(w.x))
+        });
+    let mid = (lo + hi) / 2.0;
+    Ok(l.switches
+        .iter()
+        .map(|w| {
+            (
+                NodeId::new(w.id),
+                if w.x < mid {
+                    rail_station::End::A
+                } else {
+                    rail_station::End::B
+                },
+            )
+        })
+        .collect())
+}
+
+/// 留置線の表示。
+#[derive(Debug, Clone, Serialize)]
+pub struct StablingTrackView {
+    pub segment: i64,
+    pub number: String,
+    pub effective_len_m: f64,
+    /// 判定に使った列車長での収容本数
+    pub capacity: u32,
+    /// one_end（片側が車止め）・both_ends
+    pub access: rail_station::depot::Access,
+}
+
+/// 操車場・車両基地の集計（F05 §4.1、04章 §10）。
+#[derive(Debug, Clone, Serialize)]
+pub struct YardSummary {
+    pub arrival_departure: usize,
+    pub classification: usize,
+    /// 仕訳線の収容両数（有効長 ÷ 貨車1両の換算長 15 m の和）
+    pub classification_cars: u32,
+    pub stabling: Vec<StablingTrackView>,
+}
+
+/// 配線能力の表示。
+#[derive(Debug, Clone, Serialize)]
+pub struct CapabilityView {
+    pub capability: rail_station::Capability,
+    pub yard: YardSummary,
+}
+
+fn access_of(net: &Network, s: SegmentId) -> rail_station::depot::Access {
+    let buf = |n: NodeId| matches!(net.graph.node(n).map(|x| &x.kind), Some(NodeKind::BufferStop));
+    match net.graph.segment(s) {
+        Some(seg) if buf(seg.a) || buf(seg.b) => rail_station::depot::Access::OneEnd,
+        _ => rail_station::depot::Access::BothEnds,
+    }
+}
+
+/// 駅の配線能力（長さ `train_len_m` の列車で判定、T-206）と、操車場・車両基地の集計（T-213）。
+pub fn capability(net: &Network, id: i64, train_len_m: f64) -> ApiResult<CapabilityView> {
+    if !(train_len_m.is_finite() && (10.0..=2000.0).contains(&train_len_m)) {
+        return Err(err(402, "列車長は 10〜2000 m で指定してください"));
+    }
+    let st = net.stations.get(&id).ok_or_else(|| not_found("駅", id))?;
+    let segs = station_segments(net, st);
+    let inside: std::collections::BTreeSet<SegmentId> = segs.iter().copied().collect();
+    let eff = effective_map(net, &segs);
+    let sides = node_sides(net, st, &segs)?;
+    let side_of = |n: NodeId| sides.get(&n).copied().unwrap_or(rail_station::End::A);
+    let speed = |n: NodeId| switch_info(net, n).map_or(f64::INFINITY, |i| i.speed_kmh());
+    let cap = rail_station::CapInput {
+        graph: &net.graph,
+        inside: &inside,
+        effective: &eff,
+        side_of: &side_of,
+        switch_speed: &speed,
+    }
+    .evaluate(train_len_m);
+    let has = |s: &SegmentId, u: TrackUse| net.roles.get(s).is_some_and(|r| r.uses.contains(&u));
+    // 番線は子の分岐器で区間に分かれるので、本数は番線名ごとに数える（名前がなければ区間ごと）
+    let count = |u: TrackUse| {
+        let mut names = std::collections::BTreeSet::new();
+        for s in segs.iter().filter(|s| has(s, u)) {
+            let n = net.roles.get(s).map(|r| r.number.clone()).unwrap_or_default();
+            names.insert(if n.is_empty() { format!("#{}", s.raw()) } else { n });
+        }
+        names.len()
+    };
+    let mut yard = YardSummary {
+        arrival_departure: count(TrackUse::ArrivalDeparture),
+        classification: count(TrackUse::Classification),
+        classification_cars: 0,
+        stabling: vec![],
+    };
+    for s in &segs {
+        let e = eff.get(s).copied().unwrap_or(0.0);
+        if has(s, TrackUse::Classification) {
+            yard.classification_cars += (e / WAGON_LEN_M).floor().max(0.0) as u32;
+        }
+        let depot = net
+            .graph
+            .segment(*s)
+            .is_some_and(|x| x.attrs.track_class == TrackClass::Depot);
+        // 分岐器の間の短い区間（有効長 20 m 未満）は留置に使えないので出さない
+        if (has(s, TrackUse::Stabling) || (depot && !has(s, TrackUse::DepotAccess))) && e >= 20.0 {
+            yard.stabling.push(StablingTrackView {
+                segment: s.raw(),
+                number: net.roles.get(s).map(|r| r.number.clone()).unwrap_or_default(),
+                effective_len_m: e,
+                capacity: rail_station::depot::capacity(e, train_len_m),
+                access: access_of(net, *s),
+            });
+        }
+    }
+    Ok(CapabilityView {
+        capability: cap,
+        yard,
+    })
+}
+
+/// 留置計画の入力：留置線ごとに、奥（車止め側、両端が開いていれば a 端側）から手前の順の編成。
+#[derive(Debug, Clone, Deserialize)]
+pub struct StablingInput {
+    pub tracks: Vec<StablingTrackInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StablingTrackInput {
+    pub segment: i64,
+    pub consists: Vec<rail_station::depot::Stabled>,
+}
+
+/// 留置計画の検査結果（線路ごと）。
+#[derive(Debug, Clone, Serialize)]
+pub struct StablingResult {
+    pub segment: i64,
+    pub number: String,
+    pub effective_len_m: f64,
+    pub used_m: f64,
+    pub issues: Vec<String>,
+}
+
+/// 留置計画を調べる（収容超過・出庫の順の矛盾、STN-015）。
+pub fn check_stabling(net: &Network, i: &StablingInput) -> ApiResult<Vec<StablingResult>> {
+    let mut out = Vec::new();
+    for t in &i.tracks {
+        let s = SegmentId::new(t.segment);
+        if net.graph.segment(s).is_none() {
+            return Err(not_found("線路", t.segment));
+        }
+        if t.consists
+            .iter()
+            .any(|c| !(c.length_m.is_finite() && c.length_m > 0.0))
+        {
+            return Err(err(402, "編成の長さが正しくありません"));
+        }
+        let e = effective_map(net, &[s]).get(&s).copied().unwrap_or(0.0);
+        let issues = rail_station::depot::check_track(e, access_of(net, s), &t.consists);
+        out.push(StablingResult {
+            segment: t.segment,
+            number: net.roles.get(&s).map(|r| r.number.clone()).unwrap_or_default(),
+            effective_len_m: e,
+            used_m: t.consists.iter().map(|c| c.length_m).sum::<f64>()
+                + rail_station::depot::COUPLING_GAP_M * t.consists.len().saturating_sub(1) as f64,
+            issues: issues.iter().map(ToString::to_string).collect(),
+        });
+    }
+    Ok(out)
+}
+
 // ---- 画面に返す形 ----
 
 #[derive(Debug, Clone, Serialize)]
@@ -839,7 +1121,14 @@ mod tests {
             },
         )
         .unwrap();
-        (n, id, SegmentId::new(r.segments[0]))
+        // 境界で分かれた、駅の中の本線（500〜1500 m）
+        let _ = r;
+        let main = station_segments(&n, &n.stations[&id])
+            .into_iter()
+            .find(|s| n.graph.segment(*s).unwrap().attrs.track_class == TrackClass::Main)
+            .unwrap();
+        assert!((n.graph.segment(main).unwrap().length_m - 1000.0).abs() < 0.1);
+        (n, id, main)
     }
 
     #[test]
@@ -850,8 +1139,8 @@ mod tests {
             &mut n,
             &AddTrackInput {
                 segment: main.raw(),
-                from_m: 700.0,
-                to_m: 1300.0,
+                from_m: 200.0,
+                to_m: 800.0,
                 side: "left".into(),
                 spacing_m: 4.0,
                 number: 10,
@@ -900,8 +1189,8 @@ mod tests {
             &mut n,
             &AddTrackInput {
                 segment: main.raw(),
-                from_m: 700.0,
-                to_m: 1200.0,
+                from_m: 200.0,
+                to_m: 700.0,
                 side: "right".into(),
                 spacing_m: 4.0,
                 number: 12,
@@ -1002,7 +1291,7 @@ mod tests {
                 to_m: 250.0,
                 side: "left".into(),
                 group: String::new(),
-                effective_len_m: Some(1200.0),
+                effective_len_m: Some(900.0),
             },
         )
         .unwrap();
@@ -1051,11 +1340,11 @@ mod tests {
             name: String::new(),
         };
         assert_eq!(
-            add_track(&mut n, &bad(700.0, 760.0, 10)).unwrap_err().code,
+            add_track(&mut n, &bad(200.0, 260.0, 10)).unwrap_err().code,
             "E-STN-405"
         );
         assert_eq!(
-            add_track(&mut n, &bad(700.0, 1300.0, 2)).unwrap_err().code,
+            add_track(&mut n, &bad(200.0, 800.0, 2)).unwrap_err().code,
             "E-STN-405"
         );
         assert_eq!(
@@ -1087,7 +1376,7 @@ mod tests {
             "E-STN-401"
         );
         // 保存と読み込み（共通スキーマ v5）
-        let (_, t) = add_track(&mut n, &bad(700.0, 1300.0, 16)).unwrap();
+        let (_, t) = add_track(&mut n, &bad(200.0, 800.0, 16)).unwrap();
         set_role(
             &mut n,
             &RoleInput {
@@ -1148,8 +1437,8 @@ mod tests {
             &mut n,
             &AddTrackInput {
                 segment: main.raw(),
-                from_m: 600.0,
-                to_m: 1400.0,
+                from_m: 100.0,
+                to_m: 900.0,
                 side: "left".into(),
                 spacing_m: 4.0,
                 number: 10,

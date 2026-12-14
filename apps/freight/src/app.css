@@ -496,3 +496,35 @@ input[type="text"] {
   padding: 6px;
   border-radius: 4px;
 }
+
+/* ---- 配線能力・留置計画（M3） ---- */
+.kr-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.kr-badges li {
+  border-radius: 10px;
+  padding: 1px 8px;
+  border: 1px solid var(--kr-line);
+}
+.kr-badges li.is-yes {
+  background: #d5f5e3;
+  border-color: #27ae60;
+}
+.kr-badges li.is-no {
+  background: #fadbd8;
+  border-color: #c0392b;
+}
+.kr-badges li.is-na {
+  background: #f2f3f4;
+  color: var(--kr-muted);
+}
+.kr-stabling {
+  border-top: 1px solid var(--kr-line);
+  padding: 4px 0;
+}

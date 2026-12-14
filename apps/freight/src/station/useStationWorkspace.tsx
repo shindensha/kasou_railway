@@ -1,10 +1,23 @@
 // 貨物駅モード（M3：T-201〜T-204・FT-003）。
 // 中央は「地図」（駅エリアを描く・直す）と「配線図」（番線・分岐器・ホームを選んで直す）を切り替える。
-// 右に駅の一覧・作成と、選んだものの属性。下ドックに駅の線路の一覧。
-// trace: T-201, T-202, T-203, T-204, FT-003
+// 右に駅の一覧・作成、テンプレート・配線能力・留置計画と、選んだものの属性。下ドックに駅の線路の一覧。
+// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
-import { api, type StationDetail, type StationView } from "../ipc";
+import {
+  api,
+  type CapabilityView,
+  type StablingResult,
+  type StationDetail,
+  type StationView,
+  type TemplateView,
+} from "../ipc";
+import {
+  CapabilityBadges,
+  CapabilityDetail,
+  StablingPlanner,
+  TemplatePanel,
+} from "./CapabilityPanel";
 import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
@@ -29,6 +42,12 @@ export function useStationWorkspace(
   const [editArea, setEditArea] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState("freight");
+  // 配線能力の判定の列車長・結果、テンプレート、留置計画（T-205・T-206・T-213）
+  const [capLen, setCapLen] = useState(200);
+  const [cap, setCap] = useState<CapabilityView | null>(null);
+  const [templates, setTemplates] = useState<TemplateView[]>([]);
+  const [consists, setConsists] = useState<{ name: string; length_m: number }[]>([]);
+  const [stabling, setStabling] = useState<StablingResult[] | null>(null);
 
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
@@ -42,6 +61,10 @@ export function useStationWorkspace(
       setEditArea(false);
       setName("");
       setKind("freight");
+      setCapLen(200);
+      setCap(null);
+      setConsists([]);
+      setStabling(null);
       return;
     }
     if (!active) return;
@@ -76,6 +99,47 @@ export function useStationWorkspace(
       alive = false;
     };
   }, [active, currentId, rev]);
+
+  useEffect(() => {
+    if (!active || currentId === null) {
+      setCap(null);
+      return;
+    }
+    let alive = true;
+    api.stationCapability(currentId, capLen).then(
+      (c) => {
+        if (alive) setCap(c);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, currentId, rev, capLen]);
+
+  useEffect(() => {
+    if (!active || !hasProject) return;
+    let alive = true;
+    Promise.all([api.stationTemplates(), api.stockView()]).then(
+      ([t, v]) => {
+        if (!alive) return;
+        setTemplates(t);
+        setConsists(
+          v.consists
+            .filter((c) => c.summary !== null)
+            .map((c) => ({ name: c.name, length_m: c.summary!.length_m })),
+        );
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, hasProject, rev]);
+
+  useEffect(() => {
+    setStabling(null);
+  }, [currentId, rev]);
 
   useEffect(() => {
     if (current) {
@@ -162,7 +226,10 @@ export function useStationWorkspace(
                 駅エリアに線路がありません。線路モードで線路を確定するか、地図でエリアを線路にかかるよう直してください。
               </p>
             ) : (
-              <Schematic detail={detail} selected={pick} onSelect={setPick} />
+              <>
+                {cap ? <CapabilityBadges c={cap.capability} /> : null}
+                <Schematic detail={detail} selected={pick} onSelect={setPick} />
+              </>
             )}
             <p className="kr-small">
               線をクリックすると番線、丸をクリックすると分岐器、四角をクリックするとホームを選べます。配線図は線路網と同じ線路を表示します。
@@ -426,6 +493,45 @@ export function useStationWorkspace(
         ) : null}
       </section>
       {tab === "schematic" ? inspector : null}
+      {current && !draft ? (
+        <>
+          <TemplatePanel
+            templates={templates}
+            busy={busy}
+            onApply={(id) =>
+              void op(async () => {
+                await api.stationApplyTemplate(current.id, id);
+                setTab("schematic");
+                setPick(null);
+              }, "テンプレートを置きました（地図の線路網にも現れます）")
+            }
+          />
+          <CapabilityDetail
+            key={current.id}
+            view={cap}
+            len={capLen}
+            onLen={setCapLen}
+            nameOf={(id) => {
+              const t = detail?.tracks.find((x) => x.id === id);
+              return t ? trackName(t) : `線路 ${id}`;
+            }}
+          />
+          {cap ? (
+            <StablingPlanner
+              key={`${current.id}-${rev}`}
+              tracks={cap.yard.stabling}
+              consists={consists}
+              busy={busy}
+              results={stabling}
+              onCheck={(i) =>
+                api
+                  .stationStablingCheck(i)
+                  .then(setStabling, (e: ApiError) => toast.error(formatApiError(e)))
+              }
+            />
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 
