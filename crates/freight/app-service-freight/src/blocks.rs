@@ -253,6 +253,10 @@ pub(crate) mod tests {
         let len = n.graph.segment(key).unwrap().length_m;
         crate::netedit::split_with_geometry(&mut n, key, len / 2.0).unwrap();
         assert!(view(&n).iter().any(|x| x.key == mid.key && x.method == "token"));
+        // 基準の線路を削除したら閉塞設定も同時に消える
+        let mut del = n.clone();
+        crate::netedit::delete(&mut del, key).unwrap();
+        assert!(!del.block_cfg.contains_key(&key));
         set(
             &mut n,
             &SetBlockInput {

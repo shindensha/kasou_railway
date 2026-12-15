@@ -233,8 +233,8 @@ pub fn find_sections(g: &TrackGraph, station_of: &BTreeMap<SegmentId, i64>, tvds
                     .chain
                     .steps
                     .iter()
-                    .filter_map(|t| g.segment(t.seg))
-                    .flat_map(|seg| [seg.a, seg.b])
+                    .filter_map(|t| Some((t.dir, g.segment(t.seg)?)))
+                    .flat_map(|(dir, seg)| [seg.entry(dir), seg.exit(dir)])
                     .filter_map(|n| g.node(n))
                     .map(|n| (n.pos.lon, n.pos.lat))
                     .collect();
@@ -574,5 +574,60 @@ mod tests {
             .unwrap();
         il.request(against).unwrap();
         il.check().unwrap();
+    }
+
+    #[test]
+    fn double_track_reversed_end_steps_keep_left_hand_traffic() {
+        // 先頭・末尾の step が BtoA の複線でも、端点の向きを保って左側通行（北の線が東向き・南の線が西向き）になる
+        let mut g = TrackGraph::new();
+        let deg = |x: f64, y: f64| LonLat::new(139.0 + x / 90_000.0, 35.0 + y / 111_000.0);
+        let mut station_of = BTreeMap::new();
+        let mut track = |y: f64| {
+            let n_st1 = g.add_node(deg(-600.0, y), rail_track::NodeKind::BufferStop);
+            let n0 = g.add_node(deg(0.0, y), rail_track::NodeKind::Plain);
+            let n1 = g.add_node(deg(3100.0, y), rail_track::NodeKind::Plain);
+            let n2 = g.add_node(deg(2900.0, y + 200.0), rail_track::NodeKind::Plain);
+            let n3 = g.add_node(deg(6000.0, y + 200.0), rail_track::NodeKind::Plain);
+            let n_st2 = g.add_node(deg(6600.0, y + 200.0), rail_track::NodeKind::BufferStop);
+            // 中央の s_mid を最初に登録して Chain の種にし、両側の s_w・s_e が BtoA になるように組む
+            let s_mid = g.add_segment(n1, n2, 283.0).unwrap();
+            let s_w = g.add_segment(n1, n0, 3100.0).unwrap();
+            let s_e = g.add_segment(n3, n2, 3100.0).unwrap();
+            let st1 = g.add_segment(n_st1, n0, 600.0).unwrap();
+            let st2 = g.add_segment(n3, n_st2, 600.0).unwrap();
+            g.set_kind(
+                n0,
+                rail_track::NodeKind::Switch(rail_track::SwitchLegs {
+                    toe: s_w,
+                    branches: vec![st1],
+                }),
+            )
+            .unwrap();
+            g.set_kind(
+                n3,
+                rail_track::NodeKind::Switch(rail_track::SwitchLegs {
+                    toe: s_e,
+                    branches: vec![st2],
+                }),
+            )
+            .unwrap();
+            station_of.insert(st1, 1);
+            station_of.insert(st2, 2);
+            s_mid
+        };
+        let north = track(5.0);
+        let _south = track(-5.0);
+        let tvds = TvdMap::build(&g, []);
+        let secs = find_sections(&g, &station_of, &tvds);
+        assert_eq!(secs.len(), 2);
+        for s in &secs {
+            assert!(s.double);
+            assert_eq!(s.chain.steps.first().unwrap().dir, rail_track::Dir::BtoA);
+            assert_eq!(s.chain.steps.last().unwrap().dir, rail_track::Dir::BtoA);
+            let fwd = s.fixed_forward.unwrap();
+            let north_line = s.segments().any(|x| x == north);
+            let fwd_is_east = s.ends[0] == Some(1);
+            assert_eq!(fwd == fwd_is_east, north_line, "北の線は東向き、南の線は西向き");
+        }
     }
 }

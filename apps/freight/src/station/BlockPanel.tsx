@@ -14,7 +14,7 @@ const DEFAULT = "";
 
 function SectionRow({ s, busy, onSet }: { s: SectionView; busy: boolean; onSet: Props["onSet"] }) {
   const [ex, setEx] = useState(String(s.exchange_s));
-  useEffect(() => setEx(String(s.exchange_s)), [s.exchange_s]);
+  useEffect(() => setEx(String(s.exchange_s)), [s.key, s.exchange_s]);
   const defLabel = s.options.find((o) => o.code === s.default_method)?.label ?? s.default_method;
   const exNum = Number(ex);
   const exOk = ex.trim() !== "" && Number.isFinite(exNum) && exNum >= 0 && exNum <= 600;
@@ -53,6 +53,8 @@ function SectionRow({ s, busy, onSet }: { s: SectionView; busy: boolean; onSet: 
           <input
             aria-label={`${s.name} の授受時間`}
             inputMode="decimal"
+            disabled={busy}
+            aria-invalid={!exOk}
             value={ex}
             onChange={(e) => setEx(e.target.value)}
             onBlur={() => {

@@ -67,6 +67,7 @@ describe("駅間の閉塞（T-211）", () => {
     render(<BlockPanel sections={[token]} busy={false} onSet={onSet} />);
     const input = screen.getByLabelText("A駅〜B駅 の授受時間");
     fireEvent.change(input, { target: { value: "900" } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText("授受時間は 0〜600 秒です。")).toBeTruthy();
     fireEvent.blur(input);
     expect(onSet).not.toHaveBeenCalled();
