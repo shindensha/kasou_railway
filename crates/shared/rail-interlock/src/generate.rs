@@ -2,7 +2,8 @@
 //!
 //! 1. 継目：分岐器の先端側は先端から 5 m、分岐側の脚は警標（分岐器の前端からリード長＋線間が
 //!    3 m に開くまで）の 3 m 先。脚が短く両端の継目が入らなければ置かない（2つの分岐器が1つの軌道回路）
-//! 2. 出発信号：駅の番線（両端が分岐器か車止めで 80 m 以上の線路）の分岐器側の継目に、分岐器へ向けて
+//! 2. 出発信号：駅の番線（両端が分岐器の分岐側の脚か車止めで 80 m 以上の線路。分岐器の間の短いつなぎの線
+//!    ＝先端側の脚は番線にしない）の分岐器側の継目に、分岐器へ向けて
 //! 3. 場内信号：駅エリアの境界から内へ入って最初の分岐器の、120 m（過走余裕 100 m ＋余裕）手前に、駅へ向けて
 //! 4. 閉塞信号：駅の外が半分以上の一続きの線路で、同じ向きの信号の間を、最小間隔（[`crate::aspect::required_spacing_m`]）
 //!    以上の等間隔に分ける（両方向。複線の片方向化は閉塞方式 T-211 で区間ごとに決める）
@@ -179,13 +180,13 @@ pub fn generate(inp: &GenInput<'_>) -> Generated {
             continue;
         }
         let kind_at = |n: NodeId| g.node(n).map(|x| &x.kind);
-        let closed = |n: NodeId| {
-            matches!(
-                kind_at(n),
-                Some(NodeKind::Switch(_) | NodeKind::Crossing(_) | NodeKind::BufferStop)
-            )
+        // 番線の端：車止めか、分岐器の分岐側の脚
+        let branch_end = |n: NodeId| match kind_at(n) {
+            Some(NodeKind::Switch(legs)) => legs.toe != s.id,
+            _ => false,
         };
-        if !(closed(s.a) && closed(s.b)) {
+        let closed = |n: NodeId| branch_end(n) || matches!(kind_at(n), Some(NodeKind::BufferStop));
+        if !(closed(s.a) && closed(s.b) && (branch_end(s.a) || branch_end(s.b))) {
             continue;
         }
         let kind = match s.attrs.track_class {
@@ -401,58 +402,7 @@ mod tests {
     use rail_core::geo::LonLat;
     use rail_track::SwitchLegs;
 
-    /// 単線の駅間：駅 A（行違い）─ 6 km ─ 駅 B（行違い）。駅の外は普通の接続点で分かれている。
-    fn two_stations() -> (TrackGraph, BTreeMap<SegmentId, i64>) {
-        let mut g = TrackGraph::new();
-        let p = LonLat::new(0.0, 0.0);
-        let mut station_of = BTreeMap::new();
-        let mut node = |k| g.add_node(p, k);
-        let e0 = node(NodeKind::BufferStop);
-        let ba0 = node(NodeKind::Plain);
-        let a1 = node(NodeKind::Plain);
-        let a2 = node(NodeKind::Plain);
-        let ba1 = node(NodeKind::Plain);
-        let bb0 = node(NodeKind::Plain);
-        let b1 = node(NodeKind::Plain);
-        let b2 = node(NodeKind::Plain);
-        let bb1 = node(NodeKind::Plain);
-        let e1 = node(NodeKind::BufferStop);
-        let mut seg = |a, b, l| g.add_segment(a, b, l).unwrap();
-        let out0 = seg(e0, ba0, 1500.0);
-        let ain0 = seg(ba0, a1, 300.0);
-        let amain = seg(a1, a2, 600.0);
-        let aside = seg(a1, a2, 610.0);
-        let ain1 = seg(a2, ba1, 300.0);
-        let mid = seg(ba1, bb0, 6000.0);
-        let bin0 = seg(bb0, b1, 300.0);
-        let bmain = seg(b1, b2, 600.0);
-        let bside = seg(b1, b2, 610.0);
-        let bin1 = seg(b2, bb1, 300.0);
-        let out1 = seg(bb1, e1, 1500.0);
-        let _ = (out0, out1, mid);
-        for (sw, toe, m, s) in [
-            (a1, ain0, amain, aside),
-            (a2, ain1, amain, aside),
-            (b1, bin0, bmain, bside),
-            (b2, bin1, bmain, bside),
-        ] {
-            g.set_kind(
-                sw,
-                NodeKind::Switch(SwitchLegs {
-                    toe,
-                    branches: vec![m, s],
-                }),
-            )
-            .unwrap();
-        }
-        for s in [ain0, amain, aside, ain1] {
-            station_of.insert(s, 1);
-        }
-        for s in [bin0, bmain, bside, bin1] {
-            station_of.insert(s, 2);
-        }
-        (g, station_of)
-    }
+    use crate::testutil::two_stations;
 
     fn run(g: &TrackGraph, st: &BTreeMap<SegmentId, i64>, keep_j: &[Joint], keep_s: &[Signal]) -> Generated {
         generate(&GenInput {

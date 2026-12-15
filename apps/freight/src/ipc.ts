@@ -408,6 +408,10 @@ export const api = {
   signalRemove: (id: number) => call<void>(inv, "signal_remove", { id }),
   jointAdd: (segment: number, atM: number) => call<number>(inv, "joint_add", { segment, atM }),
   jointRemove: (id: number) => call<void>(inv, "joint_remove", { id }),
+  // 進路・連動（M3：T-209・T-210）
+  routesView: () => call<RoutesView>(inv, "routes_view"),
+  routesTry: (routes: number[]) => call<TryResult[]>(inv, "routes_try", { input: { routes } }),
+  interlockSelfCheck: (steps: number) => call<SelfCheck>(inv, "interlock_self_check", { steps }),
 };
 
 // ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
@@ -846,4 +850,60 @@ export interface UpdateSignalInput {
   at_m?: number;
   dir?: "ab" | "ba";
   aspects?: AspectSet;
+}
+
+// ---- 進路・連動（M3：T-209・T-210） ----
+
+export interface SpanView {
+  segment: number;
+  from_m: number;
+  to_m: number;
+  dir: "ab" | "ba";
+}
+
+export interface PointView {
+  node: number;
+  pos: "normal" | "reverse";
+}
+
+export interface RouteView {
+  index: number;
+  name: string;
+  entry: number;
+  exit: number | null;
+  /** main：列車進路、shunt：入換進路 */
+  kind: "main" | "shunt";
+  length_m: number;
+  speed_kmh: number;
+  diverging: boolean;
+  short_overlap: boolean;
+  path: SpanView[];
+  overlap: SpanView[];
+  points: PointView[];
+  flank: PointView[];
+  tvds: string[];
+  overlap_tvds: string[];
+  stations: number[];
+  conflicts: { route: number; reasons: string[] }[];
+}
+
+export interface RoutesView {
+  routes: RouteView[];
+}
+
+export interface TryResult {
+  route: number;
+  ok: boolean;
+  state: string;
+  proceed: boolean;
+  message: string;
+}
+
+export interface SelfCheck {
+  routes: number;
+  steps: number;
+  entries: number;
+  completions: number;
+  requests_ok: number;
+  requests_refused: number;
 }
