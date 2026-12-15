@@ -32,7 +32,18 @@ pub fn app_info(st: State<'_, AppState>) -> AppInfo {
 }
 
 /// ファイル選択はダイアログを Rust 側で出し、利用者が選んだパスだけを扱う（02章 §8.2）。
+/// E2E 試験用：環境変数 `FREIGHT_E2E_PROJECT` があれば、ファイルを選ぶ画面を出さずにそのパスを使う
+/// （WebDriver では OS のファイル選択画面を操作できないため。通常の起動では設定しない）。
+fn e2e_project_path() -> Option<PathBuf> {
+    std::env::var_os("FREIGHT_E2E_PROJECT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 fn pick_save(app: &tauri::AppHandle, default_name: &str) -> Option<PathBuf> {
+    if let Some(p) = e2e_project_path() {
+        return Some(p);
+    }
     app.dialog()
         .file()
         .set_title("新しいプロジェクトの保存先")
@@ -43,6 +54,9 @@ fn pick_save(app: &tauri::AppHandle, default_name: &str) -> Option<PathBuf> {
 }
 
 fn pick_open(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if let Some(p) = e2e_project_path() {
+        return Some(p);
+    }
     app.dialog()
         .file()
         .set_title("プロジェクトを開く")

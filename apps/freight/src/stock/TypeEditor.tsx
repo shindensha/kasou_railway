@@ -1,10 +1,11 @@
-// 車両形式の一覧と編集（T-301、VEH-001〜012）。性能曲線は「速度,値; 速度,値」で入力する
-// （点をドラッグする曲線エディタは T-303 で作る）。入力の検証はサービス側（E-VEH-301）で行い、
+// 車両形式の一覧と編集（T-301、VEH-001〜012）。性能曲線はグラフの点をドラッグする曲線エディタ（T-303）か、
+// 「速度,値; 速度,値」の文字で入力する（どちらも同じ値を直す）。入力の検証はサービス側（E-VEH-301）でも行い、
 // 誤りのある項目に印を付ける。
-// trace: T-301, T-302
+// trace: T-301, T-302, T-303
 import { useEffect, useState } from "react";
 import type { ApiError } from "@kasou/ui-core";
 import type { Category, TypeDto, TypeView } from "../ipc";
+import { CurveEditor } from "./CurveEditor";
 import { CATEGORY_LABEL, DEAD_LABEL, POWER_LABEL, fmt1, fmtCurve, parseCurve } from "./format";
 
 /** 新しい形式の初期値（貨車） */
@@ -266,6 +267,15 @@ export function TypeEditor(p: Props) {
               </select>
             </label>
             {d.traction !== "none" ? (
+              <CurveEditor
+                label="加速性能"
+                kind={d.traction === "force" ? "force" : "accel"}
+                points={parseCurve(draft.traction) ?? []}
+                vmax={Number(draft.nums.max_speed_kmh) || 0}
+                onChange={(pts) => setDraft((x) => ({ ...x, traction: fmtCurve(pts) }))}
+              />
+            ) : null}
+            {d.traction !== "none" ? (
               <label>
                 {d.traction === "force" ? "引張力 速度,kN" : "加速度 速度,km/h/s"}
                 <textarea
@@ -277,6 +287,13 @@ export function TypeEditor(p: Props) {
                 />
               </label>
             ) : null}
+            <CurveEditor
+              label="減速性能"
+              kind="decel"
+              points={parseCurve(draft.brake) ?? []}
+              vmax={Number(draft.nums.max_speed_kmh) || 0}
+              onChange={(pts) => setDraft((x) => ({ ...x, brake: fmtCurve(pts) }))}
+            />
             <label>
               減速度 速度,km/h/s
               <textarea
