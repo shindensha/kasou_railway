@@ -412,6 +412,9 @@ export const api = {
   routesView: () => call<RoutesView>(inv, "routes_view"),
   routesTry: (routes: number[]) => call<TryResult[]>(inv, "routes_try", { input: { routes } }),
   interlockSelfCheck: (steps: number) => call<SelfCheck>(inv, "interlock_self_check", { steps }),
+  // 閉塞方式（M3：T-211）
+  blocksView: () => call<SectionView[]>(inv, "blocks_view"),
+  blockSet: (input: SetBlockInput) => call<void>(inv, "block_set", { input }),
 };
 
 // ---- 車両（M3：T-301・T-307・FT-002）と走行計算（T-304・FT-005） ----
@@ -885,6 +888,8 @@ export interface RouteView {
   overlap_tvds: string[];
   stations: number[];
   conflicts: { route: number; reasons: string[] }[];
+  /** 通る駅間区間と閉塞方式（「A駅〜B駅（単線自動閉塞）」） */
+  block: string | null;
 }
 
 export interface RoutesView {
@@ -906,4 +911,36 @@ export interface SelfCheck {
   completions: number;
   requests_ok: number;
   requests_refused: number;
+}
+
+// ---- 閉塞方式（M3：T-211） ----
+
+export type BlockMethodCode = "auto" | "single_auto" | "single_one" | "token" | "moving";
+
+export interface SectionView {
+  index: number;
+  /** 区間の目印（方式の設定に使う） */
+  key: number;
+  name: string;
+  stations: number[];
+  length_m: number;
+  double: boolean;
+  /** 複線の線の向き */
+  direction: string | null;
+  method: BlockMethodCode;
+  method_label: string;
+  /** 方式を設定しているか（していなければ既定） */
+  configured: boolean;
+  default_method: BlockMethodCode;
+  exchange_s: number;
+  headway: string;
+  options: { code: BlockMethodCode; label: string }[];
+  segments: number[];
+}
+
+export interface SetBlockInput {
+  key: number;
+  /** なしで既定に戻す */
+  method?: BlockMethodCode | null;
+  exchange_s?: number;
 }

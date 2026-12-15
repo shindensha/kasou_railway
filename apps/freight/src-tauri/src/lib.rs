@@ -196,6 +196,8 @@ pub fn run() {
             commands::routes_view,
             commands::routes_try,
             commands::interlock_self_check,
+            commands::blocks_view,
+            commands::block_set,
             commands::track_settings_get,
             commands::track_settings_set,
             commands::network_cost,

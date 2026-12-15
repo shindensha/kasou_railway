@@ -9,11 +9,13 @@
 //! - [`check`]：手動編集の後の検査（軌道回路の区切り・信号間隔・警標）
 //! - [`route`]：進路の自動生成（過走余裕・側面防護・制限速度）と競合表（T-209）
 //! - [`interlock`]：連動（進路の設定・鎖錠・接近鎖錠・区分解錠・取消・分岐器・故障、安全不変条件）（T-210）
+//! - [`block`]：駅間区間と閉塞方式（自動閉塞・単線自動閉塞・駅間1閉塞・票券・移動閉塞）（T-211）
 //! - [`fuzz`]：連動の性質テスト（ランダムな操作と列車の移動で安全不変条件を確かめる）（T-210）
 //!
-//! trace: T-207, T-208, T-209, T-210
+//! trace: T-207, T-208, T-209, T-210, T-211
 
 pub mod aspect;
+pub mod block;
 pub mod chain;
 pub mod check;
 pub mod fuzz;
@@ -26,6 +28,7 @@ pub(crate) mod testutil;
 pub mod tvd;
 
 pub use aspect::{Aspect, AspectSystem, BrakeSpec};
+pub use block::{find_sections, route_sections, BlockMethod, BlockSetup, HeadwayModel, Section};
 pub use check::{check, CheckInput, Issue};
 pub use generate::{generate, GenInput, Generated, NewSignal};
 pub use interlock::{Interlocking, Refusal, RouteState};

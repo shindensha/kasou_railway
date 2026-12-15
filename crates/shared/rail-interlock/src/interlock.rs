@@ -18,11 +18,13 @@
 //! - INV-7 故障中の軌道回路・分岐器を含む進路の信号は進行を示さない
 //! - INV-8 接近鎖錠中（取消待ち）の進路は、予約・鎖錠を保つ
 //!
-//! INV-5（単線の対向）は閉塞方式（T-211）、INV-6（同じ軌道回路に2列車）は列車の動き（安全カーネル）で
-//! 確かめる。[`crate::fuzz`] はこれらを列車の動きと合わせて確かめる。
+//! - INV-5 単線の駅間区間では、同時に一方向の進路しか開かない（閉塞方式、[`crate::block`]。T-211）
 //!
-//! trace: T-210
+//! INV-6（同じ軌道回路に2列車）は列車の動き（安全カーネル）で確かめる。[`crate::fuzz`] はこれらを列車の動きと合わせて確かめる。
+//!
+//! trace: T-210, T-211
 
+use crate::block::{BlockMethod, BlockSetup};
 use crate::route::{Route, SwitchPos};
 use rail_track::NodeId;
 use serde::Serialize;
@@ -90,6 +92,12 @@ pub enum Refusal {
     SwitchLocked { node: NodeId },
     /// 列車のいる軌道回路の分岐器は転換できない
     SwitchOccupied { node: NodeId },
+    /// 駅間区間の向きが違う（単線の方向てこ・複線の決まった向き）
+    BlockDirection { section: usize },
+    /// 駅間に列車がいる・駅間に入る進路が設定されている（駅間1閉塞・票券）
+    BlockOccupied { section: usize },
+    /// 通票がこちらの駅にない（票券）
+    NoToken { section: usize },
 }
 
 impl Refusal {
@@ -110,6 +118,16 @@ impl Refusal {
                     "分岐器 {} のある軌道回路に列車がいるので転換できません",
                     node.raw()
                 )
+            }
+            Refusal::BlockDirection { section } => format!(
+                "駅間区間 {} の向きが違います（逆向きの進路か列車があります）",
+                section + 1
+            ),
+            Refusal::BlockOccupied { section } => {
+                format!("駅間区間 {} に列車がいます（駅間に1列車）", section + 1)
+            }
+            Refusal::NoToken { section } => {
+                format!("駅間区間 {} の通票がこちらの駅にありません", section + 1)
             }
         }
     }
@@ -144,6 +162,24 @@ impl TvdSt {
     }
 }
 
+/// 票券閉塞の通票の場所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum TokenAt {
+    /// 駅にある（true：区間の順方向の始まりの側、false：終わりの側）
+    End { start: bool },
+    /// 列車が持って区間を走っている（順方向なら true）
+    InSection { forward: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BlockRt {
+    setup: BlockSetup,
+    /// 方向てこ（順方向なら Some(true)）
+    lever: Option<bool>,
+    token: TokenAt,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct RouteRt {
     state: RouteState,
@@ -169,6 +205,10 @@ pub struct Interlocking {
     sw: BTreeMap<NodeId, SwitchSt>,
     /// 軌道回路 → その中の分岐器
     tvd_switches: Vec<Vec<NodeId>>,
+    /// 駅間区間（閉塞方式）
+    blocks: Vec<BlockRt>,
+    /// 進路 → （駅間区間、順方向か、駅間に入る進路か）
+    route_block: Vec<Option<(usize, bool, bool)>>,
     now_ms: u64,
 }
 
@@ -215,7 +255,114 @@ impl Interlocking {
             tvd: vec![TvdSt::default(); tvd_count],
             sw,
             tvd_switches,
+            blocks: Vec::new(),
+            route_block: Vec::new(),
             now_ms: 0,
+        }
+    }
+
+    /// 駅間区間と閉塞方式を設定する（`route_block` は [`crate::block::route_sections`]）。通票は区間の始まりの側に置く。
+    pub fn set_blocks(&mut self, setups: Vec<BlockSetup>, route_block: Vec<Option<(usize, bool, bool)>>) {
+        self.blocks = setups
+            .into_iter()
+            .map(|setup| BlockRt {
+                setup,
+                lever: None,
+                token: TokenAt::End { start: true },
+            })
+            .collect();
+        self.route_block = route_block;
+        self.route_block.resize(self.routes.len(), None);
+    }
+
+    /// 駅間区間の数
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+    /// 方向てこ（順方向なら Some(true)）
+    pub fn block_lever(&self, s: usize) -> Option<bool> {
+        self.blocks.get(s).and_then(|b| b.lever)
+    }
+    /// 通票の場所
+    pub fn token_at(&self, s: usize) -> Option<TokenAt> {
+        self.blocks.get(s).map(|b| b.token)
+    }
+    /// 進路の駅間区間（区間、順方向か、駅間に入る進路か）
+    pub fn route_block(&self, r: usize) -> Option<(usize, bool, bool)> {
+        self.route_block.get(r).copied().flatten()
+    }
+
+    /// 駅間区間に列車がいる（故障の軌道回路も列車がいるものとして扱う）
+    fn block_busy(&self, s: usize) -> bool {
+        self.blocks[s].setup.tvds.iter().any(|t| self.tvd[*t].busy())
+    }
+
+    /// 駅間区間 `s` の、`except` 以外の設定中の進路（向き、駅間に入る進路か）
+    fn block_active(&self, s: usize, except: usize) -> impl Iterator<Item = (bool, bool)> + '_ {
+        self.route_block
+            .iter()
+            .enumerate()
+            .filter(move |(q, b)| *q != except && b.is_some_and(|x| x.0 == s))
+            .filter(|(q, _)| self.rt[*q].state != RouteState::Idle)
+            .filter_map(|(_, b)| b.map(|x| (x.1, x.2)))
+    }
+
+    /// 閉塞方式による進路の設定の条件（04章 §8）。
+    fn block_check(&self, r: usize) -> Result<(), Refusal> {
+        let Some((s, fwd, entry)) = self.route_block(r) else {
+            return Ok(());
+        };
+        let b = &self.blocks[s];
+        let m = b.setup.method;
+        if !m.directional() {
+            // 自動閉塞（複線）：決まった向きだけ
+            return match b.setup.fixed_forward {
+                Some(f) if f != fwd => Err(Refusal::BlockDirection { section: s }),
+                _ => Ok(()),
+            };
+        }
+        // 方向てこ：逆向きの進路が設定されていれば断る。向きを変えるのは駅間が空いているときだけ
+        if self.block_active(s, r).any(|(d, _)| d != fwd) {
+            return Err(Refusal::BlockDirection { section: s });
+        }
+        if b.lever == Some(!fwd) && self.block_busy(s) {
+            return Err(Refusal::BlockDirection { section: s });
+        }
+        if m.one_train() && entry {
+            if self.block_busy(s) || self.block_active(s, r).next().is_some() {
+                return Err(Refusal::BlockOccupied { section: s });
+            }
+            if m == BlockMethod::Token && b.token != (TokenAt::End { start: fwd }) {
+                return Err(Refusal::NoToken { section: s });
+            }
+        }
+        Ok(())
+    }
+
+    /// 通票の移動：駅間に入る進路に列車が入ったら通票は区間へ、区間が空いたら着いた側の駅へ。
+    fn update_tokens(&mut self) {
+        for s in 0..self.blocks.len() {
+            if self.blocks[s].setup.method != BlockMethod::Token {
+                continue;
+            }
+            match self.blocks[s].token {
+                TokenAt::End { .. } => {
+                    let entered = self.route_block.iter().enumerate().find_map(|(q, b)| match b {
+                        Some((bs, f, true)) if *bs == s && self.rt[q].state == RouteState::Occupied => {
+                            Some(*f)
+                        }
+                        _ => None,
+                    });
+                    if let Some(f) = entered {
+                        self.blocks[s].token = TokenAt::InSection { forward: f };
+                    }
+                }
+                TokenAt::InSection { forward } => {
+                    if !self.block_busy(s) && self.block_active(s, usize::MAX).next().is_none() {
+                        self.blocks[s].token = TokenAt::End { start: !forward };
+                    }
+                }
+            }
         }
     }
 
@@ -326,6 +473,7 @@ impl Interlocking {
         {
             return Err(Refusal::Conflict { route: *c });
         }
+        self.block_check(r)?;
         for t in &route.tvds {
             let s = &self.tvd[*t];
             if s.failed {
@@ -382,6 +530,11 @@ impl Interlocking {
                 if s.moving.is_none() && s.pos != p {
                     s.moving = Some((p, now.saturating_add(THROW_MS)));
                 }
+            }
+        }
+        if let Some((s, fwd, _)) = self.route_block(r) {
+            if self.blocks[s].setup.method.directional() {
+                self.blocks[s].lever = Some(fwd);
             }
         }
         let rt = &mut self.rt[r];
@@ -532,6 +685,7 @@ impl Interlocking {
                 break;
             }
         }
+        self.update_tokens();
     }
 
     /// 1つの進路の状態を進める。変わったら true。
@@ -680,6 +834,32 @@ impl Interlocking {
                 }
             }
         }
+        // INV-5：駅間区間の進路の向き
+        for (s, b) in self.blocks.iter().enumerate() {
+            let dirs: BTreeSet<bool> = self.block_active(s, usize::MAX).map(|x| x.0).collect();
+            if b.setup.method.directional() {
+                if dirs.len() > 1 {
+                    return Err(format!("INV-5：駅間区間 {s} に両方向の進路が設定されている"));
+                }
+                if let (Some(l), Some(d)) = (b.lever, dirs.first()) {
+                    if l != *d {
+                        return Err(format!("INV-5：駅間区間 {s} の方向てこと進路の向きが違う"));
+                    }
+                }
+                if b.setup.method.one_train() && self.block_active(s, usize::MAX).filter(|x| x.1).count() > 1
+                {
+                    return Err(format!(
+                        "INV-5：駅間1閉塞の区間 {s} に入る進路が2つ設定されている"
+                    ));
+                }
+            } else if let Some(f) = b.setup.fixed_forward {
+                if dirs.iter().any(|d| *d != f) {
+                    return Err(format!(
+                        "INV-5：複線の区間 {s} に決まった向きと逆の進路が設定されている"
+                    ));
+                }
+            }
+        }
         for (t, s) in self.tvd.iter().enumerate() {
             if let Some(r) = s.reserved_by {
                 if self.rt[r].state == RouteState::Idle || !self.routes[r].tvds.contains(&t) {
@@ -743,7 +923,7 @@ impl Interlocking {
 mod tests {
     use super::*;
     use crate::route::tests::find;
-    use crate::testutil::{interlocking, layout, two_stations, Layout};
+    use crate::testutil::{interlocking, interlocking_with, layout, two_stations, Layout};
 
     fn setup() -> (Layout, Interlocking) {
         let (g, st) = two_stations();
@@ -902,7 +1082,10 @@ mod tests {
     /// AC-04-5：ランダムな進路の要求・取消・列車の移動など 10 万手で、安全不変条件の違反 0
     #[test]
     fn property_100k_steps_no_violation() {
-        let (_, mut il) = setup();
+        // 閉塞方式も入れる（単線自動閉塞）：INV-5 も毎手確かめる
+        let (l, _) = setup();
+        let mut il = interlocking_with(&l, None);
+        assert_eq!(il.block_count(), 3);
         let st = crate::fuzz::fuzz(&mut il, 20_261_215, 100_000).unwrap();
         assert_eq!(st.steps, 100_000);
         // 中身のある試験になっている（列車が進路を何度も通り、取消・故障も起きている）
@@ -912,7 +1095,7 @@ mod tests {
         assert!(st.cancels > 100 && st.failures > 100, "{st:?}");
         assert!(st.max_trains >= 5, "{st:?}");
         // 決定論：同じ種なら同じ記録
-        let (_, mut il2) = setup();
+        let mut il2 = interlocking_with(&l, None);
         assert_eq!(crate::fuzz::fuzz(&mut il2, 20_261_215, 100_000).unwrap(), st);
     }
 
@@ -921,6 +1104,17 @@ mod tests {
         for seed in 1..=4 {
             let (_, mut il) = setup();
             crate::fuzz::fuzz(&mut il, seed, 20_000).unwrap();
+        }
+        // 閉塞方式ごと（駅間1閉塞・票券・移動閉塞）
+        let (l, _) = setup();
+        for m in [
+            crate::BlockMethod::SingleOne,
+            crate::BlockMethod::Token,
+            crate::BlockMethod::Moving,
+        ] {
+            let mut il = interlocking_with(&l, Some(m));
+            let st = crate::fuzz::fuzz(&mut il, 99, 30_000).unwrap_or_else(|e| panic!("{m:?}: {e}"));
+            assert!(st.entries > 100, "{m:?}: {st:?}");
         }
     }
 }

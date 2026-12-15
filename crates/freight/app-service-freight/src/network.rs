@@ -59,6 +59,16 @@ pub struct Network {
     pub joints: BTreeMap<i64, rail_interlock::Joint>,
     /// 信号機（T-208）
     pub signals: BTreeMap<i64, rail_interlock::Signal>,
+    /// 駅間区間の閉塞方式（T-211。区間の目印の線路 → 設定。ないものは既定）
+    pub block_cfg: BTreeMap<SegmentId, BlockCfg>,
+}
+
+/// 駅間区間の閉塞方式の設定（T-211）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockCfg {
+    pub method: rail_interlock::BlockMethod,
+    /// 票券閉塞の授受時間 [s]
+    pub exchange_s: f64,
 }
 
 pub(crate) fn db(e: rusqlite::Error) -> ApiError {

@@ -3,13 +3,15 @@
 // 右に駅の一覧・作成、テンプレート・配線能力・留置計画と、選んだものの属性。下ドックに駅の線路の一覧。
 // 信号・軌道回路（T-207・T-208）：右に自動配置・検査、配線図に継目・信号機、地図に信号機の点。
 // 進路・連動（T-209・T-210）：下に進路表、右に進路の詳細・競合と、連動で設定してみる・自己点検。
-// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208, T-209, T-210
+// 駅間の閉塞（T-211）：右にこの駅につながる駅間区間と閉塞方式。
+// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208, T-209, T-210, T-211
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
   type CapabilityView,
   type RoutesView,
+  type SectionView,
   type SelfCheck,
   type SignallingView,
   type TryResult,
@@ -27,6 +29,7 @@ import {
 import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
+import { BlockPanel } from "./BlockPanel";
 import { RouteInspector, RouteTable, RouteTryPanel, routeMarks } from "./RoutePanel";
 import { Schematic, type Pick } from "./Schematic";
 import { JointInspector, SignalInspector, SignallingPanel, signalsGeoJson } from "./SignalPanel";
@@ -62,6 +65,7 @@ export function useStationWorkspace(
   const [addingJoint, setAddingJoint] = useState(false);
   // 進路・連動（T-209・T-210）
   const [routesV, setRoutesV] = useState<RoutesView | null>(null);
+  const [blocks, setBlocks] = useState<SectionView[]>([]);
   const [trying, setTrying] = useState<number[]>([]);
   const [tryResults, setTryResults] = useState<TryResult[] | null>(null);
   const [selfCheck, setSelfCheck] = useState<SelfCheck | null>(null);
@@ -86,6 +90,7 @@ export function useStationWorkspace(
       setShowTvd(false);
       setAddingJoint(false);
       setRoutesV(null);
+      setBlocks([]);
       setTrying([]);
       setTryResults(null);
       setSelfCheck(null);
@@ -171,6 +176,12 @@ export function useStationWorkspace(
     api.signallingView().then(
       (v) => {
         if (alive) setSigView(v);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    api.blocksView().then(
+      (v) => {
+        if (alive) setBlocks(v);
       },
       (e: ApiError) => toast.error(formatApiError(e)),
     );
@@ -699,6 +710,13 @@ export function useStationWorkspace(
             if (signal !== null) setPick({ kind: "signal", id: signal });
             else if (joint !== null) setPick({ kind: "joint", id: joint });
           }}
+        />
+      ) : null}
+      {!draft && currentId !== null ? (
+        <BlockPanel
+          sections={blocks.filter((b) => b.stations.includes(currentId))}
+          busy={busy}
+          onSet={(input) => void op(() => api.blockSet(input), "閉塞方式を変えました")}
         />
       ) : null}
       {!draft && stationRoutes.length > 0 ? (

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub type Rows = BTreeMap<(&'static str, Vec<i64>), Map<String, Json>>;
 
 /// 親から子の順の表と、主キーの列
-const TABLES: [(&str, &[&str]); 15] = [
+const TABLES: [(&str, &[&str]); 16] = [
     ("node", &["id"]),
     ("segment", &["id"]),
     ("switch", &["node_id"]),
@@ -38,6 +38,7 @@ const TABLES: [(&str, &[&str]); 15] = [
     ("platform_face", &["id"]),
     ("tvd_joint", &["id"]),
     ("signal", &["id"]),
+    ("block_section_cfg", &["segment_id"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
@@ -159,6 +160,7 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
     }
     load_stations(conn, net)?;
     load_signalling(conn, net)?;
+    load_blocks(conn, net)?;
     {
         let mut st = conn.prepare("SELECT id, color FROM line").map_err(db)?;
         let rows = st
@@ -168,6 +170,31 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
             let (id, c) = x.map_err(db)?;
             net.line_colors.insert(id, c);
         }
+    }
+    Ok(())
+}
+
+/// 駅間区間の閉塞方式を読み込む（共通スキーマ v7）。
+fn load_blocks(conn: &Connection, net: &mut Network) -> ApiResult<()> {
+    let mut st = conn
+        .prepare("SELECT segment_id, method, exchange_s FROM block_section_cfg")
+        .map_err(db)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?))
+        })
+        .map_err(db)?;
+    for x in rows {
+        let (sid, m, ex) = x.map_err(db)?;
+        let method =
+            rail_interlock::BlockMethod::from_code(&m).ok_or_else(|| bad(format!("閉塞方式：{m}")))?;
+        net.block_cfg.insert(
+            SegmentId::new(sid),
+            crate::network::BlockCfg {
+                method,
+                exchange_s: ex,
+            },
+        );
     }
     Ok(())
 }
@@ -481,6 +508,15 @@ pub fn to_rows(net: &Network) -> Rows {
                 "at_m": s.loc.at_m.clamp(0.0, len), "dir": if s.dir == Dir::AtoB { "ab" } else { "ba" },
                 "aspect_set": s.aspects.code(), "sight_m": s.sight_m, "origin": s.origin.code(),
             })),
+        );
+    }
+    for (sid, c) in &net.block_cfg {
+        if seg_len(*sid).is_none() {
+            continue;
+        }
+        out.insert(
+            ("block_section_cfg", vec![sid.raw()]),
+            obj(json!({"segment_id": sid.raw(), "method": c.method.code(), "exchange_s": c.exchange_s})),
         );
     }
     for (id, f) in &net.platforms {
