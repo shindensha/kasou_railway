@@ -33,6 +33,9 @@ fn base(name: &str, category: &str) -> TypeDto {
         dead_sections: vec![],
         tonnage: vec![],
         coupler: "自連".into(),
+        height_m: rail_runcalc::vehicle::DEFAULT_HEIGHT_M,
+        width_m: rail_runcalc::vehicle::DEFAULT_WIDTH_M,
+        axles: 4,
     }
 }
 
@@ -73,6 +76,8 @@ pub fn presets() -> Vec<TypeDto> {
                 [15.0, 1000.0],
                 [25.0, 650.0],
             ],
+            // 6軸：100 t ÷ 6 ≒ 16.7 t
+            axles: 6,
             ..loco("EF-A形 電気機関車（直流）")
         },
         TypeDto {
@@ -90,6 +95,8 @@ pub fn presets() -> Vec<TypeDto> {
             power: vec!["dc1500".into(), "ac20000_50".into(), "ac20000_60".into()],
             dead_sections: vec!["dc_ac".into(), "ac_frequency".into(), "ac_phase".into()],
             tonnage: vec![[0.0, 2600.0], [10.0, 1800.0], [25.0, 900.0]],
+            // 2車体8軸：134.4 t ÷ 8 ＝ 16.8 t
+            axles: 8,
             ..loco("EH-A形 電気機関車（交直流）")
         },
         TypeDto {
@@ -105,6 +112,8 @@ pub fn presets() -> Vec<TypeDto> {
             ],
             diesel: true,
             tonnage: vec![[0.0, 1100.0], [10.0, 650.0], [25.0, 330.0]],
+            // 5軸：65 t ÷ 5 ＝ 13 t（側線にも入れる）
+            axles: 5,
             ..loco("DD-A形 ディーゼル機関車")
         },
         TypeDto {

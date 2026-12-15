@@ -227,6 +227,9 @@ try {
   await pt2.waitForExist({ timeout: 15000 });
   const saved = await pt2.getAttribute("aria-label");
   check(saved === dragged && saved !== before, `保存した値が読み直しても残る（${saved}）`);
+  // 車両限界・軸重（FT-009）：EF-A は 6 軸
+  const axles = await browser.$('input[aria-label="1両の軸数"]');
+  check((await axles.isExisting()) && (await axles.getValue()) === "6", "形式に外形の高さ・幅・軸数がある（EF-A は 6 軸）");
   await browser.saveScreenshot(resolve(shots, "12-curve-editor.png"));
 
   // 運転曲線（T-305）：編成を選んで走行計算するとグラフが出る。タブで時間-速度に切り替えられる
@@ -240,6 +243,26 @@ try {
   check(await (await browser.$('[data-testid="run-chart-ts"]')).isExisting(), "時間-速度のグラフに切り替えられる");
   await runChart.scrollIntoView().catch(() => undefined);
   await browser.saveScreenshot(resolve(shots, "13-run-chart.png"));
+
+  // 推進運転（FT-009）：全区間 15 km/h 以下なので所要時分が延びる
+  const totalOf = async () => {
+    const t = String(await (await browser.$('[data-testid="run-total"]')).getProperty("textContent"));
+    const h = t.match(/(\d+)時間/);
+    const m = t.match(/(\d+)分/);
+    const sec = t.match(/(\d+)秒/);
+    if (!m && !sec) return NaN;
+    return (h ? Number(h[1]) * 3600 : 0) + (m ? Number(m[1]) * 60 : 0) + (sec ? Number(sec[1]) : 0);
+  };
+  const normalS = await totalOf();
+  const propel = await browser.$('input[aria-label="推進運転"]');
+  await propel.scrollIntoView();
+  await propel.click();
+  await (await browser.$("button=計算する")).click();
+  const pushed = await browser
+    .waitUntil(async () => (await browser.$("span*=推進運転：15 km/h 以下").isExisting()), { timeout: 20000 })
+    .then(() => true, () => false);
+  const pushS = await totalOf();
+  check(pushed && pushS > normalS, `推進運転は所要時分が延びる（${normalS} s → ${pushS} s）`);
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);

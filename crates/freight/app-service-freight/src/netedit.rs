@@ -445,6 +445,12 @@ pub struct AttrsInput {
     /// null | "dc_ac" | "ac_frequency" | "ac_phase"
     pub dead_section: Option<String>,
     pub max_speed_kmh: Option<u16>,
+    /// 建築限界（null は既定：標準、トンネルは狭小）"reduced" | "standard" | "large"
+    #[serde(default)]
+    pub clearance: Option<String>,
+    /// 許容軸重 [t]（null は線種の既定）
+    #[serde(default)]
+    pub max_axle_load_t: Option<f64>,
 }
 
 impl Default for AttrsInput {
@@ -454,6 +460,8 @@ impl Default for AttrsInput {
             electrification: "dc1500".into(),
             dead_section: None,
             max_speed_kmh: None,
+            clearance: None,
+            max_axle_load_t: None,
         }
     }
 }
@@ -468,6 +476,19 @@ impl AttrsInput {
             max_speed_kmh: self.max_speed_kmh,
             dead_section: dead_from_str(self.dead_section.clone())
                 .map_err(|_| err(218, "デッドセクションが正しくありません"))?,
+            clearance: match self.clearance.as_deref() {
+                None | Some("") => None,
+                Some(c) => Some(
+                    rail_track::Clearance::from_code(c)
+                        .ok_or_else(|| err(218, "建築限界が正しくありません"))?,
+                ),
+            },
+            max_axle_load_t: match self.max_axle_load_t {
+                Some(v) if !(5.0..=40.0).contains(&v) || !v.is_finite() => {
+                    return Err(err(218, "許容軸重は 5〜40 t にしてください"))
+                }
+                v => v,
+            },
         })
     }
     pub fn from_attrs(a: &TrackAttrs) -> Self {
@@ -476,6 +497,8 @@ impl AttrsInput {
             electrification: crate::network::elec_to_str(a.electrification),
             dead_section: crate::network::dead_to_str(a.dead_section).map(str::to_string),
             max_speed_kmh: a.max_speed_kmh,
+            clearance: a.clearance.map(|c| c.code().to_string()),
+            max_axle_load_t: a.max_axle_load_t,
         }
     }
 }
@@ -1924,6 +1947,8 @@ mod tests {
                 electrification: "ac20000_50".into(),
                 dead_section: None,
                 max_speed_kmh: Some(90),
+                clearance: None,
+                max_axle_load_t: None,
             },
             attrs_to_group: true,
             structures: vec![RangeInput {

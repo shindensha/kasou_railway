@@ -415,6 +415,8 @@ pub fn to_rows(net: &Network) -> Rows {
                 "electrification": elec_to_str(s.attrs.electrification),
                 "max_speed_kmh": s.attrs.max_speed_kmh.map(i64::from),
                 "dead_section": dead_to_str(s.attrs.dead_section),
+                "clearance": s.attrs.clearance.map(rail_track::Clearance::code),
+                "max_axle_load_t": s.attrs.max_axle_load_t,
                 "parent_segment": g.and_then(|g| g.parent).map(|p| p.raw()),
                 "offset_m": g.and_then(|g| g.parent.map(|_| g.offset_m)),
             })),

@@ -96,6 +96,10 @@ export interface AttrsInput {
   electrification: string;
   dead_section: string | null;
   max_speed_kmh: number | null;
+  /** 建築限界（null：標準、トンネルは狭小とみなす）"reduced" | "standard" | "large"（FT-009） */
+  clearance?: string | null;
+  /** 許容軸重 [t]（null：線種の既定。本線・副本線 18 t、側線 16 t） */
+  max_axle_load_t?: number | null;
 }
 
 export const DEFAULT_ATTRS: AttrsInput = {
@@ -103,7 +107,17 @@ export const DEFAULT_ATTRS: AttrsInput = {
   electrification: "dc1500",
   dead_section: null,
   max_speed_kmh: null,
+  clearance: null,
+  max_axle_load_t: null,
 };
+
+/** 建築限界の種類（FT-009）：高さ・幅 [m] */
+export const CLEARANCES: [string, string][] = [
+  ["", "既定（標準。トンネルは狭小）"],
+  ["reduced", "狭小（高さ 3.90 m・幅 3.00 m）"],
+  ["standard", "標準（高さ 4.10 m・幅 3.00 m）"],
+  ["large", "大形（高さ 4.50 m・幅 3.40 m）"],
+];
 
 export interface Connect {
   segment: number;
@@ -377,6 +391,8 @@ export const api = {
     call<void>(inv, "stock_consist_couple", { id, other, atFront }),
   stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
   runCompute: (input: RunInput) => call<RunView>(inv, "run_compute", { input }),
+  runaroundCompute: (input: RunaroundInput) =>
+    call<RunaroundView>(inv, "runaround_compute", { input }),
   // 駅と配線（M3：T-201〜T-204・FT-003）
   stationList: () => call<StationView[]>(inv, "station_list"),
   stationDetail: (id: number) => call<StationDetail>(inv, "station_detail", { id }),
@@ -450,6 +466,11 @@ export interface TypeDto {
   /** 牽引定数 [勾配 ‰, 重量 t] */
   tonnage: [number, number][];
   coupler: string;
+  /** 外形の高さ・幅 [m]（建築限界の照査、FT-009） */
+  height_m: number;
+  width_m: number;
+  /** 1両の軸数（軸重＝重量÷全部の軸） */
+  axles: number;
 }
 
 export interface TypeView {
@@ -544,6 +565,8 @@ export interface RunInput {
   stops: StopInput[];
   /** 経由する線路（駅の番線など） */
   via?: number[];
+  /** 推進運転（全区間 15 km/h 以下、FT-009） */
+  propelling?: boolean;
 }
 
 export type Phase = "Power" | "Cruise" | "Coast" | "Brake";
@@ -581,6 +604,36 @@ export interface RunView {
   warnings: string[];
   consist_name: string;
   line_name: string;
+  /** 車両が入れない線路（建築限界・軸重など、FT-009） */
+  restrictions?: { segment: number; message: string }[];
+  propelling?: boolean;
+}
+
+// ---- 機回し（FT-009） ----
+
+export interface RunaroundInput {
+  consist_id: number;
+  /** 到着線（列車が止まっている線路） */
+  arrival: number;
+  /** 機回し線 */
+  runaround: number;
+  /** a 端から b 端へ進んで到着した */
+  a_to_b: boolean;
+}
+
+export interface RunaroundStep {
+  label: string;
+  kind: "work" | "route" | "move";
+  time_s: number;
+  distance_m: number;
+}
+
+export interface RunaroundView {
+  steps: RunaroundStep[];
+  total_s: number;
+  loco_length_m: number;
+  cars_length_m: number;
+  warnings: string[];
 }
 
 // ---- 駅と配線（M3：T-201〜T-204・FT-003） ----

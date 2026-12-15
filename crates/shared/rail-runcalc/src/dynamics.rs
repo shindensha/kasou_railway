@@ -175,7 +175,7 @@ impl TrainDyn {
     /// 経路探索用の適合条件（rail-track の `route_for` に渡す）。
     ///
     /// 軌間は全車の共通部分、電化方式は動力車のどれかが対応すればよい（和集合）、
-    /// デッドセクションは電気の動力車すべてが対応するもの。
+    /// デッドセクションは電気の動力車すべてが対応するもの。外形の高さ・幅と軸重（積荷を含む）は全車の最大。
     pub fn compat(&self) -> VehicleCompat {
         let mut power: Vec<Electrification> = Vec::new();
         let mut diesel = false;
@@ -194,6 +194,14 @@ impl TrainDyn {
             self_powered: diesel,
             power,
             dead_sections: all.into_iter().filter(|d| self.passes_dead_section(*d)).collect(),
+            // 限界・軸重（CR-11）：全車の最大
+            height_m: self.vehicles.iter().map(|v| v.ty.height_m).fold(0.0, f64::max),
+            width_m: self.vehicles.iter().map(|v| v.ty.width_m).fold(0.0, f64::max),
+            axle_load_t: self
+                .vehicles
+                .iter()
+                .map(|v| v.ty.axle_load_t(v.mass_kg / 1000.0 - v.ty.empty_mass_t))
+                .fold(0.0, f64::max),
         }
     }
 
@@ -285,6 +293,9 @@ pub(crate) mod tests {
                 },
             ],
             coupler: "自連".into(),
+            height_m: 3.8,
+            width_m: 2.95,
+            axles: 4,
         }
     }
 
@@ -315,6 +326,9 @@ pub(crate) mod tests {
             dead_sections: vec![],
             tonnage: vec![],
             coupler: "自連".into(),
+            height_m: 3.8,
+            width_m: 2.95,
+            axles: 4,
         }
     }
 

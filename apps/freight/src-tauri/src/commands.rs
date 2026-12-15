@@ -580,6 +580,15 @@ pub async fn run_compute(
     on_writer(&st, move |w| app_service_freight::runpath::run(w, input)).await
 }
 
+/// 機回しの手順と所要時間（FT-009）。
+#[tauri::command]
+pub async fn runaround_compute(
+    st: State<'_, AppState>,
+    input: app_service_freight::runaround::RunaroundInput,
+) -> ApiResult<app_service_freight::runaround::RunaroundView> {
+    on_writer(&st, move |w| app_service_freight::runaround::run(w, input)).await
+}
+
 // ---- 駅と配線（M3：T-201〜T-204・FT-003） ----
 
 use app_service_freight::station as stn;

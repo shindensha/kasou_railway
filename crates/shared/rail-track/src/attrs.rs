@@ -127,6 +127,59 @@ pub enum DeadSection {
     AcPhase,
 }
 
+/// 建築限界（その線路を通れる車両の外形の上限、CR-11・FWAG-011）。値はゲーム用の目安。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Clearance {
+    /// 狭小（古いトンネルなど）
+    Reduced,
+    /// 標準
+    Standard,
+    /// 大型（規格の大きい線）
+    Large,
+}
+
+impl Clearance {
+    pub const ALL: [Clearance; 3] = [Clearance::Reduced, Clearance::Standard, Clearance::Large];
+    pub fn code(self) -> &'static str {
+        match self {
+            Clearance::Reduced => "reduced",
+            Clearance::Standard => "standard",
+            Clearance::Large => "large",
+        }
+    }
+    pub fn from_code(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.code() == s)
+    }
+    pub fn label_ja(self) -> &'static str {
+        match self {
+            Clearance::Reduced => "狭小",
+            Clearance::Standard => "標準",
+            Clearance::Large => "大型",
+        }
+    }
+    /// 通れる高さ（レール面から）[m]
+    pub fn height_m(self) -> f64 {
+        match self {
+            Clearance::Reduced => 3.90,
+            Clearance::Standard => 4.10,
+            Clearance::Large => 4.50,
+        }
+    }
+    /// 通れる幅 [m]
+    pub fn width_m(self) -> f64 {
+        match self {
+            Clearance::Reduced | Clearance::Standard => 3.00,
+            Clearance::Large => 3.40,
+        }
+    }
+}
+
+/// 許容軸重の既定 [t]（本線・副本線）
+pub const DEFAULT_AXLE_LOAD_MAIN_T: f64 = 18.0;
+/// 許容軸重の既定 [t]（側線・車両基地）
+pub const DEFAULT_AXLE_LOAD_SIDING_T: f64 = 16.0;
+
 /// 線路の属性。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackAttrs {
@@ -136,6 +189,12 @@ pub struct TrackAttrs {
     /// 最高速度の上書き [km/h]
     pub max_speed_kmh: Option<u16>,
     pub dead_section: Option<DeadSection>,
+    /// 建築限界。None は既定（標準。トンネルの区間は線路網の側で狭小にする）
+    #[serde(default)]
+    pub clearance: Option<Clearance>,
+    /// 許容軸重 [t]。None は線種の既定（本線・副本線 18 t、側線・車両基地 16 t）
+    #[serde(default)]
+    pub max_axle_load_t: Option<f64>,
 }
 
 impl Default for TrackAttrs {
@@ -147,6 +206,8 @@ impl Default for TrackAttrs {
             track_class: TrackClass::Main,
             max_speed_kmh: None,
             dead_section: None,
+            clearance: None,
+            max_axle_load_t: None,
         }
     }
 }
@@ -162,6 +223,15 @@ pub struct VehicleCompat {
     pub power: Vec<Electrification>,
     /// 通過できるデッドセクション
     pub dead_sections: Vec<DeadSection>,
+    /// 外形の高さ（積荷を含む、レール面から）[m]。0 なら照査しない
+    #[serde(default)]
+    pub height_m: f64,
+    /// 外形の幅 [m]。0 なら照査しない
+    #[serde(default)]
+    pub width_m: f64,
+    /// 最も重い軸重（積荷を含む）[t]。0 なら照査しない
+    #[serde(default)]
+    pub axle_load_t: f64,
 }
 
 impl VehicleCompat {
@@ -172,6 +242,9 @@ impl VehicleCompat {
             self_powered: true,
             power: vec![],
             dead_sections: vec![],
+            height_m: 0.0,
+            width_m: 0.0,
+            axle_load_t: 0.0,
         }
     }
     /// 1067mm の直流1500V 電気機関車
@@ -181,6 +254,9 @@ impl VehicleCompat {
             self_powered: false,
             power: vec![Electrification::DC1500],
             dead_sections: vec![],
+            height_m: 0.0,
+            width_m: 0.0,
+            axle_load_t: 0.0,
         }
     }
 }
@@ -191,6 +267,12 @@ pub enum Incompat {
     Gauge,
     Power,
     DeadSection,
+    /// 高さが建築限界を超える
+    Height,
+    /// 幅が建築限界を超える
+    Width,
+    /// 軸重が許容軸重を超える
+    AxleLoad,
 }
 
 impl Incompat {
@@ -199,11 +281,27 @@ impl Incompat {
             Incompat::Gauge => "軌間が合いません",
             Incompat::Power => "電化方式に対応していません",
             Incompat::DeadSection => "デッドセクションを通過できません",
+            Incompat::Height => "高さが建築限界を超えます",
+            Incompat::Width => "幅が建築限界を超えます",
+            Incompat::AxleLoad => "軸重が許容軸重を超えます",
         }
     }
 }
 
 impl TrackAttrs {
+    /// 建築限界（指定がなければ標準）
+    pub fn clearance_or_standard(&self) -> Clearance {
+        self.clearance.unwrap_or(Clearance::Standard)
+    }
+
+    /// 許容軸重 [t]（指定がなければ線種の既定）
+    pub fn axle_load_limit_t(&self) -> f64 {
+        self.max_axle_load_t.unwrap_or(match self.track_class {
+            TrackClass::Main | TrackClass::SubMain => DEFAULT_AXLE_LOAD_MAIN_T,
+            TrackClass::Siding | TrackClass::Depot => DEFAULT_AXLE_LOAD_SIDING_T,
+        })
+    }
+
     /// 車両がこの線路に進入できるか。できなければ最初の理由を返す。
     pub fn check(&self, v: &VehicleCompat) -> Result<(), Incompat> {
         if !self.gauges.intersects(v.gauges) {
@@ -218,6 +316,17 @@ impl TrackAttrs {
             if !v.self_powered && !v.dead_sections.contains(&d) {
                 return Err(Incompat::DeadSection);
             }
+        }
+        // 限界・軸重（CR-11）。車両の値が 0 なら照査しない
+        let c = self.clearance_or_standard();
+        if v.height_m > 0.0 && v.height_m > c.height_m() + 1e-9 {
+            return Err(Incompat::Height);
+        }
+        if v.width_m > 0.0 && v.width_m > c.width_m() + 1e-9 {
+            return Err(Incompat::Width);
+        }
+        if v.axle_load_t > 0.0 && v.axle_load_t > self.axle_load_limit_t() + 1e-9 {
+            return Err(Incompat::AxleLoad);
         }
         Ok(())
     }

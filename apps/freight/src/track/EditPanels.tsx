@@ -1,6 +1,6 @@
 // 線路の編集の補助パネル（右パネル、M2 の仕上げ）：属性（T-115）、手動の構造物・速度制限（T-108・T-110）、交差（T-109）。
 // trace: T-108, T-109, T-110, T-115
-import type { AttrsInput, ProfileView, RangeInput } from "../ipc";
+import { CLEARANCES, type AttrsInput, type ProfileView, type RangeInput } from "../ipc";
 import { STRUCTURE_CHOICES } from "./ProfilePanel";
 
 const GAUGES: [string, string][] = [
@@ -102,6 +102,40 @@ export function AttrsPanel({
             }}
           />
           km/h
+        </label>
+        <label>
+          建築限界
+          <select
+            aria-label="建築限界"
+            value={attrs.clearance ?? ""}
+            onChange={(e) => onChange({ ...attrs, clearance: e.target.value || null })}
+          >
+            {CLEARANCES.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          許容軸重
+          <input
+            aria-label="許容軸重"
+            className="kr-radius"
+            placeholder="線種の既定"
+            value={attrs.max_axle_load_t ?? ""}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              onChange({
+                ...attrs,
+                max_axle_load_t:
+                  e.target.value.trim() === "" || !(n > 0)
+                    ? null
+                    : Math.min(40, Math.max(5, Math.round(n * 10) / 10)),
+              });
+            }}
+          />
+          t
         </label>
       </div>
     </section>

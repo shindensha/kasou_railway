@@ -11,7 +11,8 @@
 //! - [`route`]：自動ルート候補（T-113）
 //! - [`profile`]：縦断・制約・構造物・制限速度の下書きの計算（T-106〜T-110）
 //! - [`stock`]：車両の形式・個体・編成の保存と編集（T-301・T-307・FT-002）
-//! - [`runpath`]：確定した線路網の路線に沿った走行計算（T-304・FT-005）
+//! - [`runpath`]：確定した線路網の路線に沿った走行計算（T-304・FT-005）、推進運転と建築限界・軸重の照査（FT-009）
+//! - [`runaround`]：機回しの手順と所要時間（FT-009）
 //! - [`station`]：駅・番線・ホーム・分岐器の属性と配線図（T-201〜T-204・FT-003）、配線能力と留置線（T-206・T-213）
 //! - [`template`]：配線テンプレート（T-205）
 //! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
@@ -30,6 +31,7 @@ pub mod netmodel;
 pub mod network;
 pub mod profile;
 pub mod route;
+pub mod runaround;
 pub mod runpath;
 pub mod signalling;
 pub mod station;

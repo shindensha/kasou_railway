@@ -288,6 +288,7 @@ describe("走行計算のホーム停車（T-202）", () => {
       reverse: false,
       stops: [{ platform: 7, dwell_s: 120 }],
       via: [11],
+      propelling: false,
     });
     // ホームの停車時間が空のときは計算できない
     fireEvent.change(screen.getByLabelText("ホームの停車時間"), { target: { value: "" } });
@@ -360,6 +361,7 @@ describe("走行計算のホーム停車（T-202）", () => {
       reverse: false,
       stops: [],
       via: [],
+      propelling: false,
     });
   });
 });

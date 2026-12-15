@@ -293,6 +293,7 @@ describe("走行計算（T-304）", () => {
       reverse: true,
       stops: [{ at_m: 2000, dwell_s: 60 }],
       via: [],
+      propelling: false,
     });
     expect(screen.getByTestId("run-total").textContent).toBe("6分0秒");
     expect(screen.getByLabelText("駅間の時分").textContent).toContain("3分20秒");
@@ -302,6 +303,29 @@ describe("走行計算（T-304）", () => {
     expect((screen.getByRole("button", { name: "計算する" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it("推進運転と、車両が入れない線路を出す（FT-009）", () => {
+    const onRun = vi.fn();
+    render(
+      <RunPanel
+        consists={[consist]}
+        lines={lines}
+        busy={false}
+        result={{
+          ...result,
+          propelling: true,
+          restrictions: [{ segment: 3, message: "線路 3：高さが建築限界を超えます" }],
+        }}
+        error={null}
+        onRun={onRun}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("推進運転"));
+    fireEvent.click(screen.getByRole("button", { name: "計算する" }));
+    expect(onRun.mock.calls[0]![0].propelling).toBe(true);
+    expect(screen.getByText(/推進運転：15 km\/h 以下/)).toBeTruthy();
+    expect(screen.getByTestId("run-restrictions").textContent).toContain("1 本");
   });
 
   it("路線がないときの案内と運転曲線", () => {

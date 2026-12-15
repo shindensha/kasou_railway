@@ -171,6 +171,7 @@ pub fn run() {
             commands::stock_consist_couple,
             commands::stock_consist_turn,
             commands::run_compute,
+            commands::runaround_compute,
             commands::station_list,
             commands::station_detail,
             commands::station_platforms,

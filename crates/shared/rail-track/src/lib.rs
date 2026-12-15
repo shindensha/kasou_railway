@@ -23,7 +23,8 @@ mod route;
 mod validate;
 
 pub use attrs::{
-    AcHz, DeadSection, Electrification, Gauge, GaugeSet, Incompat, TrackAttrs, TrackClass, VehicleCompat,
+    AcHz, Clearance, DeadSection, Electrification, Gauge, GaugeSet, Incompat, TrackAttrs, TrackClass,
+    VehicleCompat, DEFAULT_AXLE_LOAD_MAIN_T, DEFAULT_AXLE_LOAD_SIDING_T,
 };
 pub use graph::CrossingLegs;
 pub use graph::{Dir, Node, NodeKind, Segment, SwitchLegs, TrackError, TrackGraph, Travel};

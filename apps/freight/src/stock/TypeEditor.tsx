@@ -34,6 +34,9 @@ export const BLANK_TYPE: TypeDto = {
   dead_sections: [],
   tonnage: [],
   coupler: "自連",
+  height_m: 3.8,
+  width_m: 2.95,
+  axles: 4,
 };
 
 type NumKey =
@@ -49,7 +52,10 @@ type NumKey =
   | "res_b"
   | "res_c"
   | "tunnel_factor"
-  | "emergency_decel_kmhps";
+  | "emergency_decel_kmhps"
+  | "height_m"
+  | "width_m"
+  | "axles";
 
 const NUM_FIELDS: [NumKey, string, string][] = [
   ["max_speed_kmh", "最高速度", "km/h"],
@@ -65,6 +71,9 @@ const NUM_FIELDS: [NumKey, string, string][] = [
   ["res_c", "走行抵抗 C", "N/kN/(km/h)²"],
   ["tunnel_factor", "トンネル係数", "倍"],
   ["emergency_decel_kmhps", "非常減速度", "km/h/s"],
+  ["height_m", "外形の高さ", "m"],
+  ["width_m", "外形の幅", "m"],
+  ["axles", "1両の軸数", "軸"],
 ];
 
 /** 入力欄に印を付ける項目（サービスの entity_ids と同じ名前） */
@@ -97,7 +106,7 @@ function fromDraft(d: Draft): TypeDto | string {
   for (const [k, label] of NUM_FIELDS) {
     const v = Number(d.nums[k]);
     if (d.nums[k].trim() === "" || !Number.isFinite(v)) return `${label}を数で入れてください`;
-    out[k] = v;
+    out[k] = k === "axles" || k === "cars" ? Math.round(v) : v;
   }
   const tr = parseCurve(d.traction);
   const br = parseCurve(d.brake);
