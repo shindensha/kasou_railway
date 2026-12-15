@@ -7,18 +7,30 @@
 //! - [`aspect`]：現示体系（3〜6 現示）、分岐側の進路の現示の抑え、信号間隔の式（T-208）
 //! - [`generate`]：継目・出発・場内・閉塞信号の自動配置（T-207・T-208）
 //! - [`check`]：手動編集の後の検査（軌道回路の区切り・信号間隔・警標）
+//! - [`route`]：進路の自動生成（過走余裕・側面防護・制限速度）と競合表（T-209）
+//! - [`interlock`]：連動（進路の設定・鎖錠・接近鎖錠・区分解錠・取消・分岐器・故障、安全不変条件）（T-210）
+//! - [`fuzz`]：連動の性質テスト（ランダムな操作と列車の移動で安全不変条件を確かめる）（T-210）
 //!
-//! trace: T-207, T-208
+//! trace: T-207, T-208, T-209, T-210
 
 pub mod aspect;
 pub mod chain;
 pub mod check;
+pub mod fuzz;
 pub mod generate;
+pub mod interlock;
 pub mod model;
+pub mod route;
+#[cfg(test)]
+pub(crate) mod testutil;
 pub mod tvd;
 
 pub use aspect::{Aspect, AspectSystem, BrakeSpec};
 pub use check::{check, CheckInput, Issue};
 pub use generate::{generate, GenInput, Generated, NewSignal};
+pub use interlock::{Interlocking, Refusal, RouteState};
 pub use model::{Joint, Loc, Origin, Signal, SignalKind};
+pub use route::{
+    conflict, conflict_table, routes, ConflictKind, Route, RouteInput, RouteKind, SignalRef, Span, SwitchPos,
+};
 pub use tvd::{Piece, Tvd, TvdMap};

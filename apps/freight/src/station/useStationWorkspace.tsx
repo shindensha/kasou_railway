@@ -2,13 +2,17 @@
 // 中央は「地図」（駅エリアを描く・直す）と「配線図」（番線・分岐器・ホームを選んで直す）を切り替える。
 // 右に駅の一覧・作成、テンプレート・配線能力・留置計画と、選んだものの属性。下ドックに駅の線路の一覧。
 // 信号・軌道回路（T-207・T-208）：右に自動配置・検査、配線図に継目・信号機、地図に信号機の点。
-// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208
+// 進路・連動（T-209・T-210）：下に進路表、右に進路の詳細・競合と、連動で設定してみる・自己点検。
+// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208, T-209, T-210
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
   type CapabilityView,
+  type RoutesView,
+  type SelfCheck,
   type SignallingView,
+  type TryResult,
   type StablingResult,
   type StationDetail,
   type StationView,
@@ -23,6 +27,7 @@ import {
 import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
+import { RouteInspector, RouteTable, RouteTryPanel, routeMarks } from "./RoutePanel";
 import { Schematic, type Pick } from "./Schematic";
 import { JointInspector, SignalInspector, SignallingPanel, signalsGeoJson } from "./SignalPanel";
 
@@ -55,6 +60,11 @@ export function useStationWorkspace(
   const [sigView, setSigView] = useState<SignallingView | null>(null);
   const [showTvd, setShowTvd] = useState(false);
   const [addingJoint, setAddingJoint] = useState(false);
+  // 進路・連動（T-209・T-210）
+  const [routesV, setRoutesV] = useState<RoutesView | null>(null);
+  const [trying, setTrying] = useState<number[]>([]);
+  const [tryResults, setTryResults] = useState<TryResult[] | null>(null);
+  const [selfCheck, setSelfCheck] = useState<SelfCheck | null>(null);
 
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
@@ -75,6 +85,10 @@ export function useStationWorkspace(
       setSigView(null);
       setShowTvd(false);
       setAddingJoint(false);
+      setRoutesV(null);
+      setTrying([]);
+      setTryResults(null);
+      setSelfCheck(null);
       return;
     }
     if (!active) return;
@@ -160,6 +174,16 @@ export function useStationWorkspace(
       },
       (e: ApiError) => toast.error(formatApiError(e)),
     );
+    api.routesView().then(
+      (v) => {
+        if (alive) setRoutesV(v);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    // 進路の番号は信号・線路が変わると変わる：試す印と結果は消す
+    setTrying([]);
+    setTryResults(null);
+    setSelfCheck(null);
     return () => {
       alive = false;
     };
@@ -171,6 +195,19 @@ export function useStationWorkspace(
       setKind(current.kind);
     }
   }, [current?.id, current?.name, current?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 線路網を変えない読み取り・検査（refresh すると結果が消えるため op と分ける） */
+  const run = async <T,>(f: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(true);
+    try {
+      return await f();
+    } catch (e) {
+      toast.error(formatApiError(e as ApiError));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const op = async <T,>(f: () => Promise<T>, done?: string): Promise<T | undefined> => {
     setBusy(true);
@@ -259,6 +296,9 @@ export function useStationWorkspace(
                   onSelect={setPick}
                   signalling={sigView}
                   showTvd={showTvd}
+                  routeMarks={
+                    pick?.kind === "route" && routesV ? routeMarks(routesV.routes, pick.id) : null
+                  }
                   onAddJoint={
                     addingJoint
                       ? (seg, at) =>
@@ -279,8 +319,23 @@ export function useStationWorkspace(
       </div>
     ) : null;
 
+  const stationRoutes =
+    routesV && currentId !== null
+      ? routesV.routes.filter((r) => r.stations.includes(currentId))
+      : [];
   const inspector = (() => {
     if (!pick) return null;
+    if (pick.kind === "route") {
+      const r = routesV?.routes.find((x) => x.index === pick.id);
+      if (!r) return null;
+      return (
+        <RouteInspector
+          route={r}
+          all={routesV?.routes ?? []}
+          onSelect={(i) => setPick({ kind: "route", id: i })}
+        />
+      );
+    }
     if (pick.kind === "signal") {
       const g = sigView?.signals.find((x) => x.id === pick.id);
       if (!g) return null;
@@ -646,42 +701,82 @@ export function useStationWorkspace(
           }}
         />
       ) : null}
+      {!draft && stationRoutes.length > 0 ? (
+        <RouteTryPanel
+          all={routesV?.routes ?? []}
+          trying={trying}
+          results={tryResults}
+          selfCheck={selfCheck}
+          busy={busy}
+          onTry={() =>
+            void run(async () => {
+              setTryResults(await api.routesTry(trying));
+            })
+          }
+          onClear={() => {
+            setTrying([]);
+            setTryResults(null);
+          }}
+          onSelfCheck={() =>
+            void run(async () => {
+              setSelfCheck(null);
+              setSelfCheck(await api.interlockSelfCheck(10_000));
+            })
+          }
+        />
+      ) : null}
     </div>
   );
 
   const dock =
     detail && detail.tracks.length > 0 ? (
-      <table className="kr-table" aria-label="駅の線路">
-        <thead>
-          <tr>
-            <th>番線</th>
-            <th>種別</th>
-            <th>用途</th>
-            <th>長さ</th>
-            <th>有効長（既定）</th>
-            <th>優先度</th>
-          </tr>
-        </thead>
-        <tbody>
-          {detail.tracks.map((t) => (
-            <tr
-              key={t.id}
-              className={pick?.kind === "track" && pick.id === t.id ? "is-selected" : ""}
-              onClick={() => {
-                setTab("schematic");
-                setPick({ kind: "track", id: t.id });
-              }}
-            >
-              <td>{trackName(t)}</td>
-              <td>{classLabel(t.class)}</td>
-              <td>{t.uses.map(useLabel).join("・")}</td>
-              <td>{Math.round(t.length_m)} m</td>
-              <td>{Math.round(t.default_effective_len_m)} m</td>
-              <td>{t.priority}</td>
+      <>
+        <table className="kr-table" aria-label="駅の線路">
+          <thead>
+            <tr>
+              <th>番線</th>
+              <th>種別</th>
+              <th>用途</th>
+              <th>長さ</th>
+              <th>有効長（既定）</th>
+              <th>優先度</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {detail.tracks.map((t) => (
+              <tr
+                key={t.id}
+                className={pick?.kind === "track" && pick.id === t.id ? "is-selected" : ""}
+                onClick={() => {
+                  setTab("schematic");
+                  setPick({ kind: "track", id: t.id });
+                }}
+              >
+                <td>{trackName(t)}</td>
+                <td>{classLabel(t.class)}</td>
+                <td>{t.uses.map(useLabel).join("・")}</td>
+                <td>{Math.round(t.length_m)} m</td>
+                <td>{Math.round(t.default_effective_len_m)} m</td>
+                <td>{t.priority}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3 className="kr-small">進路表（{stationRoutes.length}）</h3>
+        <RouteTable
+          routes={stationRoutes}
+          selected={pick?.kind === "route" ? pick.id : null}
+          trying={trying}
+          onSelect={(i) => {
+            setTab("schematic");
+            setPick({ kind: "route", id: i });
+          }}
+          onToggleTry={(i) => {
+            setTryResults(null);
+            setTrying((t) => (t.includes(i) ? t.filter((x) => x !== i) : [...t, i]));
+          }}
+        />
+      </>
     ) : (
       <p className="kr-muted">駅を選ぶと、駅の線路の一覧を表示します。</p>
     );

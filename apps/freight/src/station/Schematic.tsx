@@ -2,10 +2,12 @@
 // 線路網と同じ線路を表示するだけで、独自の線路は持たない（STN-016）。
 // 設計の Konva の代わりに SVG で描く（画面のテストと E2E で要素を直接扱えるため）。
 // 信号機・軌道回路の継目（T-207・T-208）も、線路の a 端からの距離を同じ比例で横位置に直して描く。
-// trace: T-201, T-202, T-203, T-207, T-208
+// 選んだ進路（T-209）は太線、過走余裕は破線、競合する進路は半透明の赤で重ねる（STN-011）。
+// trace: T-201, T-202, T-203, T-207, T-208, T-209
 import type { MouseEvent } from "react";
 import type { PlatformView, SchematicSeg, SignallingView, StationDetail } from "../ipc";
 import { trackName } from "./labels";
+import type { RouteMarks } from "./RoutePanel";
 import { SIGNAL_COLOR } from "./SignalPanel";
 
 export type Pick =
@@ -13,7 +15,8 @@ export type Pick =
   | { kind: "switch"; id: number }
   | { kind: "platform"; id: number }
   | { kind: "signal"; id: number }
-  | { kind: "joint"; id: number };
+  | { kind: "joint"; id: number }
+  | { kind: "route"; id: number };
 
 type Props = {
   detail: StationDetail;
@@ -25,6 +28,8 @@ type Props = {
   showTvd?: boolean;
   /** 渡すと、線路をクリックしたときに選ぶ代わりに、その位置に継目を足す */
   onAddJoint?: (segment: number, atM: number) => void;
+  /** 選んだ進路と、競合する進路 */
+  routeMarks?: RouteMarks | null;
 };
 
 /** 軌道回路の色（番号で回す） */
@@ -112,7 +117,15 @@ function bodyLane(points: [number, number][]): number {
   return best;
 }
 
-export function Schematic({ detail, selected, onSelect, signalling, showTvd, onAddJoint }: Props) {
+export function Schematic({
+  detail,
+  selected,
+  onSelect,
+  signalling,
+  showTvd,
+  onAddJoint,
+  routeMarks,
+}: Props) {
   const L = detail.layout;
   const span = Math.max(L.x_max - L.x_min, 1);
   const lanes = L.lane_max - L.lane_min;
@@ -132,6 +145,15 @@ export function Schematic({ detail, selected, onSelect, signalling, showTvd, onA
     const x0 = seg.points[0]![0];
     const x1 = seg.points[seg.points.length - 1]![0];
     return { x: sx(x), y: sy(laneAt(seg.points, x)), right: x1 >= x0 };
+  };
+  /** 線路の一部（a 端からの from〜to）の折れ線（画面座標） */
+  const spanPoints = (segment: number, fromM: number, toM: number): string | null => {
+    const seg = segById.get(segment);
+    const t = trackById.get(segment);
+    if (!seg || !t) return null;
+    return clip(seg.points, xOnSeg(seg, t.length_m, fromM), xOnSeg(seg, t.length_m, toM))
+      .map(([x, l]) => `${sx(x)},${sy(l)}`)
+      .join(" ");
   };
   /** クリックした位置（画面の横位置）。SVG の座標変換が使えなければ clientX をそのまま使う */
   const clickX = (e: MouseEvent<SVGElement>) => {
@@ -297,6 +319,33 @@ export function Schematic({ detail, selected, onSelect, signalling, showTvd, onA
           </g>
         );
       })}
+      {routeMarks
+        ? (
+            [
+              ["conflict", routeMarks.conflicts],
+              ["path", routeMarks.path],
+              ["overlap", routeMarks.overlap],
+            ] as const
+          ).flatMap(([kind, spans]) =>
+            spans.map((sp, k) => {
+              const pts = spanPoints(sp.segment, sp.from_m, sp.to_m);
+              return pts ? (
+                <polyline
+                  key={`rt-${kind}-${k}`}
+                  data-testid={`route-${kind}`}
+                  className={`kr-sch-route is-${kind}`}
+                  points={pts}
+                  fill="none"
+                  stroke={kind === "conflict" ? "#e74c3c" : "#e67e22"}
+                  strokeOpacity={kind === "conflict" ? 0.35 : 0.9}
+                  strokeWidth={kind === "conflict" ? 9 : 6}
+                  strokeDasharray={kind === "overlap" ? "6 4" : undefined}
+                  strokeLinecap="round"
+                />
+              ) : null;
+            }),
+          )
+        : null}
       {signalling
         ? signalling.joints.map((j) => {
             const p = posOn(j.segment, j.at_m);

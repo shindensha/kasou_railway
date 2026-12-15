@@ -756,3 +756,31 @@ pub async fn joint_add(st: State<'_, AppState>, segment: i64, at_m: f64) -> ApiR
 pub async fn joint_remove(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
     on_writer(&st, move |w| net_edit(w, move |n| sig::remove_joint(n, id))).await
 }
+
+// ---- 進路・連動（T-209・T-210） ----
+
+use app_service_freight::interlocking as ilk;
+
+/// 進路の一覧と競合表。
+#[tauri::command]
+pub async fn routes_view(st: State<'_, AppState>) -> ApiResult<ilk::RoutesView> {
+    on_writer(&st, |w| Ok(ilk::view(&app_service_freight::network::current(w)?))).await
+}
+
+/// 新しい連動装置で、進路をこの順に設定してみる。
+#[tauri::command]
+pub async fn routes_try(st: State<'_, AppState>, input: ilk::TryInput) -> ApiResult<Vec<ilk::TryResult>> {
+    on_writer(&st, move |w| {
+        ilk::try_set(&app_service_freight::network::current(w)?, &input)
+    })
+    .await
+}
+
+/// 連動の自己点検（ランダムな操作と列車の移動で安全不変条件を確かめる）。
+#[tauri::command]
+pub async fn interlock_self_check(st: State<'_, AppState>, steps: usize) -> ApiResult<ilk::SelfCheck> {
+    on_writer(&st, move |w| {
+        ilk::self_check(&app_service_freight::network::current(w)?, steps, 1)
+    })
+    .await
+}

@@ -15,12 +15,14 @@
 //! - [`station`]：駅・番線・ホーム・分岐器の属性と配線図（T-201〜T-204・FT-003）、配線能力と留置線（T-206・T-213）
 //! - [`template`]：配線テンプレート（T-205）
 //! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
+//! - [`interlocking`]：進路・競合表と、連動で試す操作・自己点検（T-209・T-210）
 //!
 //! trace: T-007, FT-008, T-301, T-304
 
 pub mod align;
 pub mod api;
 pub mod calc;
+pub mod interlocking;
 pub mod netedit;
 pub mod netmodel;
 pub mod network;

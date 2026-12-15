@@ -557,3 +557,20 @@ input[type="text"] {
   text-decoration: underline dotted;
   font: inherit;
 }
+/* 進路（T-209） */
+.kr-sch-route {
+  pointer-events: none;
+}
+.kr-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 8px;
+  margin: 4px 0;
+  font-size: 0.9em;
+}
+.kr-dl dt {
+  color: #666;
+}
+.kr-dl dd {
+  margin: 0;
+}
