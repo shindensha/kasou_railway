@@ -180,8 +180,8 @@ export function RouteTryPanel({
       </div>
       {results ? (
         <ul className="kr-issues kr-issue-links" aria-label="設定の結果">
-          {results.map((r) => (
-            <li key={r.route} className={r.ok ? "" : "kr-warn"}>
+          {results.map((r, idx) => (
+            <li key={`${r.route}-${idx}`} className={r.ok ? "" : "kr-warn"}>
               {name(r.route)}：
               {r.ok
                 ? `${r.state}${r.proceed ? "（信号は進行）" : "（信号は停止）"}`

@@ -380,7 +380,7 @@ impl Interlocking {
             if let Some(s) = self.sw.get_mut(&n) {
                 s.locks.insert(r, p);
                 if s.moving.is_none() && s.pos != p {
-                    s.moving = Some((p, now + THROW_MS));
+                    s.moving = Some((p, now.saturating_add(THROW_MS)));
                 }
             }
         }
@@ -402,7 +402,7 @@ impl Interlocking {
             RouteState::CancelPending => Ok(()),
             RouteState::Approached => {
                 self.rt[r].state = RouteState::CancelPending;
-                self.rt[r].cancel_until = self.now_ms + APPROACH_LOCK_MS;
+                self.rt[r].cancel_until = self.now_ms.saturating_add(APPROACH_LOCK_MS);
                 Ok(())
             }
             RouteState::Setting | RouteState::Locked | RouteState::Cleared => {
@@ -430,7 +430,7 @@ impl Interlocking {
             return Ok(());
         }
         movable?;
-        s.moving = Some((p, now + THROW_MS));
+        s.moving = Some((p, now.saturating_add(THROW_MS)));
         Ok(())
     }
 
@@ -614,7 +614,7 @@ impl Interlocking {
                 self.rt[r].released += 1;
             }
             if let Some(at) = self.rt[r].last_entered_at {
-                if !self.rt[r].overlap_released && now >= at + OVERLAP_RELEASE_MS {
+                if !self.rt[r].overlap_released && now >= at.saturating_add(OVERLAP_RELEASE_MS) {
                     self.release_overlap(r);
                 }
             }
@@ -647,7 +647,8 @@ impl Interlocking {
                     }
                 }
                 for (n, p) in route.all_points() {
-                    if !self.in_position(n, p) || self.sw[&n].locks.get(&r) != Some(&p) {
+                    let locked = self.sw.get(&n).and_then(|s| s.locks.get(&r)) == Some(&p);
+                    if !self.in_position(n, p) || !locked {
                         return Err(format!(
                             "INV-1/7：進路 {r} の分岐器 {} が所定の向きで鎖錠されていない",
                             n.raw()

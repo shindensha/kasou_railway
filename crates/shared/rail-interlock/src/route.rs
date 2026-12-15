@@ -424,7 +424,7 @@ impl Gen<'_, '_> {
         used.extend(overlap_points.iter().copied());
         let mut all_spans = path.clone();
         all_spans.extend(overlap.iter().copied());
-        let flank = self.flank(&path, &used);
+        let flank = self.flank(&all_spans, &used);
         let tvds = tvds_of(self.inp.tvds, &path);
         let overlap_tvds: Vec<usize> = tvds_of(self.inp.tvds, &overlap)
             .into_iter()

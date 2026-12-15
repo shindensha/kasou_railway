@@ -86,6 +86,9 @@ export function useStationWorkspace(
       setShowTvd(false);
       setAddingJoint(false);
       setRoutesV(null);
+      setTrying([]);
+      setTryResults(null);
+      setSelfCheck(null);
       return;
     }
     if (!active) return;
@@ -192,6 +195,19 @@ export function useStationWorkspace(
       setKind(current.kind);
     }
   }, [current?.id, current?.name, current?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 線路網を変えない読み取り・検査（refresh すると結果が消えるため op と分ける） */
+  const run = async <T,>(f: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(true);
+    try {
+      return await f();
+    } catch (e) {
+      toast.error(formatApiError(e as ApiError));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const op = async <T,>(f: () => Promise<T>, done?: string): Promise<T | undefined> => {
     setBusy(true);
@@ -693,7 +709,7 @@ export function useStationWorkspace(
           selfCheck={selfCheck}
           busy={busy}
           onTry={() =>
-            void op(async () => {
+            void run(async () => {
               setTryResults(await api.routesTry(trying));
             })
           }
@@ -702,7 +718,7 @@ export function useStationWorkspace(
             setTryResults(null);
           }}
           onSelfCheck={() =>
-            void op(async () => {
+            void run(async () => {
               setSelfCheck(null);
               setSelfCheck(await api.interlockSelfCheck(10_000));
             })

@@ -229,31 +229,33 @@ pub fn try_set(net: &Network, input: &TryInput) -> ApiResult<Vec<TryResult>> {
         ));
     }
     let mut il = interlocking(net, &b);
-    let mut refused: BTreeMap<usize, String> = BTreeMap::new();
+    let mut outcomes: Vec<Option<String>> = Vec::with_capacity(input.routes.len());
     for r in &input.routes {
-        if let Err(e) = il.request(*r) {
-            let msg = match e {
+        let msg = match il.request(*r) {
+            Ok(()) => None,
+            Err(e) => Some(match e {
                 rail_interlock::Refusal::Conflict { route } => {
                     format!("競合する進路（{}）が設定されています", route_name(&b, route))
                 }
                 other => other.message_ja(),
-            };
-            refused.insert(*r, msg);
-        }
+            }),
+        };
+        outcomes.push(msg);
     }
     il.tick(THROW_MS);
     il.check().map_err(|e| err(413, e))?;
     Ok(input
         .routes
         .iter()
-        .map(|r| {
+        .zip(outcomes)
+        .map(|(r, msg)| {
             let st = il.state(*r);
             TryResult {
                 route: *r,
-                ok: !refused.contains_key(r),
+                ok: msg.is_none(),
                 state: st.label_ja().into(),
                 proceed: il.signal_proceed(*r),
-                message: refused.get(r).cloned().unwrap_or_default(),
+                message: msg.unwrap_or_default(),
             }
         })
         .collect())
@@ -471,6 +473,15 @@ mod tests {
         )
         .unwrap();
         assert!(r[0].proceed && r[0].state == "開通");
+        // 同じ進路を2回要求すると、1回目は開通し2回目だけ断られる
+        let dup = try_set(
+            &n,
+            &TryInput {
+                routes: vec![idx("W→1"), idx("W→1")],
+            },
+        )
+        .unwrap();
+        assert!(dup[0].ok && !dup[1].ok);
         assert_eq!(
             try_set(&n, &TryInput { routes: vec![99_999] }).unwrap_err().code,
             "E-SIG-411"
