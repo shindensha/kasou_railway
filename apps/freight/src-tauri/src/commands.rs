@@ -784,3 +784,22 @@ pub async fn interlock_self_check(st: State<'_, AppState>, steps: usize) -> ApiR
     })
     .await
 }
+
+// ---- 閉塞方式（T-211） ----
+
+use app_service_freight::blocks;
+
+/// 駅間区間と閉塞方式の一覧。
+#[tauri::command]
+pub async fn blocks_view(st: State<'_, AppState>) -> ApiResult<Vec<blocks::SectionView>> {
+    on_writer(&st, |w| {
+        Ok(blocks::view(&app_service_freight::network::current(w)?))
+    })
+    .await
+}
+
+/// 駅間区間の閉塞方式を設定する（方式なしで既定に戻す）。
+#[tauri::command]
+pub async fn block_set(st: State<'_, AppState>, input: blocks::SetBlockInput) -> ApiResult<()> {
+    on_writer(&st, move |w| net_edit(w, move |n| blocks::set(n, &input))).await
+}

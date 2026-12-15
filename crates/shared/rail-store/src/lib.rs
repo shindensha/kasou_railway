@@ -59,4 +59,9 @@ static SHARED_MIGRATIONS: &[Migration] = &[
         name: "signal",
         sql: include_str!("../migrations/shared/V6__signal.sql"),
     },
+    Migration {
+        version: 7,
+        name: "block",
+        sql: include_str!("../migrations/shared/V7__block.sql"),
+    },
 ];

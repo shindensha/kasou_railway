@@ -1020,6 +1020,7 @@ pub fn delete(net: &mut Network, s: SegmentId) -> ApiResult<String> {
         net.platforms.retain(|_, f| f.segment != *x);
         net.joints.retain(|_, j| j.loc.seg != *x);
         net.signals.retain(|_, g| g.loc.seg != *x);
+        net.block_cfg.remove(x);
     }
     net.graph.remove_segments(&group).map_err(track_err)?;
     for n in touched {

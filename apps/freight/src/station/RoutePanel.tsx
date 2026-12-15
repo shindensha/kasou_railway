@@ -106,6 +106,8 @@ export function RouteInspector({ route, all, onSelect }: InspectorProps) {
         <dd>{route.flank.map((p) => `${p.node} ${posLabel(p.pos)}`).join("、") || "なし"}</dd>
         <dt>軌道回路</dt>
         <dd>{route.tvds.join(" → ")}</dd>
+        <dt>駅間の閉塞</dt>
+        <dd>{route.block ?? "なし（駅の中）"}</dd>
         <dt>過走余裕</dt>
         <dd>
           {route.exit === null

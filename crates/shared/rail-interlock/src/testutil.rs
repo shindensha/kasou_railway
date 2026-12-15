@@ -64,6 +64,7 @@ pub(crate) struct Layout {
     pub tvds: crate::TvdMap,
     pub signals: Vec<(i64, crate::Signal)>,
     pub routes: Vec<crate::Route>,
+    pub station_of: BTreeMap<SegmentId, i64>,
 }
 
 /// 信号を自動で置き、進路を作る（分岐器の反位側は 45 km/h、線路は 100 km/h）。
@@ -110,10 +111,25 @@ pub(crate) fn layout(g: TrackGraph, station_of: &BTreeMap<SegmentId, i64>) -> La
         tvds,
         signals,
         routes,
+        station_of: station_of.clone(),
     }
 }
 
-/// 連動装置（分岐器はすべて定位から）。
+/// 駅間区間
+pub(crate) fn sections(l: &Layout) -> Vec<crate::Section> {
+    crate::find_sections(&l.g, &l.station_of, &l.tvds)
+}
+
+/// 連動装置（分岐器はすべて定位から）。閉塞方式は既定（単線＝単線自動閉塞、複線＝自動閉塞）か `method`。
+pub(crate) fn interlocking_with(l: &Layout, method: Option<crate::BlockMethod>) -> crate::Interlocking {
+    let mut il = interlocking(l);
+    let secs = sections(l);
+    let setups = secs.iter().map(|s| crate::BlockSetup::of(s, method)).collect();
+    il.set_blocks(setups, crate::route_sections(&l.routes, &secs));
+    il
+}
+
+/// 連動装置（分岐器はすべて定位から、閉塞方式なし）。
 pub(crate) fn interlocking(l: &Layout) -> crate::Interlocking {
     let sw: Vec<_> =
         l.g.nodes()

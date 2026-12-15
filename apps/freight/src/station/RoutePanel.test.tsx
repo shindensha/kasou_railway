@@ -25,6 +25,7 @@ const route = (o: Partial<RouteView>): RouteView => ({
   overlap_tvds: ["3T"],
   stations: [1],
   conflicts: [{ route: 1, reasons: ["軌道回路の共有", "分岐器の向き"] }],
+  block: null,
   ...o,
 });
 

@@ -26,6 +26,10 @@ pub struct Built {
     pub tvds: TvdMap,
     pub signals: Vec<(i64, Signal)>,
     pub routes: Vec<Route>,
+    /// 駅間区間（T-211）
+    pub sections: Vec<rail_interlock::Section>,
+    /// 進路 → （駅間区間、順方向か、駅間に入る進路か）
+    pub route_sections: Vec<Option<(usize, bool, bool)>>,
 }
 
 /// 進路を作る。
@@ -50,10 +54,14 @@ pub fn build(net: &Network) -> Built {
                 .unwrap_or(DEFAULT_LINE_KMH)
         },
     });
+    let sections = rail_interlock::find_sections(&net.graph, &crate::signalling::station_map(net), &tvds);
+    let route_sections = rail_interlock::route_sections(&rs, &sections);
     Built {
         tvds,
         signals,
         routes: rs,
+        sections,
+        route_sections,
     }
 }
 
@@ -65,7 +73,26 @@ pub fn interlocking(net: &Network, b: &Built) -> Interlocking {
         .filter(|n| matches!(n.kind, NodeKind::Switch(_)))
         .map(|n| (n.id, b.tvds.of_node(n.id)))
         .collect();
-    Interlocking::new(b.routes.clone(), b.tvds.tvds.len(), &sw)
+    let mut il = Interlocking::new(b.routes.clone(), b.tvds.tvds.len(), &sw);
+    let setups = b
+        .sections
+        .iter()
+        .map(|s| crate::blocks::setup_of(net, s))
+        .collect();
+    il.set_blocks(setups, b.route_sections.clone());
+    il
+}
+
+/// 駅間区間の名前（「A駅〜B駅」）
+fn section_name(net: &Network, b: &Built, s: usize) -> String {
+    let name = |id: Option<i64>| match id.and_then(|i| net.stations.get(&i)) {
+        Some(x) => x.name.clone(),
+        None => "線路の端".to_string(),
+    };
+    match b.sections.get(s) {
+        Some(x) => format!("{}〜{}", name(x.ends[0]), name(x.ends[1])),
+        None => (s + 1).to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +138,8 @@ pub struct RouteView {
     /// 進路が通る駅
     pub stations: Vec<i64>,
     pub conflicts: Vec<ConflictView>,
+    /// 通る駅間区間（「A駅〜B駅（単線自動閉塞）」）
+    pub block: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,6 +225,10 @@ pub fn view(net: &Network) -> RoutesView {
                         reasons: ks.iter().map(|k| k.label_ja().to_string()).collect(),
                     })
                     .collect(),
+                block: b.route_sections[i].map(|(s, _, _)| {
+                    let m = crate::blocks::setup_of(net, &b.sections[s]).method;
+                    format!("{}（{}）", section_name(net, &b, s), m.label_ja())
+                }),
             }
         })
         .collect();
@@ -237,6 +270,18 @@ pub fn try_set(net: &Network, input: &TryInput) -> ApiResult<Vec<TryResult>> {
                 rail_interlock::Refusal::Conflict { route } => {
                     format!("競合する進路（{}）が設定されています", route_name(&b, route))
                 }
+                rail_interlock::Refusal::BlockDirection { section } => format!(
+                    "駅間 {} の向きが違います（逆向きの進路か列車があります）",
+                    section_name(net, &b, section)
+                ),
+                rail_interlock::Refusal::BlockOccupied { section } => format!(
+                    "駅間 {} に列車がいます（駅間に1列車）",
+                    section_name(net, &b, section)
+                ),
+                rail_interlock::Refusal::NoToken { section } => format!(
+                    "駅間 {} の通票がこちらの駅にありません",
+                    section_name(net, &b, section)
+                ),
                 other => other.message_ja(),
             }),
         };
@@ -515,5 +560,81 @@ mod tests {
         let (n2, _) = line_with_station(3000.0, 1, 800.0, 2200.0);
         assert_eq!(self_check(&n2, 1000, 1).unwrap_err().code, "E-SIG-411");
         assert_eq!(self_check(&n, 10, 1).unwrap_err().code, "E-SIG-412");
+    }
+
+    /// AC（T-211）：単線の駅間で、両側の駅から出る進路は同時に開かない（連動で試す）
+    #[test]
+    fn single_track_opposing_departures() {
+        let mut n = crate::blocks::tests::two_stations();
+        let b = build(&n);
+        let mid = b
+            .sections
+            .iter()
+            .position(|s| s.ends.iter().all(Option::is_some))
+            .unwrap();
+        let dep = |fwd: bool| {
+            (0..b.routes.len())
+                .find(|r| b.route_sections[*r] == Some((mid, fwd, true)))
+                .unwrap()
+        };
+        let (east, west) = (dep(true), dep(false));
+        // 競合表では競合しない（軌道回路を共有しない）が、閉塞方式が断る
+        assert!(!view(&n).routes[east].conflicts.iter().any(|c| c.route == west));
+        let r = try_set(
+            &n,
+            &TryInput {
+                routes: vec![east, west],
+            },
+        )
+        .unwrap();
+        assert!(r[0].ok && r[0].proceed);
+        assert!(!r[1].ok);
+        assert!(
+            r[1].message.contains("試験駅〜B駅") && r[1].message.contains("向き"),
+            "{}",
+            r[1].message
+        );
+        // 逆の順でも同じ
+        let r = try_set(
+            &n,
+            &TryInput {
+                routes: vec![west, east],
+            },
+        )
+        .unwrap();
+        assert!(r[0].ok && !r[1].ok);
+        // 進路の一覧に区間と方式が出る
+        assert_eq!(
+            view(&n).routes[east].block.as_deref(),
+            Some("試験駅〜B駅（単線自動閉塞）")
+        );
+        // 票券：通票は区間の始まりの側の駅。反対側からは入れない
+        let key = b.sections[mid].key.raw();
+        crate::blocks::set(
+            &mut n,
+            &crate::blocks::SetBlockInput {
+                key,
+                method: Some("token".into()),
+                exchange_s: None,
+            },
+        )
+        .unwrap();
+        let r = try_set(&n, &TryInput { routes: vec![west] }).unwrap();
+        assert!(!r[0].ok && r[0].message.contains("通票"), "{}", r[0].message);
+        assert!(try_set(&n, &TryInput { routes: vec![east] }).unwrap()[0].ok);
+        // 方式ごとの自己点検（単線自動・駅間1閉塞・票券・移動閉塞）で違反 0
+        for m in ["single_auto", "single_one", "token", "moving"] {
+            crate::blocks::set(
+                &mut n,
+                &crate::blocks::SetBlockInput {
+                    key,
+                    method: Some(m.into()),
+                    exchange_s: None,
+                },
+            )
+            .unwrap();
+            let c = self_check(&n, 20_000, 3).unwrap_or_else(|e| panic!("{m}: {}", e.message_ja));
+            assert!(c.entries > 50, "{m}: {c:?}");
+        }
     }
 }
