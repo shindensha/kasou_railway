@@ -597,6 +597,31 @@ pub async fn industry_edit(
     on_writer(&st, move |w| app_service_freight::industry::edit(w, edit)).await
 }
 
+/// 拠点の一覧と、置ける種類（FT-206）。
+#[tauri::command]
+pub async fn site_list(st: State<'_, AppState>) -> ApiResult<app_service_freight::sites::SitesView> {
+    on_writer(&st, app_service_freight::sites::list).await
+}
+
+/// 拠点を置く・直す・消す（FT-206・FT-209、元に戻せる）。
+#[tauri::command]
+pub async fn site_edit(
+    st: State<'_, AppState>,
+    edit: app_service_freight::sites::SiteEdit,
+) -> ApiResult<app_service_freight::sites::SitesView> {
+    on_writer(&st, move |w| app_service_freight::sites::edit(w, edit)).await
+}
+
+/// 拠点の詳細と日ごとの見通し（FT-211）。
+#[tauri::command]
+pub async fn site_detail(
+    st: State<'_, AppState>,
+    id: i64,
+    days: u32,
+) -> ApiResult<app_service_freight::sites::SiteDetail> {
+    on_writer(&st, move |w| app_service_freight::sites::get_detail(w, id, days)).await
+}
+
 /// 機回しの手順と所要時間（FT-009）。
 #[tauri::command]
 pub async fn runaround_compute(

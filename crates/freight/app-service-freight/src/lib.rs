@@ -18,6 +18,7 @@
 //! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
 //! - [`blocks`]：駅間区間と閉塞方式の設定（T-211）
 //! - [`industry`]：品目・種類のカタログとプレイヤーの調整の保存（FT-201・FT-202）
+//! - [`sites`]：拠点（工場・倉庫・消費地）の配置・編集と詳細（FT-206・FT-209・FT-211）
 //! - [`interlocking`]：進路・競合表と、連動で試す操作・自己点検（T-209・T-210）
 //!
 //! trace: T-007, FT-008, T-301, T-304
@@ -36,6 +37,7 @@ pub mod route;
 pub mod runaround;
 pub mod runpath;
 pub mod signalling;
+pub mod sites;
 pub mod station;
 pub mod stock;
 pub mod stock_presets;
