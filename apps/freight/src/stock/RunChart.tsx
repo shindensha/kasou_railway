@@ -112,8 +112,8 @@ export function RunChart({ run, compare = [], onPin, onUnpin }: Props) {
     1,
     ...series.map((r) => xOf(r.result.profile[r.result.profile.length - 1]!)),
   );
-  const lo = range?.lo ?? 0;
-  const hi = range?.hi ?? fullHi;
+  const lo = range && range.lo < fullHi ? range.lo : 0;
+  const hi = range && range.lo < fullHi ? Math.min(range.hi, fullHi) : fullHi;
   const ytop =
     tab === "tl"
       ? Math.max(1, Math.ceil(Math.max(...series.map((r) => r.result.length_m)) / 1000))
@@ -253,13 +253,8 @@ export function RunChart({ run, compare = [], onPin, onUnpin }: Props) {
   const readout = (() => {
     if (hover === null || hover < lo || hover > hi) return null;
     const pts = run.result.profile;
-    const idx = Math.min(
-      pts.length - 1,
-      Math.max(
-        0,
-        pts.findIndex((p) => xOf(p) >= hover),
-      ),
-    );
+    const found = pts.findIndex((p) => xOf(p) >= hover);
+    const idx = found < 0 ? pts.length - 1 : found;
     const p = pts[idx]!;
     return { px: x(hover), p };
   })();
@@ -364,12 +359,19 @@ export function RunChart({ run, compare = [], onPin, onUnpin }: Props) {
           aria-label="縦断図"
           data-testid="run-elevation"
         >
-          <polyline
-            points={elevPts.map(([s, h]) => `${x(s)},${ez(h)}`).join(" ")}
-            fill="none"
-            stroke="#7f6a4f"
-            strokeWidth={1.5}
-          />
+          <defs>
+            <clipPath id="kr-elev-clip">
+              <rect x={PAD.l} y={0} width={plotW} height={ELEV_H} />
+            </clipPath>
+          </defs>
+          <g clipPath="url(#kr-elev-clip)">
+            <polyline
+              points={elevPts.map(([s, h]) => `${x(s)},${ez(h)}`).join(" ")}
+              fill="none"
+              stroke="#7f6a4f"
+              strokeWidth={1.5}
+            />
+          </g>
           <text x={PAD.l - 4} y={12} textAnchor="end" fontSize="9">
             {Math.round(zmax)}m
           </text>
