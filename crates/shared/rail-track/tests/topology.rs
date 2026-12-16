@@ -465,3 +465,129 @@ mod attrs {
         assert_eq!(seg.attrs, TrackAttrs::default());
     }
 }
+
+// ---- 建築限界・軸重（FT-009）----
+
+mod clearance {
+    use rail_core::geo::LonLat;
+    use rail_track::*;
+
+    fn p(x: f64) -> LonLat {
+        LonLat::new(139.0 + x * 0.01, 35.0)
+    }
+
+    fn tall_heavy() -> VehicleCompat {
+        VehicleCompat {
+            height_m: 4.0,
+            width_m: 2.95,
+            axle_load_t: 16.8,
+            ..VehicleCompat::dc_electric_narrow()
+        }
+    }
+
+    #[test]
+    fn clearance_and_axle_load_are_checked() {
+        let v = tall_heavy();
+        let std = TrackAttrs::default();
+        assert_eq!(std.check(&v), Ok(()), "標準の限界 4.10 m・本線 18 t に入る");
+        let reduced = TrackAttrs {
+            clearance: Some(Clearance::Reduced),
+            ..TrackAttrs::default()
+        };
+        assert_eq!(
+            reduced.check(&v),
+            Err(Incompat::Height),
+            "狭小 3.90 m に 4.0 m は入らない"
+        );
+        let wide = VehicleCompat {
+            height_m: 3.8,
+            width_m: 3.2,
+            ..v.clone()
+        };
+        assert_eq!(std.check(&wide), Err(Incompat::Width));
+        let large = TrackAttrs {
+            clearance: Some(Clearance::Large),
+            ..TrackAttrs::default()
+        };
+        assert_eq!(large.check(&wide), Ok(()));
+        // 側線の既定は 16 t、指定すればその値
+        let siding = TrackAttrs {
+            track_class: TrackClass::Siding,
+            ..TrackAttrs::default()
+        };
+        assert_eq!(siding.axle_load_limit_t(), DEFAULT_AXLE_LOAD_SIDING_T);
+        assert_eq!(siding.check(&v), Err(Incompat::AxleLoad));
+        let strong = TrackAttrs {
+            max_axle_load_t: Some(17.0),
+            ..siding
+        };
+        assert_eq!(strong.check(&v), Ok(()));
+        // 0 は照査しない（古いデータ）
+        let unknown = VehicleCompat {
+            height_m: 0.0,
+            width_m: 0.0,
+            axle_load_t: 0.0,
+            ..v
+        };
+        assert_eq!(reduced.check(&unknown), Ok(()));
+        assert!(!Incompat::Height.message_ja().is_empty());
+        assert_eq!(Clearance::from_code("reduced"), Some(Clearance::Reduced));
+        assert_eq!(Clearance::Large.code(), "large");
+    }
+
+    /// 行き違い設備の本線が狭小の限界・弱い軌道なら、背の高い・重い車両は副本線を通る。
+    #[test]
+    fn route_search_avoids_restricted_tracks() {
+        let mut g = TrackGraph::new();
+        let w = g.add_node(p(0.0), NodeKind::BufferStop);
+        let e = g.add_node(p(3.0), NodeKind::BufferStop);
+        let s1 = g.add_node(p(1.0), NodeKind::Plain);
+        let s2 = g.add_node(p(2.0), NodeKind::Plain);
+        let a = g.add_segment(w, s1, 500.0).unwrap();
+        let main = g.add_segment(s1, s2, 300.0).unwrap();
+        let side = g.add_segment(s1, s2, 305.0).unwrap();
+        let b = g.add_segment(s2, e, 500.0).unwrap();
+        for (n, toe) in [(s1, a), (s2, b)] {
+            g.set_kind(
+                n,
+                NodeKind::Switch(SwitchLegs {
+                    toe,
+                    branches: vec![main, side],
+                }),
+            )
+            .unwrap();
+        }
+        let from = Travel {
+            seg: a,
+            dir: Dir::AtoB,
+        };
+        let via = |g: &TrackGraph, v: &VehicleCompat| g.route_for(from, b, v).map(|r| r[1].seg);
+        let v = tall_heavy();
+        assert_eq!(via(&g, &v), Some(main), "制約がなければ本線（ID の若い方）");
+        g.set_attrs(
+            main,
+            TrackAttrs {
+                clearance: Some(Clearance::Reduced),
+                ..TrackAttrs::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(via(&g, &v), Some(side), "背の高い車両は狭小の本線を避ける");
+        let low = VehicleCompat {
+            height_m: 3.8,
+            ..v.clone()
+        };
+        assert_eq!(via(&g, &low), Some(main));
+        // 副本線も軸重 15 t にすると、16.8 t の車両は通れない
+        g.set_attrs(
+            side,
+            TrackAttrs {
+                max_axle_load_t: Some(15.0),
+                ..TrackAttrs::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(via(&g, &v), None);
+        assert_eq!(via(&g, &low), Some(main));
+    }
+}

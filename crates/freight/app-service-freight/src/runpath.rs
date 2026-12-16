@@ -61,6 +61,8 @@ pub fn via_steps(
     if via.is_empty() {
         return Ok(steps.to_vec());
     }
+    // 建築限界・軸重はトンネルの既定（狭小）も含めて照査する（FT-009）
+    let graph = net.effective_graph();
     let mut out = vec![*first];
     let targets: Vec<SegmentId> = via.iter().map(|v| SegmentId::new(*v)).chain([last.seg]).collect();
     for (k, to) in targets.iter().enumerate() {
@@ -74,12 +76,12 @@ pub fn via_steps(
         if cur.seg == *to && k + 1 < targets.len() {
             continue;
         }
-        let r = net.graph.route_for(cur, *to, compat).ok_or_else(|| {
+        let r = graph.route_for(cur, *to, compat).ok_or_else(|| {
             crate::station::err(
                 407,
                 if k + 1 < targets.len() {
                     format!(
-                        "線路 {} を経由する経路がありません（分岐の向き・車両の対応を確かめてください）",
+                        "線路 {} を経由する経路がありません（分岐の向き・車両の対応・建築限界・軸重を確かめてください）",
                         to.raw()
                     )
                 } else {
@@ -214,6 +216,46 @@ pub struct RunInput {
     /// 経由する線路（駅の番線など、通る順）
     #[serde(default)]
     pub via: Vec<i64>,
+    /// 推進運転（機関車が最後部で押す。全区間 [`PROPEL_KMH`] 以下、FT-009）
+    #[serde(default)]
+    pub propelling: bool,
+}
+
+/// 推進運転の制限速度 [km/h]（FT-009）
+pub const PROPEL_KMH: f64 = 15.0;
+
+/// 経路の線路のうち、車両が入れないもの（建築限界・軸重・軌間・電化など、FT-009）。
+/// 同じ線路は1回だけ挙げる。
+pub fn restrictions(net: &Network, steps: &[Travel], compat: &rail_track::VehicleCompat) -> Vec<Restriction> {
+    let mut out: Vec<Restriction> = Vec::new();
+    for t in steps {
+        if out.iter().any(|r| r.segment == t.seg.raw()) {
+            continue;
+        }
+        let Some(a) = net.effective_attrs(t.seg) else {
+            continue;
+        };
+        if let Err(e) = a.check(compat) {
+            let name = net
+                .roles
+                .get(&t.seg)
+                .map(|r| r.number.clone())
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| format!("線路 {}", t.seg.raw()));
+            out.push(Restriction {
+                segment: t.seg.raw(),
+                message: format!("{name}：{}", e.message_ja()),
+            });
+        }
+    }
+    out
+}
+
+/// 車両が入れない線路（走行計算の警告、FT-009）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Restriction {
+    pub segment: i64,
+    pub message: String,
 }
 
 /// 停車の指定：`platform` があればそのホーム（停止位置は進行方向側の端）、なければ距離 `at_m`。
@@ -296,6 +338,10 @@ pub struct RunView {
     pub warnings: Vec<String>,
     pub consist_name: String,
     pub line_name: String,
+    /// 車両が入れない線路（建築限界・軸重など、FT-009）
+    pub restrictions: Vec<Restriction>,
+    /// 推進運転で計算した
+    pub propelling: bool,
 }
 
 /// 編成・線路網を読んで走行計算をする（読み取りだけ、元に戻す操作は作らない）。
@@ -324,7 +370,16 @@ pub fn compute(stock: &crate::stock::StockData, net: &Network, input: &RunInput)
         &input.via,
         &train.compat(),
     )?;
-    let path = steps_path(net, &steps)?;
+    let compat = train.compat();
+    let restrictions = restrictions(net, &steps, &compat);
+    let mut path = steps_path(net, &steps)?;
+    if input.propelling {
+        path.limits.push(SpeedLimit {
+            from_m: 0.0,
+            to_m: path.length_m,
+            v_kmh: PROPEL_KMH,
+        });
+    }
     let stops = resolve_stops(net, &steps, &input.stops, train.length_m)?;
     let req = rail_runcalc::RunRequest {
         path,
@@ -332,8 +387,15 @@ pub fn compute(stock: &crate::stock::StockData, net: &Network, input: &RunInput)
         options: rail_runcalc::RunOptions::default(),
     };
     let result = rail_runcalc::compute_run(&train, &req).map_err(|e| err(306, e.to_string()))?;
+    let mut warnings: Vec<String> = restrictions
+        .iter()
+        .map(|r| format!("車両が入れない線路を通ります（{}）", r.message))
+        .collect();
+    warnings.extend(result.warnings.iter().map(|w| w.message_ja()));
     Ok(RunView {
-        warnings: result.warnings.iter().map(|w| w.message_ja()).collect(),
+        restrictions,
+        propelling: input.propelling,
+        warnings,
         summary: train.summary(),
         result,
         consist_name: c.name.clone(),
@@ -473,6 +535,7 @@ mod tests {
                 reverse: false,
                 via: vec![],
                 stops: vec![],
+                propelling: false,
             },
         )
         .unwrap();
@@ -483,6 +546,66 @@ mod tests {
         let mut d = StockData::default();
         crate::stock_presets::add_samples(&mut d).unwrap();
         d
+    }
+
+    #[test]
+    fn propelling_caps_speed_and_restrictions_are_listed() {
+        // FT-009：推進運転は全区間 15 km/h 以下。建築限界・軸重の合わない線路は警告に挙がる
+        let mut n = net();
+        let mut d = samples();
+        let (&line, _) = n.lines.iter().next().unwrap();
+        let (&cid, _) = d.consists.iter().next().unwrap();
+        let inp = |propelling| RunInput {
+            consist_id: cid,
+            line_id: line,
+            reverse: false,
+            via: vec![],
+            stops: vec![],
+            propelling,
+        };
+        let normal = compute(&d, &n, &inp(false)).unwrap();
+        let push = compute(&d, &n, &inp(true)).unwrap();
+        assert!(push.propelling && !normal.propelling);
+        assert!(push.result.profile.iter().all(|p| p.v_kmh <= PROPEL_KMH + 1e-6));
+        assert!(normal.result.profile.iter().any(|p| p.v_kmh > PROPEL_KMH));
+        assert!(push.result.total_ms.unwrap() > normal.result.total_ms.unwrap());
+        assert!(normal.restrictions.is_empty());
+        // 路線の最初の線路にトンネル（狭小とみなす）、機関車の高さ 4.0 m
+        let first = line_steps(&n, line, false).unwrap()[0].seg;
+        n.structures.insert(
+            first,
+            vec![(
+                1,
+                rail_geo::structure::StructureSpan {
+                    kind: StructureKind::Tunnel,
+                    from_m: 0.0,
+                    to_m: 50.0,
+                    manual: true,
+                },
+            )],
+        );
+        assert!(compute(&d, &n, &inp(false)).unwrap().restrictions.is_empty());
+        d.types
+            .values_mut()
+            .find(|x| x.name.starts_with("EF-A"))
+            .unwrap()
+            .height_m = 4.0;
+        let r = compute(&d, &n, &inp(false)).unwrap();
+        assert_eq!(r.restrictions.len(), 1);
+        assert_eq!(r.restrictions[0].segment, first.raw());
+        assert!(
+            r.restrictions[0].message.contains("建築限界"),
+            "{}",
+            r.restrictions[0].message
+        );
+        assert!(r.warnings.iter().any(|w| w.contains("車両が入れない線路")));
+        // 実効の線路網でも狭小、保存する属性は変えない
+        let g = n.effective_graph();
+        assert_eq!(
+            g.segment(first).unwrap().attrs.clearance,
+            Some(rail_track::Clearance::Reduced)
+        );
+        assert_eq!(n.graph.segment(first).unwrap().attrs.clearance, None);
     }
 
     #[test]
@@ -525,6 +648,7 @@ mod tests {
                 reverse: false,
                 via: vec![],
                 stops: vec![],
+                propelling: false,
             },
         )
         .unwrap();
@@ -537,6 +661,7 @@ mod tests {
                 reverse: true,
                 via: vec![],
                 stops: vec![],
+                propelling: false,
             },
         )
         .unwrap();
@@ -559,6 +684,7 @@ mod tests {
                     platform: None,
                     dwell_s: 60.0,
                 }],
+                propelling: false,
             },
         )
         .unwrap();
@@ -578,6 +704,7 @@ mod tests {
                     platform: None,
                     dwell_s: 0.0,
                 }],
+                propelling: false,
             },
         )
         .unwrap_err();
@@ -591,7 +718,8 @@ mod tests {
                     line_id: line,
                     reverse: false,
                     via: vec![],
-                    stops: vec![]
+                    stops: vec![],
+                    propelling: false,
                 }
             )
             .unwrap_err()
@@ -607,7 +735,8 @@ mod tests {
                     line_id: 99,
                     reverse: false,
                     via: vec![],
-                    stops: vec![]
+                    stops: vec![],
+                    propelling: false,
                 }
             )
             .unwrap_err()

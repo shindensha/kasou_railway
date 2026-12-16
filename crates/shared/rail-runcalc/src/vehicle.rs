@@ -140,6 +140,32 @@ pub struct VehicleType {
     pub tonnage: Vec<TonnageRating>,
     /// 連結器の種類。同じ文字列どうしだけ連結できる（VEH-013。例：「自連」、電車は形式ごと）
     pub coupler: String,
+    /// 外形の高さ（レール面から、車両限界）[m]（CR-11・FWAG-011）
+    #[serde(default = "default_height_m")]
+    pub height_m: f64,
+    /// 外形の幅 [m]
+    #[serde(default = "default_width_m")]
+    pub width_m: f64,
+    /// 1両の軸数
+    #[serde(default = "default_axles")]
+    pub axles: u32,
+}
+
+/// 外形の高さの既定 [m]
+pub const DEFAULT_HEIGHT_M: f64 = 3.8;
+/// 外形の幅の既定 [m]
+pub const DEFAULT_WIDTH_M: f64 = 2.95;
+/// 1両の軸数の既定
+pub const DEFAULT_AXLES: u32 = 4;
+
+fn default_height_m() -> f64 {
+    DEFAULT_HEIGHT_M
+}
+fn default_width_m() -> f64 {
+    DEFAULT_WIDTH_M
+}
+fn default_axles() -> u32 {
+    DEFAULT_AXLES
 }
 
 /// 形式の入力の誤り。
@@ -232,14 +258,22 @@ impl VehicleType {
         self.traction.is_some() && (self.diesel || self.power.contains(&e))
     }
 
-    /// 経路探索用の適合条件（rail-track の [`VehicleCompat`]）。
+    /// 経路探索用の適合条件（rail-track の [`VehicleCompat`]）。軸重は空車。
     pub fn compat(&self) -> VehicleCompat {
         VehicleCompat {
             gauges: self.gauges,
             self_powered: self.diesel,
             power: self.power.clone(),
             dead_sections: self.dead_sections.clone(),
+            height_m: self.height_m,
+            width_m: self.width_m,
+            axle_load_t: self.axle_load_t(0.0),
         }
+    }
+
+    /// 積載 `load_t`（形式全体）のときの軸重 [t]：重量を全部の軸で割る。
+    pub fn axle_load_t(&self, load_t: f64) -> f64 {
+        (self.empty_mass_t + load_t) / f64::from((self.cars * self.axles).max(1))
     }
 
     /// 勾配 `g` [‰] での牽引定数 [t]（表を線形補間、表の外は端の値）。表がなければ None。
@@ -418,6 +452,18 @@ impl VehicleType {
                 "連結器の種類は 1〜30 文字にしてください",
             ));
         }
+        if !(2.0..=6.0).contains(&self.height_m) {
+            out.push(VehicleIssue::new(
+                "height_m",
+                "外形の高さは 2〜6 m にしてください",
+            ));
+        }
+        if !(2.0..=4.0).contains(&self.width_m) {
+            out.push(VehicleIssue::new("width_m", "外形の幅は 2〜4 m にしてください"));
+        }
+        if !(2..=16).contains(&self.axles) {
+            out.push(VehicleIssue::new("axles", "1両の軸数は 2〜16 にしてください"));
+        }
         out
     }
 }
@@ -457,6 +503,9 @@ pub(crate) mod testing {
             dead_sections: vec![],
             tonnage: vec![],
             coupler: "通勤形".into(),
+            height_m: 3.8,
+            width_m: 2.95,
+            axles: 4,
         }
     }
 }
@@ -576,5 +625,26 @@ mod tests {
         let c = t.compat();
         assert!(!c.self_powered);
         assert_eq!(c.power, vec![Electrification::DC1500]);
+    }
+
+    #[test]
+    fn axle_load_and_outline() {
+        // FT-009：128 t ÷（4両×4軸）＝ 8 t、積載 32 t で 10 t
+        let t = emu4();
+        assert!((t.axle_load_t(0.0) - 8.0).abs() < 1e-9);
+        assert!((t.axle_load_t(32.0) - 10.0).abs() < 1e-9);
+        let c = t.compat();
+        assert_eq!((c.height_m, c.width_m), (3.8, 2.95));
+        assert!((c.axle_load_t - 8.0).abs() < 1e-9);
+        let bad = VehicleType {
+            height_m: 7.0,
+            axles: 1,
+            ..emu4()
+        };
+        let fields: Vec<_> = bad.validate().iter().map(|i| i.field).collect();
+        assert!(
+            fields.contains(&"height_m") && fields.contains(&"axles"),
+            "{fields:?}"
+        );
     }
 }

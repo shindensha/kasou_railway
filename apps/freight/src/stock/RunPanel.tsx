@@ -27,6 +27,7 @@ export function RunPanel(p: Props) {
   const [consist, setConsist] = useState<string>("");
   const [line, setLine] = useState<string>("");
   const [reverse, setReverse] = useState(false);
+  const [propelling, setPropelling] = useState(false);
   const [stops, setStops] = useState("");
   const [via, setVia] = useState("");
   const [platform, setPlatform] = useState("");
@@ -87,6 +88,15 @@ export function RunPanel(p: Props) {
             <label>
               <input type="checkbox" checked={reverse} onChange={() => setReverse(!reverse)} />
               終点から起点へ
+            </label>
+            <label title="機関車が最後部で押す。全区間 15 km/h 以下">
+              <input
+                type="checkbox"
+                aria-label="推進運転"
+                checked={propelling}
+                onChange={() => setPropelling(!propelling)}
+              />
+              推進運転
             </label>
             <label>
               停車
@@ -155,9 +165,7 @@ export function RunPanel(p: Props) {
           </p>
           <button
             type="button"
-            disabled={
-              p.busy || parsed === null || !cid || !lid || (pf !== undefined && !dwellOk)
-            }
+            disabled={p.busy || parsed === null || !cid || !lid || (pf !== undefined && !dwellOk)}
             onClick={() => {
               const viaIds = viaId ? [Number(viaId)] : pf ? [pf.segment] : [];
               p.onRun({
@@ -166,6 +174,7 @@ export function RunPanel(p: Props) {
                 reverse,
                 stops: [...(parsed ?? []), ...(pf ? [{ platform: pf.id, dwell_s: dwellN }] : [])],
                 via: viaIds,
+                propelling,
               });
             }}
           >
@@ -180,6 +189,7 @@ export function RunPanel(p: Props) {
             <strong>
               {r.consist_name}／{r.line_name}
             </strong>
+            {r.propelling ? <span className="kr-small">（推進運転：15 km/h 以下）</span> : null}
           </p>
           <dl className="kv">
             <dt>所要時分</dt>
@@ -214,6 +224,12 @@ export function RunPanel(p: Props) {
                 ))}
               </tbody>
             </table>
+          ) : null}
+          {r.restrictions && r.restrictions.length > 0 ? (
+            <p className="kr-warn" data-testid="run-restrictions">
+              車両が入れない線路 {r.restrictions.length}{" "}
+              本（建築限界・軸重など）。線路の属性か、車両の外形・軸数を見直してください
+            </p>
           ) : null}
           {r.warnings.length > 0 ? (
             <ul className="kr-issues">

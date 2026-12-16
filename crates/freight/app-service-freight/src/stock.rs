@@ -70,6 +70,25 @@ pub struct TypeDto {
     /// 牽引定数 `[勾配 ‰, 重量 t]`
     pub tonnage: Vec<[f64; 2]>,
     pub coupler: String,
+    /// 外形の高さ [m]（車両限界、CR-11）
+    #[serde(default = "default_height_m")]
+    pub height_m: f64,
+    /// 外形の幅 [m]
+    #[serde(default = "default_width_m")]
+    pub width_m: f64,
+    /// 1両の軸数
+    #[serde(default = "default_axles")]
+    pub axles: u32,
+}
+
+fn default_height_m() -> f64 {
+    rail_runcalc::vehicle::DEFAULT_HEIGHT_M
+}
+fn default_width_m() -> f64 {
+    rail_runcalc::vehicle::DEFAULT_WIDTH_M
+}
+fn default_axles() -> u32 {
+    rail_runcalc::vehicle::DEFAULT_AXLES
 }
 
 fn category_from(s: &str) -> Option<Category> {
@@ -169,6 +188,9 @@ impl TypeDto {
                 })
                 .collect(),
             coupler: self.coupler.trim().to_string(),
+            height_m: self.height_m,
+            width_m: self.width_m,
+            axles: self.axles,
         };
         let issues = v.validate();
         if !issues.is_empty() {
@@ -263,6 +285,7 @@ impl StockData {
                     "gauges": t.gauges.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
                     "power": join(&t.power), "diesel": i64::from(t.diesel),
                     "dead_sections": join(&t.dead_sections), "coupler": t.coupler,
+                    "height_m": t.height_m, "width_m": t.width_m, "axles": t.axles,
                 })),
             );
             let kind_t = if t.traction == "force" { "force" } else { "accel" };
@@ -326,7 +349,7 @@ pub fn load(conn: &Connection) -> ApiResult<StockData> {
             .prepare(
                 "SELECT id, name, category, max_speed_kmh, cars, car_length_m, empty_mass_t, capacity,
                         mass_per_pax_kg, max_payload_t, gamma, res_a, res_b, res_c, tunnel_factor, traction,
-                        emergency_decel, gauges, power, diesel, dead_sections, coupler
+                        emergency_decel, gauges, power, diesel, dead_sections, coupler, height_m, width_m, axles
                  FROM vehicle_type ORDER BY id",
             )
             .map_err(db)?;
@@ -360,6 +383,9 @@ pub fn load(conn: &Connection) -> ApiResult<StockData> {
                         dead_sections: split(&r.get::<_, String>(20)?),
                         tonnage: vec![],
                         coupler: r.get(21)?,
+                        height_m: r.get(22)?,
+                        width_m: r.get(23)?,
+                        axles: r.get(24)?,
                     },
                 ))
             })

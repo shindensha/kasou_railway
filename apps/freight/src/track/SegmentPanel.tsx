@@ -3,6 +3,13 @@
 import { useState } from "react";
 import type { CrossoverInput, SegDetail } from "../ipc";
 
+const CLEARANCE_LABEL: Record<string, string> = {
+  "": "既定（トンネルは狭小）",
+  reduced: "狭小",
+  standard: "標準",
+  large: "大形",
+};
+
 export interface SegmentPanelProps {
   detail: SegDetail;
   /** 渡り線の相手にできる線路（同じ組の線路と、近くの線路） */
@@ -33,7 +40,8 @@ export function SegmentPanel(p: SegmentPanelProps) {
   const crossover = () => {
     const at_m = Number(at);
     const number = Number(num);
-    if (target === null || !(at_m > 0 && at_m < d.length_m) || !(number >= 4 && number <= 40)) return;
+    if (target === null || !(at_m > 0 && at_m < d.length_m) || !(number >= 4 && number <= 40))
+      return;
     p.onCrossover({ from: d.id, to: target, at_m, reverse, number });
   };
   return (
@@ -49,6 +57,13 @@ export function SegmentPanel(p: SegmentPanelProps) {
           {d.attrs.gauges}mm・
           {d.attrs.electrification === "none" ? "非電化" : d.attrs.electrification}
           {d.attrs.dead_section ? `・デッドセクション（${d.attrs.dead_section}）` : ""}
+        </dd>
+        <dt>建築限界・軸重</dt>
+        <dd data-testid="seg-clearance">
+          {CLEARANCE_LABEL[d.attrs.clearance ?? ""] ?? d.attrs.clearance}・許容軸重{" "}
+          {d.attrs.max_axle_load_t != null
+            ? `${d.attrs.max_axle_load_t} t`
+            : `${d.class === "siding" || d.class === "depot" ? 16 : 18} t（既定）`}
         </dd>
         {d.parent !== null ? (
           <>

@@ -11,6 +11,7 @@ import {
   api,
   type CapabilityView,
   type RoutesView,
+  type RunaroundView,
   type SectionView,
   type SelfCheck,
   type SignallingView,
@@ -28,6 +29,7 @@ import {
 } from "./CapabilityPanel";
 import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
+import { RunaroundPanel } from "./RunaroundPanel";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
 import { BlockPanel } from "./BlockPanel";
 import { RouteInspector, RouteTable, RouteTryPanel, routeMarks } from "./RoutePanel";
@@ -57,8 +59,11 @@ export function useStationWorkspace(
   const [capLen, setCapLen] = useState(200);
   const [cap, setCap] = useState<CapabilityView | null>(null);
   const [templates, setTemplates] = useState<TemplateView[]>([]);
-  const [consists, setConsists] = useState<{ name: string; length_m: number }[]>([]);
+  const [consists, setConsists] = useState<{ id: number; name: string; length_m: number }[]>([]);
   const [stabling, setStabling] = useState<StablingResult[] | null>(null);
+  // 機回し（FT-009）
+  const [runaround, setRunaround] = useState<RunaroundView | null>(null);
+  const [runaroundErr, setRunaroundErr] = useState<string | null>(null);
   // 信号設備（T-207・T-208）
   const [sigView, setSigView] = useState<SignallingView | null>(null);
   const [showTvd, setShowTvd] = useState(false);
@@ -156,7 +161,7 @@ export function useStationWorkspace(
         setConsists(
           v.consists
             .filter((c) => c.summary !== null)
-            .map((c) => ({ name: c.name, length_m: c.summary!.length_m })),
+            .map((c) => ({ id: c.id, name: c.name, length_m: c.summary!.length_m })),
         );
       },
       () => undefined,
@@ -168,6 +173,8 @@ export function useStationWorkspace(
 
   useEffect(() => {
     setStabling(null);
+    setRunaround(null);
+    setRunaroundErr(null);
   }, [currentId, rev]);
 
   useEffect(() => {
@@ -675,6 +682,28 @@ export function useStationWorkspace(
                   .stationStablingCheck(i)
                   .then(setStabling, (e: ApiError) => toast.error(formatApiError(e)))
               }
+            />
+          ) : null}
+          {detail ? (
+            <RunaroundPanel
+              key={`ra-${current.id}`}
+              tracks={detail.tracks}
+              consists={consists}
+              busy={busy}
+              result={runaround}
+              error={runaroundErr}
+              onCompute={(i) => {
+                setRunaroundErr(null);
+                api.runaroundCompute(i).then(
+                  (v) => {
+                    setRunaround(v);
+                  },
+                  (e: ApiError) => {
+                    setRunaround(null);
+                    setRunaroundErr(formatApiError(e));
+                  },
+                );
+              }}
             />
           ) : null}
         </>

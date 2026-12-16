@@ -63,6 +63,45 @@ pub struct Network {
     pub block_cfg: BTreeMap<SegmentId, BlockCfg>,
 }
 
+impl Network {
+    /// 照査に使う線路網：建築限界の指定がない線路は、トンネルがあれば狭小とみなす（FT-009）。
+    /// 経路探索（車両が入れない線路は通らない）と走行計算の照査はこちらを使う。
+    pub fn effective_graph(&self) -> TrackGraph {
+        let mut g = self.graph.clone();
+        for (sid, st) in &self.structures {
+            let tunnel = st
+                .iter()
+                .any(|(_, s)| s.kind == rail_geo::structure::StructureKind::Tunnel);
+            if !tunnel {
+                continue;
+            }
+            if let Some(seg) = g.segment(*sid) {
+                if seg.attrs.clearance.is_none() {
+                    let mut a = seg.attrs.clone();
+                    a.clearance = Some(rail_track::Clearance::Reduced);
+                    let _ = g.set_attrs(*sid, a);
+                }
+            }
+        }
+        g
+    }
+
+    /// 線路 `s` の照査に使う属性（[`Self::effective_graph`] と同じ規則）。
+    pub fn effective_attrs(&self, s: SegmentId) -> Option<TrackAttrs> {
+        let seg = self.graph.segment(s)?;
+        let mut a = seg.attrs.clone();
+        if a.clearance.is_none()
+            && self.structures.get(&s).is_some_and(|st| {
+                st.iter()
+                    .any(|(_, x)| x.kind == rail_geo::structure::StructureKind::Tunnel)
+            })
+        {
+            a.clearance = Some(rail_track::Clearance::Reduced);
+        }
+        Some(a)
+    }
+}
+
 /// 駅間区間の閉塞方式の設定（T-211）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockCfg {
@@ -273,7 +312,7 @@ pub fn load(conn: &Connection) -> ApiResult<Network> {
         let mut st = conn
             .prepare(
                 "SELECT id, node_a, node_b, length_m, track_class, gauges, electrification, max_speed_kmh, dead_section, \
-                 parent_segment, offset_m FROM segment ORDER BY id",
+                 parent_segment, offset_m, clearance, max_axle_load_t FROM segment ORDER BY id",
             )
             .map_err(db)?;
         let rows = st
@@ -290,17 +329,27 @@ pub fn load(conn: &Connection) -> ApiResult<Network> {
                     r.get::<_, Option<String>>(8)?,
                     r.get::<_, Option<i64>>(9)?,
                     r.get::<_, Option<f64>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<f64>>(12)?,
                 ))
             })
             .map_err(db)?;
         for x in rows {
-            let (id, a, b, len, class, gauges, elec, vmax, dead, parent, offset) = x.map_err(db)?;
+            let (id, a, b, len, class, gauges, elec, vmax, dead, parent, offset, clearance, axle) =
+                x.map_err(db)?;
             let attrs = TrackAttrs {
                 gauges: gauges_from_str(&gauges)?,
                 electrification: elec_from_str(&elec)?,
                 track_class: class_from_str(&class)?,
                 max_speed_kmh: vmax.and_then(|v| u16::try_from(v).ok()),
                 dead_section: dead_from_str(dead)?,
+                clearance: match clearance.as_deref() {
+                    None => None,
+                    Some(c) => Some(
+                        rail_track::Clearance::from_code(c).ok_or_else(|| bad(format!("建築限界：{c}")))?,
+                    ),
+                },
+                max_axle_load_t: axle,
             };
             let sid = SegmentId::new(id);
             segments.push(Segment {

@@ -64,4 +64,9 @@ static SHARED_MIGRATIONS: &[Migration] = &[
         name: "block",
         sql: include_str!("../migrations/shared/V7__block.sql"),
     },
+    Migration {
+        version: 8,
+        name: "clearance",
+        sql: include_str!("../migrations/shared/V8__clearance.sql"),
+    },
 ];

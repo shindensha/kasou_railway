@@ -14,6 +14,7 @@
 //! - E-STN-406 有効長が足りない（編成長＋停止余裕 > 有効長、T-202）
 //! - E-STN-407 経由・停車の指定が経路と合わない（[`crate::runpath`]）
 //! - E-STN-408 テンプレートを当てはめられない（駅の条件・長さ・位置、[`crate::template`]）
+//! - E-STN-411〜414 機回しができない（配線・編成・長さ・建築限界など、[`crate::runaround`]）
 //!
 //! trace: T-201, T-202, T-203, T-204, FT-003
 
@@ -1059,7 +1060,7 @@ pub fn detail(net: &Network, id: i64) -> ApiResult<StationDetail> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::netmodel::tests::store;
     use rail_geo::Enu;
@@ -1072,7 +1073,7 @@ mod tests {
     }
 
     /// 東西 2km の直線の本線と、その中ほどを囲む駅エリア
-    fn net_with_station() -> (Network, i64, SegmentId) {
+    pub(crate) fn net_with_station() -> (Network, i64, SegmentId) {
         let mut n = Network::default();
         let ip = |x: f64| {
             let p = ll(x, 0.0);
@@ -1462,6 +1463,7 @@ mod tests {
                     reverse: false,
                     stops,
                     via,
+                    propelling: false,
                 },
             )
         };
@@ -1481,6 +1483,7 @@ mod tests {
                 reverse: true,
                 stops: vec![],
                 via: vec![t],
+                propelling: false,
             },
         )
         .unwrap();

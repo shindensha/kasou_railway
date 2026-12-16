@@ -37,6 +37,9 @@ fn emu(cars: u32) -> VehicleType {
         dead_sections: vec![],
         tonnage: vec![],
         coupler: "電車".into(),
+        height_m: 3.8,
+        width_m: 2.95,
+        axles: 4,
     }
 }
 
@@ -87,6 +90,9 @@ fn loco() -> VehicleType {
             },
         ],
         coupler: "自連".into(),
+        height_m: 3.8,
+        width_m: 2.95,
+        axles: 4,
     }
 }
 
@@ -117,6 +123,9 @@ fn wagon() -> VehicleType {
         dead_sections: vec![],
         tonnage: vec![],
         coupler: "自連".into(),
+        height_m: 3.8,
+        width_m: 2.95,
+        axles: 4,
     }
 }
 

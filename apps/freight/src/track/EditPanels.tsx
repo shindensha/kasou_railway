@@ -1,6 +1,7 @@
 // 線路の編集の補助パネル（右パネル、M2 の仕上げ）：属性（T-115）、手動の構造物・速度制限（T-108・T-110）、交差（T-109）。
 // trace: T-108, T-109, T-110, T-115
-import type { AttrsInput, ProfileView, RangeInput } from "../ipc";
+import { useEffect, useState } from "react";
+import { CLEARANCES, type AttrsInput, type ProfileView, type RangeInput } from "../ipc";
 import { STRUCTURE_CHOICES } from "./ProfilePanel";
 
 const GAUGES: [string, string][] = [
@@ -32,6 +33,22 @@ export function AttrsPanel({
   attrs: AttrsInput;
   onChange: (a: AttrsInput) => void;
 }) {
+  const [axleText, setAxleText] = useState(
+    attrs.max_axle_load_t != null ? String(attrs.max_axle_load_t) : "",
+  );
+  useEffect(() => {
+    const want = attrs.max_axle_load_t;
+    setAxleText((prev) => {
+      const t = prev.trim();
+      if (want == null) return t === "" ? prev : "";
+      const n = Number(t);
+      if (t !== "" && Number.isFinite(n) && Math.round(n * 10) / 10 === want) return prev;
+      return String(want);
+    });
+  }, [attrs.max_axle_load_t]);
+  const axleTrim = axleText.trim();
+  const axleNum = Number(axleTrim);
+  const axleOk = axleTrim === "" || (Number.isFinite(axleNum) && axleNum >= 5 && axleNum <= 40);
   return (
     <section className="kr-track" aria-label="線路の属性">
       <h2>線路の属性</h2>
@@ -102,6 +119,60 @@ export function AttrsPanel({
             }}
           />
           km/h
+        </label>
+        <label>
+          建築限界
+          <select
+            aria-label="建築限界"
+            value={attrs.clearance ?? ""}
+            onChange={(e) => onChange({ ...attrs, clearance: e.target.value || null })}
+          >
+            {CLEARANCES.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          許容軸重
+          <input
+            aria-label="許容軸重"
+            className="kr-radius"
+            inputMode="decimal"
+            placeholder="線種の既定"
+            aria-invalid={!axleOk}
+            value={axleText}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setAxleText(raw);
+              const trimmed = raw.trim();
+              if (trimmed === "") {
+                if (attrs.max_axle_load_t != null) onChange({ ...attrs, max_axle_load_t: null });
+                return;
+              }
+              const n = Number(trimmed);
+              if (Number.isFinite(n) && n >= 5 && n <= 40) {
+                const rounded = Math.round(n * 10) / 10;
+                if (rounded !== attrs.max_axle_load_t) {
+                  onChange({ ...attrs, max_axle_load_t: rounded });
+                }
+              }
+            }}
+            onBlur={() => {
+              if (axleTrim === "") return;
+              if (axleOk) {
+                const rounded = Math.round(axleNum * 10) / 10;
+                setAxleText(String(rounded));
+                if (rounded !== attrs.max_axle_load_t) {
+                  onChange({ ...attrs, max_axle_load_t: rounded });
+                }
+              } else {
+                setAxleText(attrs.max_axle_load_t != null ? String(attrs.max_axle_load_t) : "");
+              }
+            }}
+          />
+          t
         </label>
       </div>
     </section>
