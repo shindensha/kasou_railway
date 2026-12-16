@@ -64,6 +64,22 @@ describe("編集の補助（M2 の仕上げ）", () => {
       ...DEFAULT_ATTRS,
       max_speed_kmh: 95,
     });
+    // 許容軸重：「1」→「15」と順に入力しても途中で 5 に書き換わらず 15 t を入力できる
+    const axle = screen.getByLabelText("許容軸重") as HTMLInputElement;
+    fireEvent.change(axle, { target: { value: "1" } });
+    expect(axle.value).toBe("1");
+    expect(axle.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(axle, { target: { value: "15" } });
+    expect(axle.getAttribute("aria-invalid")).toBe("false");
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...DEFAULT_ATTRS,
+      max_axle_load_t: 15,
+    });
+    fireEvent.change(axle, { target: { value: "18.5" } });
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...DEFAULT_ATTRS,
+      max_axle_load_t: 18.5,
+    });
     const onRanges = vi.fn();
     render(
       <ManualPanel

@@ -346,8 +346,7 @@ pub fn load(conn: &Connection) -> ApiResult<Network> {
                 clearance: match clearance.as_deref() {
                     None => None,
                     Some(c) => Some(
-                        rail_track::Clearance::from_code(c)
-                            .ok_or_else(|| ApiError::internal(format!("建築限界：{c}")))?,
+                        rail_track::Clearance::from_code(c).ok_or_else(|| bad(format!("建築限界：{c}")))?,
                     ),
                 },
                 max_axle_load_t: axle,

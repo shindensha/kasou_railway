@@ -40,7 +40,7 @@ export function RunaroundPanel({ tracks, consists, busy, result, error, onComput
     ? consist
     : String(consists[0]?.id ?? "");
   const tOk = tracks.some((t) => String(t.id) === arrival);
-  const raId = tracks.some((t) => String(t.id) === runaround)
+  const raId = tracks.some((t) => String(t.id) === runaround && String(t.id) !== arrival)
     ? runaround
     : defaultRunaround(tracks, arrival);
   const ready = cid !== "" && tOk && raId !== "" && raId !== arrival;

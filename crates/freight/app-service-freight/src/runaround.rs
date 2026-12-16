@@ -200,7 +200,7 @@ pub fn compute(
     let lt = st
         .type_of(first.unit)
         .ok_or_else(|| crate::stock::err(304, "先頭の車両の形式がありません"))?;
-    if lt.traction.is_none() || c.consist.slots.len() < 2 {
+    if lt.category != rail_runcalc::Category::Loco || lt.traction.is_none() || c.consist.slots.len() < 2 {
         return Err(err(
             412,
             "機回しには、先頭が機関車で、後ろに車両がつながった編成が必要です",
@@ -218,7 +218,7 @@ pub fn compute(
         ));
     }
     let to_err = |is: Vec<rail_runcalc::ConsistIssue>| {
-        err(
+        crate::stock::err(
             304,
             is.iter().map(ToString::to_string).collect::<Vec<_>>().join("。"),
         )
@@ -365,7 +365,7 @@ pub fn compute(
         work("ブレーキ試験", BRAKE_TEST_S),
     ];
     let total_s = steps.iter().map(|s| s.time_s).sum();
-    let warnings = if d3 < 1.0 {
+    let warnings = if rear_of_cars < FOULING_M {
         vec!["列車の後部が入口側の分岐器のすぐ近くにあります".to_string()]
     } else {
         vec![]
@@ -507,10 +507,26 @@ mod tests {
         let mut d1 = d.clone();
         d1.consists.get_mut(&cid).unwrap().consist.slots.truncate(1);
         assert_eq!(compute(&d1, &n, &input(cid, t, r)).unwrap_err().code, "E-STN-412");
+        // 先頭が機関車でない（電車）編成
+        let mut d_emu = d.clone();
+        let first_unit = d_emu.consists[&cid].consist.slots[0].unit;
+        let first_type = d_emu.units[&first_unit].type_id;
+        let emu = d_emu.types.get_mut(&first_type).unwrap();
+        emu.category = "emu".into();
+        emu.tonnage.clear();
+        assert_eq!(compute(&d_emu, &n, &input(cid, t, r)).unwrap_err().code, "E-STN-412");
         // 到着線が列車より短い
         let (n2, t2, r2) = loop_net(800.0, 950.0);
         let e = compute(&d, &n2, &input(cid, t2, r2)).unwrap_err();
         assert_eq!(e.code, "E-STN-413", "{}", e.message_ja);
+        // 到着線がギリギリ（後部の余裕が FOULING_M 未満）なら警告を出す
+        let (n3, t3, r3) = loop_net(100.0, 355.0);
+        let tight = compute(&d, &n3, &input(cid, t3, r3)).unwrap();
+        assert!(
+            tight.warnings.iter().any(|w| w.contains("入口側の分岐器")),
+            "{:?}",
+            tight.warnings
+        );
     }
 
     #[test]
