@@ -431,6 +431,9 @@ impl Catalog {
             })
         };
         for p in self.products.values() {
+            if p.id.trim().is_empty() || p.id != p.id.trim() {
+                err(true, &p.id, "品目の ID が正しくありません".into());
+            }
             if p.name.trim().is_empty() {
                 err(true, &p.id, "品目の名前がありません".into());
             }
@@ -465,6 +468,9 @@ impl Catalog {
         let pos = |x: f64| x > 0.0 && x.is_finite();
         for r in self.recipes.values() {
             let id = r.id.as_str();
+            if r.id.trim().is_empty() || r.id != r.id.trim() {
+                err(true, id, "種類の ID が正しくありません".into());
+            }
             if r.name.trim().is_empty() {
                 err(true, id, "種類の名前がありません".into());
             }
@@ -534,6 +540,9 @@ impl Catalog {
                     if !pos(r.capacity_t_m2_day) {
                         err(true, id, "面積あたりの能力は 0 より大きくしてください".into());
                     }
+                    if r.input_stock_days == 0 {
+                        err(true, id, "原料在庫の上限（日数）は 1 以上にしてください".into());
+                    }
                 }
                 SiteKind::Warehouse => {
                     if r.stores.is_empty() {
@@ -549,6 +558,9 @@ impl Catalog {
                     }
                     if r.input_stock_days == 0 {
                         err(true, id, "目標の在庫日数は 1 以上にしてください".into());
+                    }
+                    if !r.per_capita_out_kg_day.is_empty() && r.output_stock_days == 0 {
+                        err(true, id, "発生品目の在庫上限（日数）は 1 以上にしてください".into());
                     }
                 }
             }
@@ -598,6 +610,7 @@ impl Catalog {
             .flat_map(|r| {
                 r.inputs
                     .keys()
+                    .chain(r.optional_inputs.keys())
                     .chain(r.per_capita_kg_day.keys())
                     .chain(r.stores.iter())
             })
@@ -775,14 +788,22 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("unobtainium")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("割合の合計")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("タンク車")), "{msgs:?}");
-        // 器のない品目
+        // 器のない品目・消費する拠点の在庫日数 0・消費地の発生在庫日数 0・空白付き ID
         let mut p = c.products["steel"].clone();
         p.carriers.clear();
-        let bad = c.with_overrides([p], []);
-        assert!(bad
-            .validate()
-            .iter()
-            .any(|i| i.id == "steel" && i.message.contains("適合")));
+        let mut bad_id = c.products["coal"].clone();
+        bad_id.id = " coal ".into();
+        let mut pp = c.recipes["power_plant"].clone();
+        pp.input_stock_days = 0;
+        let mut ct = c.recipes["city"].clone();
+        ct.output_stock_days = 0;
+        let bad = c.with_overrides([p, bad_id], [pp, ct]);
+        let errs = bad.validate();
+        let has = |id, m| errs.iter().any(|i| i.error && i.id == id && i.message.contains(m));
+        assert!(has("steel", "適合"));
+        assert!(has(" coal ", "ID が正しくありません"));
+        assert!(has("power_plant", "在庫の上限"));
+        assert!(has("city", "在庫上限"));
     }
 
     #[test]

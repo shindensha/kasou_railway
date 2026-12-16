@@ -175,14 +175,18 @@ impl SiteState {
 
     fn complete(&mut self, day: Day) -> i64 {
         let mut done = 0;
-        while self.pipeline.front().is_some_and(|b| b.ready_day <= day) {
-            if let Some(b) = self.pipeline.pop_front() {
+        let mut rest = VecDeque::with_capacity(self.pipeline.len());
+        while let Some(b) = self.pipeline.pop_front() {
+            if b.ready_day <= day {
                 for (p, q) in b.outputs {
                     done += q;
                     *self.output_stock.entry(p).or_default() += q;
                 }
+            } else {
+                rest.push_back(b);
             }
         }
+        self.pipeline = rest;
         done
     }
 
@@ -237,7 +241,9 @@ impl SiteState {
             // リードタイム 0 は今日のうちに出荷できる
             completed += self.complete(day);
         }
-        self.status = if q == cap && cap > 0 {
+        self.status = if cap == 0 {
+            Status::Idle
+        } else if q == cap {
             Status::Running
         } else if let Some((b, Some(p))) = by_input.filter(|(b, _)| q == *b) {
             let _ = b;
@@ -416,5 +422,28 @@ mod tests {
         assert_eq!(back, a);
         assert!(json.contains("\"status\""));
         assert_eq!(Status::StarvedInput("coal".into()).label(), "原料不足（coal）");
+    }
+
+    #[test]
+    fn zero_factor_is_idle_and_shortened_lead_time_completes_on_time() {
+        let mut spec = cement();
+        let mut s = SiteState::default();
+        s.receive(&spec, "limestone", 5_000 * T);
+        s.receive(&spec, "coal", 1_000 * T);
+        // 係数 0（休業日）は在庫が空でも OutputFull ではなく Idle
+        let z = s.daily_step(&spec, 0, 0.0);
+        assert_eq!(z.produced_kg, 0);
+        assert_eq!(z.status, Status::Idle);
+        // 1日目にリードタイム 3 日で投入（ready_day = 4）
+        assert_eq!(s.daily_step(&spec, 1, 1.0).produced_kg, 2_000 * T);
+        // 2日目にリードタイムを 1 日へ短縮して投入（ready_day = 3）
+        spec.lead_time_days = 1;
+        assert_eq!(s.daily_step(&spec, 2, 0.5).produced_kg, 1_000 * T);
+        // 3日目：先頭バッチ（ready_day = 4）を待たずに 2日目のバッチ（1,000 t）が完成する
+        let d3 = s.stop(3);
+        assert_eq!(d3.completed_kg, 1_000 * T);
+        let d4 = s.stop(4);
+        assert_eq!(d4.completed_kg, 2_000 * T);
+        assert_eq!(s.pipeline_total(), 0);
     }
 }

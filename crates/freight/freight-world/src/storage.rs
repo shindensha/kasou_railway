@@ -90,7 +90,7 @@ impl WarehouseState {
         self.lots
             .values()
             .filter_map(|l| l.front())
-            .map(|(d, _)| day - d)
+            .map(|(d, _)| (day - d).max(0))
             .max()
     }
 }
