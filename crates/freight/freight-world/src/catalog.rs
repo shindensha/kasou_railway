@@ -560,7 +560,11 @@ impl Catalog {
                         err(true, id, "目標の在庫日数は 1 以上にしてください".into());
                     }
                     if !r.per_capita_out_kg_day.is_empty() && r.output_stock_days == 0 {
-                        err(true, id, "発生品目の在庫上限（日数）は 1 以上にしてください".into());
+                        err(
+                            true,
+                            id,
+                            "発生品目の在庫上限（日数）は 1 以上にしてください".into(),
+                        );
                     }
                 }
             }
@@ -799,7 +803,10 @@ mod tests {
         ct.output_stock_days = 0;
         let bad = c.with_overrides([p, bad_id], [pp, ct]);
         let errs = bad.validate();
-        let has = |id, m| errs.iter().any(|i| i.error && i.id == id && i.message.contains(m));
+        let has = |id, m| {
+            errs.iter()
+                .any(|i| i.error && i.id == id && i.message.contains(m))
+        };
         assert!(has("steel", "適合"));
         assert!(has(" coal ", "ID が正しくありません"));
         assert!(has("power_plant", "在庫の上限"));
