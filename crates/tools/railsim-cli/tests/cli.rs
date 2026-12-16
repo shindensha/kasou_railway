@@ -72,3 +72,47 @@ fn new_is_reproducible_and_bad_input_exits_2() {
     assert!(r.2.contains("E-DAT-001"), "{}", r.2);
     assert_eq!(run(&["run", dir.path().join("none.krf").to_str().unwrap()]).0, 2);
 }
+
+/// FT-202：品目・種類の検証ツール（循環・未定義の品目で終了コード 2）
+#[test]
+fn catalog_check_reports_cycles_and_undefined_products() {
+    let (code, out, _) = run(&["catalog"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("品目 22 件"), "{out}");
+    assert!(out.contains("誤り 0 件"), "{out}");
+    let (code, out, _) = run(&["catalog", "--json"]);
+    assert_eq!(code, 0);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["errors"], 0);
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("recipes.toml");
+    std::fs::write(
+        &bad,
+        r#"
+[[recipe]]
+id = "a"
+name = "石灰石→セメント"
+kind = "processor"
+outputs = { cement = 1.0 }
+inputs = { limestone = 1.0 }
+capacity_t_m2_day = 0.001
+input_stock_days = 1
+output_stock_days = 1
+
+[[recipe]]
+id = "b"
+name = "セメント→石灰石"
+kind = "processor"
+outputs = { limestone = 1.0 }
+inputs = { cement = 1.0, gold = 0.1 }
+capacity_t_m2_day = 0.001
+input_stock_days = 1
+output_stock_days = 1
+"#,
+    )
+    .unwrap();
+    let (code, _, err) = run(&["catalog", "--recipes", bad.to_str().unwrap()]);
+    assert_eq!(code, 2);
+    assert!(err.contains("循環"), "{err}");
+    assert!(err.contains("gold"), "{err}");
+}

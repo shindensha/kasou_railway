@@ -5,6 +5,7 @@
 //! railsim-cli info fixtures/freight/mini.krf
 //! railsim-cli run  fixtures/freight/mini.krf --json [--steps 1000]
 //! railsim-cli elev --lon 138.7274 --lat 35.3606      # 国土地理院の標高タイルから標高を読む（要インターネット）
+//! railsim-cli catalog [--recipes my_recipes.toml] [--json]   # 品目・種類の検証（循環・未定義の品目、FT-202）
 //! ```
 //!
 //! `run` は入力ファイルを変更しない（一時コピーを開く）。出力には時刻など実行ごとに変わる値を含めない。
@@ -50,6 +51,18 @@ enum Cmd {
         #[arg(long, allow_hyphen_values = true)]
         lat: f64,
     },
+    /// 品目・種類（レシピ）・季節の定義を検証する（省略したファイルは同梱の既定値）。誤りがあれば終了コード 2
+    Catalog {
+        #[arg(long)]
+        products: Option<PathBuf>,
+        #[arg(long)]
+        recipes: Option<PathBuf>,
+        #[arg(long)]
+        seasons: Option<PathBuf>,
+        /// JSON で出力する
+        #[arg(long)]
+        json: bool,
+    },
     /// 読み込み・計算・シミュレーションを行い、結果を出力する
     Run {
         path: PathBuf,
@@ -79,6 +92,12 @@ fn main() -> ExitCode {
         } => cmd_new(&path, name, seed, created_at),
         Cmd::Info { path } => cmd_run(&path, true, 0, true),
         Cmd::Elev { lon, lat } => cmd_elev(lon, lat),
+        Cmd::Catalog {
+            products,
+            recipes,
+            seasons,
+            json,
+        } => cmd_catalog(products.as_deref(), recipes.as_deref(), seasons.as_deref(), json),
         Cmd::Run { path, json, steps } => cmd_run(&path, json, steps, false),
     };
     match r {
@@ -137,6 +156,61 @@ fn cmd_elev(lon: f64, lat: f64) -> Result<String, CliError> {
         "attribution": terrain.attribution().text,
     });
     serde_json::to_string_pretty(&out).map_err(|e| CliError::Other(e.to_string()))
+}
+
+fn cmd_catalog(
+    products: Option<&Path>,
+    recipes: Option<&Path>,
+    seasons: Option<&Path>,
+    json: bool,
+) -> Result<String, CliError> {
+    use freight_world::catalog::{self, Catalog};
+    let read = |p: Option<&Path>, def: &str| -> Result<String, CliError> {
+        match p {
+            None => Ok(def.to_string()),
+            Some(p) => {
+                std::fs::read_to_string(p).map_err(|e| CliError::Input(format!("{}: {e}", p.display())))
+            }
+        }
+    };
+    let c = Catalog::from_toml(
+        &read(products, catalog::PRODUCTS_TOML)?,
+        &read(recipes, catalog::RECIPES_TOML)?,
+        &read(seasons, catalog::SEASONS_TOML)?,
+    )
+    .map_err(|e| CliError::Input(e.to_string()))?;
+    let issues = c.validate();
+    let errors = issues.iter().filter(|i| i.error).count();
+    let out = if json {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "products": c.products.len(),
+            "recipes": c.recipes.len(),
+            "errors": errors,
+            "issues": issues,
+        }))
+        .map_err(|e| CliError::Other(e.to_string()))?
+    } else {
+        let mut s = format!(
+            "品目 {} 件、種類 {} 件：誤り {} 件、注意 {} 件\n",
+            c.products.len(),
+            c.recipes.len(),
+            errors,
+            issues.len() - errors
+        );
+        for i in &issues {
+            s.push_str(&format!(
+                "{} {}：{}\n",
+                if i.error { "誤り" } else { "注意" },
+                i.id,
+                i.message
+            ));
+        }
+        s.trim_end().to_string()
+    };
+    if errors > 0 {
+        return Err(CliError::Input(out));
+    }
+    Ok(out)
 }
 
 fn cmd_run(path: &Path, json: bool, steps: u64, info_only: bool) -> Result<String, CliError> {

@@ -59,6 +59,7 @@ tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 ureq = "3"
 png = "0.18"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

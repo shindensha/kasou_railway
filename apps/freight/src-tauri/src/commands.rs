@@ -580,6 +580,23 @@ pub async fn run_compute(
     on_writer(&st, move |w| app_service_freight::runpath::run(w, input)).await
 }
 
+/// 品目・種類のカタログ（調整を重ねたもの、FT-201・FT-202）。
+#[tauri::command]
+pub async fn industry_catalog(
+    st: State<'_, AppState>,
+) -> ApiResult<app_service_freight::industry::CatalogView> {
+    on_writer(&st, app_service_freight::industry::read).await
+}
+
+/// 品目・種類の調整（FIND-010、元に戻せる）。
+#[tauri::command]
+pub async fn industry_edit(
+    st: State<'_, AppState>,
+    edit: app_service_freight::industry::CatalogEdit,
+) -> ApiResult<app_service_freight::industry::CatalogView> {
+    on_writer(&st, move |w| app_service_freight::industry::edit(w, edit)).await
+}
+
 /// 機回しの手順と所要時間（FT-009）。
 #[tauri::command]
 pub async fn runaround_compute(

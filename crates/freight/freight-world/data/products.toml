@@ -1,0 +1,238 @@
+# 品目カタログの既定値（F04 §2、FT-201）。
+# 値はゲーム用の既定値で、プレイヤーが調整できる（FIND-010）。
+#
+# packaging（荷姿）：bulk ばら積み / powder 粉体ばら積み / liquid 液体 / bag 袋・パレット /
+#                    long 長物・重量物 / pallet パレット / small 小口 / oversize 特大
+# carriers（適合）：tank タンク車 / hopper ホッパ車 / open 無蓋車 / covered 有蓋車 / flat 長物車 /
+#                   heavy 大物車 / container:<種類>（dry 一般 / reefer 冷蔵 / ventilated 通風 /
+#                   tank タンク / bulk ばら積み / special 専用）
+# lot_t：出荷ロットの標準の大きさ [t]（貨車1両分・コンテナ1個分の目安）
+# density_t_m3：かさ密度 [t/m³]（かさ高物の容積制約）
+# hazmat：危険物の区分（国連の分類番号。なければ空）
+# temperature：none / chilled 冷蔵 / ventilated 通風
+# value：low / mid / high（評価用の価値区分）
+# strictness：納期の厳しさ 0〜1（1 はジャストインタイム）
+
+[[product]]
+id = "limestone"
+name = "石灰石"
+packaging = "bulk"
+carriers = ["hopper"]
+lot_t = 35.0
+density_t_m3 = 1.6
+value = "low"
+strictness = 0.1
+
+[[product]]
+id = "cement"
+name = "セメント"
+packaging = "powder"
+carriers = ["hopper", "container:tank"]
+lot_t = 35.0
+density_t_m3 = 1.4
+value = "low"
+strictness = 0.3
+
+[[product]]
+id = "coal"
+name = "石炭"
+packaging = "bulk"
+carriers = ["hopper", "open"]
+lot_t = 35.0
+density_t_m3 = 0.8
+value = "low"
+strictness = 0.2
+
+[[product]]
+id = "iron_ore"
+name = "鉄鉱石"
+packaging = "bulk"
+carriers = ["hopper", "open"]
+lot_t = 40.0
+density_t_m3 = 2.4
+value = "low"
+strictness = 0.2
+
+[[product]]
+id = "crude_oil"
+name = "原油"
+packaging = "liquid"
+carriers = ["tank"]
+lot_t = 40.0
+density_t_m3 = 0.85
+hazmat = "3"
+value = "low"
+strictness = 0.3
+
+[[product]]
+id = "petroleum"
+name = "石油製品"
+packaging = "liquid"
+carriers = ["tank"]
+lot_t = 40.0
+density_t_m3 = 0.75
+hazmat = "3"
+value = "mid"
+strictness = 0.5
+
+[[product]]
+id = "chem_liquid"
+name = "化学品（液体）"
+packaging = "liquid"
+carriers = ["tank", "container:tank"]
+lot_t = 30.0
+density_t_m3 = 1.0
+hazmat = "8"
+value = "mid"
+strictness = 0.4
+
+[[product]]
+id = "chem_solid"
+name = "化学品（固体・袋物）"
+packaging = "bag"
+carriers = ["covered", "container:dry"]
+lot_t = 10.0
+density_t_m3 = 0.7
+value = "mid"
+strictness = 0.4
+
+[[product]]
+id = "steel"
+name = "鋼材"
+packaging = "long"
+carriers = ["flat", "container:special"]
+lot_t = 30.0
+density_t_m3 = 3.0
+value = "mid"
+strictness = 0.4
+
+[[product]]
+id = "scrap"
+name = "鉄スクラップ"
+packaging = "bulk"
+carriers = ["open", "container:bulk"]
+lot_t = 25.0
+density_t_m3 = 0.9
+value = "low"
+strictness = 0.1
+
+[[product]]
+id = "wood_chip"
+name = "木材チップ"
+packaging = "bulk"
+carriers = ["open", "container:bulk"]
+lot_t = 15.0
+density_t_m3 = 0.3
+value = "low"
+strictness = 0.2
+
+[[product]]
+id = "paper"
+name = "紙・板紙"
+packaging = "pallet"
+carriers = ["covered", "container:dry"]
+lot_t = 10.0
+density_t_m3 = 0.7
+value = "mid"
+strictness = 0.4
+
+[[product]]
+id = "grain"
+name = "穀物・飼料"
+packaging = "bulk"
+carriers = ["hopper", "container:bulk"]
+lot_t = 30.0
+density_t_m3 = 0.75
+value = "low"
+strictness = 0.3
+
+[[product]]
+id = "agri"
+name = "農産物（青果）"
+packaging = "pallet"
+carriers = ["container:ventilated", "container:reefer"]
+lot_t = 5.0
+density_t_m3 = 0.4
+temperature = "ventilated"
+value = "mid"
+strictness = 0.7
+
+[[product]]
+id = "food"
+name = "食料工業品"
+packaging = "pallet"
+carriers = ["container:dry", "container:reefer"]
+lot_t = 5.0
+density_t_m3 = 0.5
+value = "mid"
+strictness = 0.6
+
+[[product]]
+id = "beverage"
+name = "飲料"
+packaging = "pallet"
+carriers = ["container:dry"]
+lot_t = 5.0
+density_t_m3 = 0.8
+value = "mid"
+strictness = 0.5
+
+[[product]]
+id = "auto_parts"
+name = "自動車部品"
+packaging = "pallet"
+carriers = ["container:dry"]
+lot_t = 8.0
+density_t_m3 = 0.3
+value = "high"
+strictness = 1.0
+
+[[product]]
+id = "machinery"
+name = "機械・電気機器"
+packaging = "pallet"
+carriers = ["container:dry", "flat"]
+lot_t = 8.0
+density_t_m3 = 0.3
+value = "high"
+strictness = 0.6
+
+[[product]]
+id = "electronics"
+name = "電子部品"
+packaging = "small"
+carriers = ["container:dry"]
+lot_t = 3.0
+density_t_m3 = 0.2
+value = "high"
+strictness = 0.8
+
+[[product]]
+id = "consumer"
+name = "日用品・雑貨"
+packaging = "pallet"
+carriers = ["container:dry"]
+lot_t = 5.0
+density_t_m3 = 0.25
+value = "mid"
+strictness = 0.6
+
+[[product]]
+id = "waste"
+name = "廃棄物・リサイクル資源"
+packaging = "bag"
+carriers = ["container:special"]
+lot_t = 8.0
+density_t_m3 = 0.5
+value = "low"
+strictness = 0.2
+
+[[product]]
+id = "oversize"
+name = "特大貨物"
+packaging = "oversize"
+carriers = ["heavy"]
+lot_t = 100.0
+density_t_m3 = 1.0
+value = "high"
+strictness = 0.5
