@@ -17,6 +17,7 @@
 //! - [`template`]：配線テンプレート（T-205）
 //! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
 //! - [`blocks`]：駅間区間と閉塞方式の設定（T-211）
+//! - [`industry`]：品目・種類のカタログとプレイヤーの調整の保存（FT-201・FT-202）
 //! - [`interlocking`]：進路・競合表と、連動で試す操作・自己点検（T-209・T-210）
 //!
 //! trace: T-007, FT-008, T-301, T-304
@@ -25,6 +26,7 @@ pub mod align;
 pub mod api;
 pub mod blocks;
 pub mod calc;
+pub mod industry;
 pub mod interlocking;
 pub mod netedit;
 pub mod netmodel;

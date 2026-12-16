@@ -7,7 +7,7 @@
 | 実装担当 | Claude |
 | 最終判断 | ユーザー |
 | リポジトリ | <https://github.com/shindensha/kasou_railway> |
-| 段階ごとの検査項目 | [M1.md](M1.md)（以降、M2.md・M3.md… を段階ごとに追加する） |
+| 段階ごとの検査項目 | [M1.md](M1.md)・[M2.md](M2.md)・[M3.md](M3.md)・[M4.md](M4.md)（以降も段階ごとに追加する） |
 
 ## 1. 検証で見るもの
 
