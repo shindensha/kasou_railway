@@ -133,6 +133,13 @@ describe("運転曲線グラフ（T-305）", () => {
     expect((screen.getByText("比較に残す（3／3）") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("比較案の方が長い時間-速度グラフで終端より右を差しても起点に戻らない", () => {
+    render(<RunChart run={makeRun("貨物A", 60, 300)} compare={[makeRun("貨物B", 50, 420)]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "時間-速度" }));
+    fireEvent.pointerMove(screen.getByTestId("run-chart-ts"), { clientX: 880 });
+    expect(screen.getByTestId("run-readout").textContent).toContain("4.00 km");
+  });
+
   it("計算する前は案内", () => {
     render(<RunChart run={null} />);
     expect(screen.getByTestId("run-chart-empty")).toBeTruthy();
