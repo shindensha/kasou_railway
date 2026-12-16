@@ -514,7 +514,10 @@ mod tests {
         let emu = d_emu.types.get_mut(&first_type).unwrap();
         emu.category = "emu".into();
         emu.tonnage.clear();
-        assert_eq!(compute(&d_emu, &n, &input(cid, t, r)).unwrap_err().code, "E-STN-412");
+        assert_eq!(
+            compute(&d_emu, &n, &input(cid, t, r)).unwrap_err().code,
+            "E-STN-412"
+        );
         // 到着線が列車より短い
         let (n2, t2, r2) = loop_net(800.0, 950.0);
         let e = compute(&d, &n2, &input(cid, t2, r2)).unwrap_err();
