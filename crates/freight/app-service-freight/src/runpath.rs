@@ -415,6 +415,70 @@ mod tests {
         n
     }
 
+    /// E2E 試験用のプロジェクト（`apps/freight/e2e/fixtures/e2e-run.krf`）を作る。6 km の確定した路線と、
+    /// 車両の見本（電気機関車＋コキ 10 両の編成）。作り直すとき：
+    /// `E2E_FIXTURE_OUT=apps/freight/e2e/fixtures/e2e-run.krf cargo test -p app-service-freight make_e2e_fixture -- --ignored`
+    #[test]
+    #[ignore]
+    fn make_e2e_fixture() {
+        use crate::netmodel::{diff, to_rows};
+        use rail_core::command::History;
+        use rail_store::edit::RowEdit;
+        let Some(out) = std::env::var_os("E2E_FIXTURE_OUT") else {
+            return;
+        };
+        let out = std::path::PathBuf::from(out);
+        let _ = std::fs::remove_file(&out);
+        let mut s = rail_store::Store::create(
+            &out,
+            freight_world::freight_profile(),
+            rail_store::NewProject {
+                name: "E2E 試験線".into(),
+                seed: 1,
+                now_ms: 1_765_000_000_000,
+                uuid: "e2e-run".into(),
+            },
+        )
+        .unwrap();
+        let mut h: History<rail_store::Store> = History::default();
+        let n = net();
+        let d = samples();
+        h.execute(
+            &mut s,
+            Box::new(RowEdit::new(
+                "線路",
+                diff(&to_rows(&Network::default()), &to_rows(&n)),
+            )),
+        )
+        .unwrap();
+        h.execute(
+            &mut s,
+            Box::new(crate::stock::changes("車両", &StockData::default(), &d)),
+        )
+        .unwrap();
+        drop(s);
+        // 読み直して、走行計算ができること
+        let (s, _) =
+            rail_store::Store::open(&out, freight_world::freight_profile(), 1_765_000_000_000, None).unwrap();
+        let net = crate::network::load(s.conn()).unwrap();
+        let stock = crate::stock::load(s.conn()).unwrap();
+        let (&line, _) = net.lines.iter().next().unwrap();
+        let (&cid, _) = stock.consists.iter().next().unwrap();
+        let r = compute(
+            &stock,
+            &net,
+            &RunInput {
+                consist_id: cid,
+                line_id: line,
+                reverse: false,
+                via: vec![],
+                stops: vec![],
+            },
+        )
+        .unwrap();
+        assert!(r.result.total_ms.is_some());
+    }
+
     fn samples() -> StockData {
         let mut d = StockData::default();
         crate::stock_presets::add_samples(&mut d).unwrap();

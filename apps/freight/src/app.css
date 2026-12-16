@@ -574,3 +574,13 @@ input[type="text"] {
 .kr-dl dd {
   margin: 0;
 }
+/* 性能曲線エディタ（T-303） */
+.kr-curve svg {
+  width: 100%;
+  max-width: 420px;
+  border: 1px solid #e2e6ea;
+  background: #fff;
+}
+.kr-curve-table input {
+  width: 5em;
+}

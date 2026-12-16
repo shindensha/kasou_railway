@@ -1,12 +1,15 @@
 // 起動スモーク（T-002・T-009・FT-008）：アプリを WebDriver で起動し、トップ画面と診断画面を確かめて画面写真を残す。
-// trace: T-002, T-009, T-103, FT-008, T-301, T-201
+// プロジェクトを使う確認（T-303・T-305）は、e2e/fixtures/e2e-run.krf の写しを開く（環境変数 FREIGHT_E2E_PROJECT。
+// アプリはこの変数があればファイル選択の画面を出さずにそのパスを使う）。
+// trace: T-002, T-009, T-103, FT-008, T-301, T-201, T-303, T-305
 //
 // 必要なもの：tauri-driver（cargo install tauri-driver）と、
 //   Windows：WebView2 と同じ版の Microsoft Edge Driver（msedgedriver）
 //   Linux  ：WebKitWebDriver（webkit2gtk-driver）
 // 実行：FREIGHT_APP=<アプリの実行ファイル> node e2e/smoke.mjs
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { remote } from "webdriverio";
@@ -15,6 +18,11 @@ const exe = process.platform === "win32" ? "sozo-freight.exe" : "sozo-freight";
 const app = process.env.FREIGHT_APP ?? resolve(import.meta.dirname, "../../../target/release", exe);
 const shots = resolve(import.meta.dirname, "screenshots");
 mkdirSync(shots, { recursive: true });
+
+// 試験用プロジェクトの写し（元のファイルは変えない）
+const project = resolve(tmpdir(), `kasou-e2e-${process.pid}.krf`);
+copyFileSync(resolve(import.meta.dirname, "fixtures", "e2e-run.krf"), project);
+process.env.FREIGHT_E2E_PROJECT = project;
 
 // Windows では Edge Driver の場所を明示できる（CI では MSEDGEDRIVER に入れる）
 const driverArgs = process.env.MSEDGEDRIVER ? ["--native-driver", process.env.MSEDGEDRIVER] : [];
@@ -162,12 +170,84 @@ try {
     .then(() => true, () => false);
   check(stationShown, "貨物駅モードは地図を表示し、プロジェクトがなければ案内を出す");
   await browser.saveScreenshot(resolve(shots, "11-station.png"));
+
+  // ---- 試験用プロジェクトを開く ----
+  await browser.execute(() => {
+    window.location.hash = "#/";
+  });
+  await (await browser.$("button=開く…")).click();
+  const opened = await browser
+    .waitUntil(async () => (await body.getText()).includes("E2E 試験線"), { timeout: 20000 })
+    .then(() => true, () => false);
+  check(opened, "試験用プロジェクトを開ける");
+
+  // 性能曲線エディタ（T-303）：機関車の引張力の曲線の点をドラッグし、保存すると保存値が変わる
+  await browser.execute(() => {
+    window.location.hash = "#/ws/stock";
+  });
+  // 「形式」のタブで、電気機関車（EF-A）を選ぶ
+  const openLoco = async () => {
+    const tabBtn = await browser.$("button=形式");
+    await tabBtn.waitForExist({ timeout: 15000 });
+    await tabBtn.click();
+    const typeSel = await browser.$('select[aria-label="形式を選ぶ"]');
+    await typeSel.waitForExist({ timeout: 15000 });
+    const opts = await typeSel.$$("option");
+    let ef = 0;
+    for (let i = 0; i < opts.length; i++) if ((await opts[i].getText()).includes("EF-A")) ef = i;
+    await typeSel.selectByIndex(ef);
+  };
+  await openLoco();
+  const curve = await browser.$('[data-testid="curve-force"]');
+  await curve.waitForExist({ timeout: 15000 });
+  const pt = await browser.$('[data-testid="curve-force-pt-1"]');
+  await pt.scrollIntoView();
+  const before = await pt.getAttribute("aria-label");
+  await browser
+    .action("pointer", { parameters: { pointerType: "mouse" } })
+    .move({ origin: pt })
+    .down()
+    .move({ origin: pt, x: 0, y: -40, duration: 200 })
+    .up()
+    .perform();
+  const dragged = await (await browser.$('[data-testid="curve-force-pt-1"]')).getAttribute("aria-label");
+  check(dragged !== before, `点をドラッグすると値が変わる（${before} → ${dragged}）`);
+  await (await browser.$("button=形式を保存")).click();
+  await sleep(1500);
+  // 別のモードへ移って戻る（保存した値を読み直す）
+  await browser.execute(() => {
+    window.location.hash = "#/ws/track";
+  });
+  await sleep(1000);
+  await browser.execute(() => {
+    window.location.hash = "#/ws/stock";
+  });
+  await openLoco();
+  const pt2 = await browser.$('[data-testid="curve-force-pt-1"]');
+  await pt2.waitForExist({ timeout: 15000 });
+  const saved = await pt2.getAttribute("aria-label");
+  check(saved === dragged && saved !== before, `保存した値が読み直しても残る（${saved}）`);
+  await browser.saveScreenshot(resolve(shots, "12-curve-editor.png"));
+
+  // 運転曲線（T-305）：編成を選んで走行計算するとグラフが出る。タブで時間-速度に切り替えられる
+  const runBtn = await browser.$("button=計算する");
+  await runBtn.scrollIntoView();
+  await runBtn.click();
+  const runChart = await browser.$('[data-testid="run-chart-ds"]');
+  const chartShown = await runChart.waitForExist({ timeout: 20000 }).then(() => true, () => false);
+  check(chartShown, "列車を選んで計算すると距離-速度のグラフが出る");
+  await (await browser.$('button[role="tab"]=時間-速度')).click();
+  check(await (await browser.$('[data-testid="run-chart-ts"]')).isExisting(), "時間-速度のグラフに切り替えられる");
+  await runChart.scrollIntoView().catch(() => undefined);
+  await browser.saveScreenshot(resolve(shots, "13-run-chart.png"));
 } catch (e) {
+  if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);
   failed++;
 } finally {
   if (browser) await browser.deleteSession().catch(() => undefined);
   driver.kill();
+  rmSync(project, { force: true });
 }
 console.log(failed === 0 ? "起動スモーク：すべて合格" : `起動スモーク：不合格 ${failed} 件`);
 process.exit(failed === 0 ? 0 : 1);

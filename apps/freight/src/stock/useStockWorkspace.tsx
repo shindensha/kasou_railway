@@ -6,7 +6,7 @@ import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import { api, type NetView, type RunInput, type RunView, type StockView } from "../ipc";
 import { loadRunOptions } from "../station/runOptions";
 import { ConsistEditor } from "./ConsistEditor";
-import { RunChart } from "./RunChart";
+import { MAX_COMPARE, RunChart } from "./RunChart";
 import { RunPanel, type PlatformOption, type StationTrackOption } from "./RunPanel";
 import { TypeEditor } from "./TypeEditor";
 import { UnitsPanel } from "./UnitsPanel";
@@ -30,6 +30,8 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
   const [tab, setTab] = useState<Tab>("consist");
   const [selected, setSelected] = useState<number | null>(null);
   const [run, setRun] = useState<RunView | null>(null);
+  // 運転曲線の比較に残した案（T-305、最大3）
+  const [compare, setCompare] = useState<RunView[]>([]);
   const [runErr, setRunErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,6 +42,7 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
       setStPlatforms([]);
       setRun(null);
       setRunErr(null);
+      setCompare([]);
       return;
     }
     if (!active) return;
@@ -220,7 +223,16 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     <p className="kr-muted">プロジェクトが開かれていません。</p>
   );
 
-  const dock = <RunChart run={run} />;
+  const dock = (
+    <RunChart
+      run={run}
+      compare={compare}
+      onPin={() => {
+        if (run) setCompare((c) => [...c, run].slice(-MAX_COMPARE));
+      }}
+      onUnpin={(i) => setCompare((c) => c.filter((_, k) => k !== i))}
+    />
+  );
 
   return { center, right, dock, refresh };
 }
