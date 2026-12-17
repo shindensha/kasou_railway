@@ -65,3 +65,5 @@ FT-103,実装済み,2026-12-17,"tools/freight-data（s40_hints.py・dict/keyword
 FT-104,実装済み,2026-12-17,tools/freight-data（s90_package.py）,underlay.sqlite（下絵・港・出典・メタ）、ODbL の説明、出典一覧、manifest.json を生成。DB に名称が残らないことを合成の社名で確認
 FT-105,実装済み,2026-12-17,tools/freight-data（quality.py）,正しくない・細長い輪郭、簡略化の差、候補なし、面積の分布、名称の残り、港の件数と公表値・範囲外、地方ごとの抜き取りを Markdown の品質レポートに
 FT-106,実装済み,2026-12-17,"tools/freight-data（s60_ports.py・ports_overrides.toml）",国土数値情報 C02 の GML から港の位置・港名・種別・係留施設延長（56条港湾を除く、地方港湾は既定で無効）、OSM の港域の割り当て、種別の上書き。品質レポートで公表値（5・18・102・807）と比べ、範囲外を数える
+FT-212,実装済み,2026-12-17,"freight-world/src/port.rs・data/ports.toml、app-service-freight/src/ports.rs、apps/freight/src/industry/PortPanels.tsx、fixtures/freight/underlay-test.sqlite",同梱の下絵DBから港を取り込み（新設・移動はできない）、種別・係留施設延長からふ頭の既定値、輸入の発注点方式（自動調整あり・なし）と輸出のたまったら出す方式、港の調整（使う・倍率・ふ頭・品目の量）と詳細（ふ頭・定期便・60日の見通し・出典）。F18 §5 の計算例と一致、E2E で港を選ぶと詳細が出る。貨物拡張スキーマ v4
+FT-213,実装済み,2026-12-17,freight-world/src/port.rs（LinerSpec・LinerState）,コンテナの定期便（曜日固定で入港・翌日出港）。入港日に1便分の輸入コンテナが一度に置かれ、締切（既定 17:00）に遅れた輸出コンテナは次の便に回して納期遅れに記録。詳細に次の入港・出港・締切

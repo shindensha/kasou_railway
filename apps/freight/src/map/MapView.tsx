@@ -67,6 +67,20 @@ export interface MapViewProps {
   sites?: SitesGeoJson;
   /** 拠点を押したとき（onMapClick がないときだけ） */
   onSiteClick?: (id: number) => void;
+  /** 港（FT-212）：港域の形と位置 */
+  ports?: PortsGeoJson;
+  /** 港を押したとき（onMapClick がないときだけ） */
+  onPortClick?: (id: number) => void;
+}
+
+/** 港：港域（Polygon / MultiPolygon）と位置（Point）。size は規模（1〜4）、enabled は有効 */
+export interface PortsGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { id: number; size: number; enabled: boolean; selected: boolean };
+    geometry: { type: string; coordinates: unknown };
+  }[];
 }
 
 /** 拠点の形（多角形）と点。kind は種類の区分（raw・processor・warehouse・consumer・city） */
@@ -207,6 +221,38 @@ function addOverlayLayers(m: MlMap) {
       "circle-color": SITE_COLOR_EXPR,
       "circle-stroke-color": ["case", ["get", "selected"], "#e67e22", "#ffffff"],
       "circle-stroke-width": 2,
+    },
+  });
+  // 港（FT-212）：港域と錨の代わりの丸（大きさ＝規模、無効は薄く）
+  m.addSource("port", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "port-fill",
+    type: "fill",
+    source: "port",
+    filter: ["!=", ["geometry-type"], "Point"],
+    paint: {
+      "fill-color": "#1f4e79",
+      "fill-opacity": ["case", ["get", "selected"], 0.25, ["get", "enabled"], 0.12, 0.05],
+    },
+  });
+  m.addLayer({
+    id: "port-line",
+    type: "line",
+    source: "port",
+    filter: ["!=", ["geometry-type"], "Point"],
+    paint: { "line-color": "#1f4e79", "line-width": 1, "line-dasharray": [2, 2] },
+  });
+  m.addLayer({
+    id: "port-point",
+    type: "circle",
+    source: "port",
+    filter: ["==", ["geometry-type"], "Point"],
+    paint: {
+      "circle-radius": ["+", 4, ["*", 2, ["get", "size"]]],
+      "circle-color": "#1f4e79",
+      "circle-opacity": ["case", ["get", "enabled"], 1, 0.35],
+      "circle-stroke-color": ["case", ["get", "selected"], "#e67e22", "#ffffff"],
+      "circle-stroke-width": ["case", ["get", "selected"], 3, 2],
     },
   });
   // 確定した線路網（下書きより下に描く）
@@ -371,6 +417,8 @@ export function MapView({
   signals,
   sites,
   onSiteClick,
+  ports,
+  onPortClick,
 }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
@@ -382,6 +430,8 @@ export function MapView({
   dragRef.current = onIpDrag;
   const siteClickRef = useRef(onSiteClick);
   siteClickRef.current = onSiteClick;
+  const portClickRef = useRef(onPortClick);
+  portClickRef.current = onPortClick;
   const markers = useRef<Marker[]>([]);
   const [layer, setLayer] = useState<LayerDef["id"]>(DEFAULT_LAYER);
   const [zoom, setZoom] = useState(JAPAN_VIEW.zoom);
@@ -442,6 +492,19 @@ export function MapView({
           hit = { segment: Number(f.properties?.id), lon: ll.lng, lat: ll.lat };
         }
       }
+      if (!clickRef.current && portClickRef.current && m.getLayer("port-point")) {
+        const p = m.queryRenderedFeatures(
+          [
+            [x - 6, y - 6],
+            [x + 6, y + 6],
+          ],
+          { layers: ["port-point"] },
+        )[0];
+        if (p) {
+          portClickRef.current(Number(p.properties?.id));
+          return;
+        }
+      }
       if (!clickRef.current && siteClickRef.current && m.getLayer("site-fill")) {
         const s = m.queryRenderedFeatures(
           [
@@ -450,9 +513,25 @@ export function MapView({
           ],
           { layers: ["site-point", "site-fill"] },
         )[0];
-        if (s) siteClickRef.current(Number(s.properties?.id));
-        return;
+        if (s) {
+          siteClickRef.current(Number(s.properties?.id));
+          return;
+        }
       }
+      if (!clickRef.current && portClickRef.current && m.getLayer("port-fill")) {
+        const p = m.queryRenderedFeatures(
+          [
+            [x - 4, y - 4],
+            [x + 4, y + 4],
+          ],
+          { layers: ["port-fill"] },
+        )[0];
+        if (p) {
+          portClickRef.current(Number(p.properties?.id));
+          return;
+        }
+      }
+      if (!clickRef.current && (siteClickRef.current || portClickRef.current)) return;
       clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat, hit);
     });
     map.current = m;
@@ -510,6 +589,10 @@ export function MapView({
     const src = ready ? (map.current?.getSource("site") as GeoJSONSource | undefined) : undefined;
     src?.setData((sites ?? { type: "FeatureCollection", features: [] }) as never);
   }, [ready, sites]);
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("port") as GeoJSONSource | undefined) : undefined;
+    src?.setData((ports ?? { type: "FeatureCollection", features: [] }) as never);
+  }, [ready, ports]);
 
   // IP の印（ドラッグで動かす）。数が変わったら作り直し、それ以外は位置だけ合わせる
   useEffect(() => {

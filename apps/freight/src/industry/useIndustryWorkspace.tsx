@@ -6,6 +6,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
+  type PortDetail,
+  type PortsView,
+  type PortView,
   type RecipeChoice,
   type SiteDetail,
   type SiteEdit,
@@ -14,7 +17,8 @@ import {
   type SiteView,
   type SitesView,
 } from "../ipc";
-import type { MapViewProps, SitesGeoJson } from "../map/MapView";
+import type { MapViewProps, PortsGeoJson, SitesGeoJson } from "../map/MapView";
+import { PortDetailPanel, PortInspector } from "./PortPanels";
 import { SITE_COLORS } from "../map/MapView";
 import { fmtArea, fmtT, polygonArea } from "./geom";
 import { SiteDetailPanel } from "./SiteDetailPanel";
@@ -39,6 +43,28 @@ export function capacityText(s: SiteView): string {
   if (c.capacity_t_day !== null) return `${fmtT(c.capacity_t_day)} t/日`;
   if (s.population) return `${s.population.toLocaleString("ja-JP")} 人`;
   return "—";
+}
+
+const PORT_SIZE: Record<string, number> = { strategic: 4, hub: 3, major: 2, local: 1 };
+
+/** 港の地図表示：港域（あれば）と位置 */
+export function portsGeoJson(ports: readonly PortView[], selected: number | null): PortsGeoJson {
+  const features: PortsGeoJson["features"] = [];
+  for (const p of ports) {
+    const props = {
+      id: p.id,
+      size: PORT_SIZE[p.kind] ?? 1,
+      enabled: p.enabled,
+      selected: p.id === selected,
+    };
+    if (p.area) features.push({ type: "Feature", properties: props, geometry: p.area });
+    features.push({
+      type: "Feature",
+      properties: props,
+      geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+    });
+  }
+  return { type: "FeatureCollection", features };
 }
 
 export function sitesGeoJson(
@@ -237,6 +263,10 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   const [draw, setDraw] = useState<Draw | null>(null);
   // 形を直している拠点
   const [reshape, setReshape] = useState<number | null>(null);
+  // 港（FT-212）
+  const [ports, setPorts] = useState<PortsView | null>(null);
+  const [portId, setPortId] = useState<number | null>(null);
+  const [portDetail, setPortDetail] = useState<PortDetail | null>(null);
 
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
@@ -247,12 +277,19 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
       setDetail(null);
       setDraw(null);
       setReshape(null);
+      setPorts(null);
+      setPortId(null);
+      setPortDetail(null);
       return;
     }
     if (!active) return;
     let alive = true;
     api.siteList().then(
       (v) => alive && setView(v),
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    api.portList().then(
+      (v) => alive && setPorts(v),
       (e: ApiError) => toast.error(formatApiError(e)),
     );
     return () => {
@@ -265,11 +302,55 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   const current = sites.find((s) => s.id === selId) ?? null;
   const currentId = current?.id ?? null;
 
+  const portList = ports?.ports ?? [];
+  const curPort = portList.find((p) => p.id === portId) ?? null;
+  const curPortId = curPort?.id ?? null;
+  const curPortDetail = portDetail && portDetail.id === curPortId ? portDetail : null;
+  useEffect(() => {
+    if (!active || curPortId === null) {
+      setPortDetail(null);
+      return;
+    }
+    setPortDetail((prev) => (prev && prev.id === curPortId ? prev : null));
+    let alive = true;
+    api.portDetail(curPortId, 60).then(
+      (d) => alive && setPortDetail(d),
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, curPortId, rev]);
+
+  const runPort = async (e: Parameters<typeof api.portEdit>[0], done: string) => {
+    setBusy(true);
+    try {
+      const v = await api.portEdit(e);
+      setPorts(v);
+      toast.success(done);
+      refresh();
+    } catch (x) {
+      toast.error(formatApiError(x as ApiError));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const selectSite = (id: number | null) => {
+    setSelId(id);
+    if (id !== null) setPortId(null);
+  };
+  const selectPort = (id: number | null) => {
+    setPortId(id);
+    if (id !== null) setSelId(null);
+  };
+
+  const curDetail = detail && detail.id === currentId ? detail : null;
   useEffect(() => {
     if (!active || currentId === null) {
       setDetail(null);
       return;
     }
+    setDetail((prev) => (prev && prev.id === currentId ? prev : null));
     let alive = true;
     api.siteDetail(currentId, 14).then(
       (d) => alive && setDetail(d),
@@ -342,10 +423,12 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   const ck = recipes.find((r) => r.id === recipe)?.capacity_t_m2_day ?? 0;
 
   const geo = useMemo(() => sitesGeoJson(sites, currentId, reshape), [sites, currentId, reshape]);
+  const portGeo = useMemo(() => portsGeoJson(portList, curPortId), [portList, curPortId]);
 
   const map: Partial<MapViewProps> = active
     ? {
         sites: geo,
+        ports: portGeo,
         ...(draw?.shape === "polygon"
           ? {
               ipMarkers: draw.pts.map(([lon, lat]) => ({ lon, lat, locked: false })),
@@ -368,7 +451,11 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
                 onMapClick: (lon: number, lat: number) =>
                   setDraw({ shape: "point", at: [lon, lat] }),
               }
-            : { ipMarkers: [], onSiteClick: (id: number) => setSelId(id) }),
+            : {
+                ipMarkers: [],
+                onSiteClick: (id: number) => selectSite(id),
+                onPortClick: (id: number) => selectPort(id),
+              }),
       }
     : {};
 
@@ -500,7 +587,7 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
               <button
                 type="button"
                 className={s.id === currentId ? "is-active" : undefined}
-                onClick={() => setSelId(s.id)}
+                onClick={() => selectSite(s.id)}
               >
                 <span
                   className="kr-swatch"
@@ -519,12 +606,66 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
     </section>
   );
 
+  const portSection = (
+    <section className="kr-track" aria-label="港">
+      <h2>港（{portList.length}）</h2>
+      {ports && ports.importable > 0 ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runPort({ op: "import" }, "港データを取り込みました")}
+        >
+          港データを取り込む（{ports.importable} 港）
+        </button>
+      ) : null}
+      {portList.length === 0 && (!ports || ports.importable === 0) ? (
+        <p className="kr-muted">港データ（下絵データ）がありません。</p>
+      ) : null}
+      {portList.length > 0 ? (
+        <ul className="kr-list" data-testid="port-list">
+          {portList.map((p) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                className={p.id === curPortId ? "is-active" : undefined}
+                onClick={() => selectPort(p.id)}
+              >
+                {p.name}
+                <span className="kr-small">
+                  （{p.kind_label}
+                  {p.enabled ? "" : "・使わない"}）
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="kr-small">港は実在の位置にあり、新しく置いたり動かしたりはできません。</p>
+    </section>
+  );
+  const portProducts = curPortDetail?.product_names
+    ? Object.entries(curPortDetail.product_names).map(([id, name]) => ({ id, name }))
+    : (curPortDetail?.terminal_details ?? []).flatMap((t) =>
+        t.trades.map((x) => ({ id: x.product, name: x.name })),
+      );
+
   const right = !hasProject ? (
     <p className="kr-muted">プロジェクトを開くと、地図に工場・倉庫・消費地を置けます。</p>
   ) : (
     <>
       {placing}
       {listPanel}
+      {portSection}
+      {curPort ? (
+        <PortInspector
+          key={`port-${curPort.id}-${rev}-${curPortDetail ? curPortDetail.id : 0}`}
+          port={curPort}
+          detail={curPortDetail}
+          products={portProducts}
+          busy={busy}
+          onSave={(u) => void runPort({ op: "update", update: u }, `${curPort.name}を保存しました`)}
+        />
+      ) : null}
       {current ? (
         <SiteInspector
           key={`${current.id}-${rev}`}
@@ -550,8 +691,10 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
 
   const dock = !hasProject ? (
     <p className="kr-muted">プロジェクトがありません。</p>
-  ) : detail ? (
-    <SiteDetailPanel detail={detail} />
+  ) : curPortDetail && curPort ? (
+    <PortDetailPanel detail={curPortDetail} attribution={ports?.attribution ?? null} />
+  ) : curDetail ? (
+    <SiteDetailPanel detail={curDetail} />
   ) : (
     <p className="kr-muted">拠点を選ぶと、規模・入出荷・日ごとの見通しを表示します。</p>
   );

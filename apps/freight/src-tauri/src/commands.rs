@@ -622,6 +622,33 @@ pub async fn site_detail(
     on_writer(&st, move |w| app_service_freight::sites::get_detail(w, id, days)).await
 }
 
+/// 港の一覧と出典（FT-212）。
+#[tauri::command]
+pub async fn port_list(st: State<'_, AppState>) -> ApiResult<app_service_freight::ports::PortsView> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::ports::list(w, ul)).await
+}
+
+/// 港データの取り込み・港の調整（新設・移動はできない、AC-F18-2）。
+#[tauri::command]
+pub async fn port_edit(
+    st: State<'_, AppState>,
+    edit: app_service_freight::ports::PortEdit,
+) -> ApiResult<app_service_freight::ports::PortsView> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::ports::edit(w, ul, edit)).await
+}
+
+/// 港の詳細（ふ頭・取扱品目・見通し・定期便、FT-212・FT-213）。
+#[tauri::command]
+pub async fn port_detail(
+    st: State<'_, AppState>,
+    id: i64,
+    days: u32,
+) -> ApiResult<app_service_freight::ports::PortDetail> {
+    on_writer(&st, move |w| app_service_freight::ports::get_detail(w, id, days)).await
+}
+
 /// 機回しの手順と所要時間（FT-009）。
 #[tauri::command]
 pub async fn runaround_compute(

@@ -7,6 +7,7 @@
 //! - [`storage`]：倉庫・消費地の入出庫（FT-204）
 //! - [`calendar`]：ゲーム内の暦と季節・曜日の変動（FT-205）
 //! - [`geom`]：工場の形の面積・重心・自己交差（FT-206）
+//! - [`port`]：港のふ頭の既定値と船の入出港（FT-212・FT-213）
 //! - [`site`]：拠点の規模と日ごとの見通し（FT-206・FT-209・FT-211）
 //!
 //! trace: FT-006
@@ -14,6 +15,7 @@
 pub mod calendar;
 pub mod catalog;
 pub mod geom;
+pub mod port;
 pub mod production;
 pub mod site;
 pub mod storage;
@@ -46,6 +48,11 @@ static FREIGHT_MIGRATIONS: &[Migration] = &[
         version: 3,
         name: "site",
         sql: include_str!("../migrations/V3__site.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "port",
+        sql: include_str!("../migrations/V4__port.sql"),
     },
 ];
 

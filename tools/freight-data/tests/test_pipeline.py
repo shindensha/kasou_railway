@@ -15,7 +15,7 @@ from freight_data.cli import build
 from freight_data.common import geodesic_area, read_jsonl
 from freight_data.s40_hints import hints_for, load_dict
 
-from .conftest import NAMES
+from freight_data.synthetic import NAMES
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -155,6 +155,7 @@ def test_package_has_no_names_and_ports(snapshot_dir: Path, tmp_path: Path) -> N
     assert "ODbL" in (out / "ODbL_NOTICE.txt").read_text(encoding="utf-8")
     con = sqlite3.connect(db)
     assert dict(con.execute("SELECT key, value FROM meta"))["license"] == "ODbL-1.0"
+    assert con.execute("PRAGMA application_id").fetchone()[0] == int.from_bytes(b"KRFU", "big")
     ports = {r[0]: r[1:] for r in con.execute("SELECT code, name, kind, enabled, area FROM port")}
     # 56条港湾は収録しない。地方港湾は既定で無効。港名に「港」を付ける
     assert set(ports) == {"13001", "13002", "13003", "13004"}
@@ -241,3 +242,20 @@ def test_semicolon_tags_no_tags_and_invalid_port_area(tmp_path: Path) -> None:
     assert row["mooring_m"] == 1235
     assert shape(row["area"]).is_valid
     assert row["area_m2"] > 0
+
+
+def test_committed_sample_is_up_to_date(tmp_path: Path) -> None:
+    """アプリの試験用の下絵DB（fixtures/freight/underlay-test.sqlite）が今のツールの出力と同じ内容"""
+    from freight_data.synthetic import sample
+
+    fresh = sample(tmp_path / "u.sqlite", tmp_path / "w")
+    committed = HERE.parent.parent / "fixtures" / "freight" / "underlay-test.sqlite"
+
+    def dump(p: Path) -> list:
+        con = sqlite3.connect(p)
+        out = [list(con.execute(f"SELECT * FROM {t} ORDER BY 1")) for t in ("meta", "source", "underlay", "port")]
+        out.append(con.execute("PRAGMA application_id").fetchone())
+        con.close()
+        return out
+
+    assert dump(fresh) == dump(committed), "python -m freight_data sample で作り直してください"

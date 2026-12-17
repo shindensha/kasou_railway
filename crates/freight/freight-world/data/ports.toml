@@ -1,0 +1,165 @@
+# 港の既定値（F18 §2.3・§3、FT-212）。ゲーム用の値で、プレイヤーが港ごとに調整できる（FPRT-012、FOI-25）。
+#
+# 港の規模 ＝ 種別の倍率 × 係留施設延長による補正（基準の延長に対する比、0.5〜2.0）× 能力の倍率
+# 量（月間の取扱量・保管容量・荷役能力・陸側の能力）は規模を掛ける。1隻の量と調達のリードタイムは掛けない。
+#
+# [kind.<種別>]：scale 種別の倍率、mooring_ref_m 基準の係留施設延長 [m]、terminals 持つふ頭
+# [terminal.<ふ頭>]：storage 保管容量、handling_per_day 船からの荷役能力、gate_per_day 陸側の能力、
+#   free_time_days 保管の目安日数。コンテナふ頭は「個」、ほかは「t」
+#   liner_weekday（コンテナ）：定期便の入港の曜日（0 ＝ 月曜）。出港は翌日、締切は入港日の cutoff_minute
+#   box_t（コンテナ）：1個あたりの重さ [t]
+# [[terminal.<ふ頭>.trade]]：direction import/export、product、monthly_t 月間の量 [t]、
+#   ship_lot_t 1隻の量 [t]、lead_time_days 調達のリードタイム（輸入）・入港までの日数（輸出）
+
+[kind.strategic]
+label = "国際戦略港湾"
+scale = 4.0
+mooring_ref_m = 15000
+terminals = ["container", "bulk", "liquid", "general"]
+
+[kind.hub]
+label = "国際拠点港湾"
+scale = 2.0
+mooring_ref_m = 8000
+terminals = ["container", "bulk", "liquid", "general"]
+
+[kind.major]
+label = "重要港湾"
+scale = 1.0
+mooring_ref_m = 4000
+terminals = ["container", "bulk", "general"]
+
+[kind.local]
+label = "地方港湾"
+scale = 0.3
+mooring_ref_m = 1000
+terminals = ["general"]
+
+[terminal.container]
+label = "コンテナふ頭"
+storage = 3000
+handling_per_day = 1500
+gate_per_day = 2000
+free_time_days = 7
+liner_weekday = 2
+cutoff_minute = 1020
+box_t = 10.0
+
+[[terminal.container.trade]]
+direction = "import"
+product = "consumer"
+monthly_t = 6000
+ship_lot_t = 1500
+lead_time_days = 7
+
+[[terminal.container.trade]]
+direction = "import"
+product = "food"
+monthly_t = 4000
+ship_lot_t = 1000
+lead_time_days = 7
+
+[[terminal.container.trade]]
+direction = "export"
+product = "machinery"
+monthly_t = 6000
+ship_lot_t = 1500
+lead_time_days = 7
+
+[[terminal.container.trade]]
+direction = "export"
+product = "chem_solid"
+monthly_t = 3000
+ship_lot_t = 750
+lead_time_days = 7
+
+[terminal.bulk]
+label = "ばら積みふ頭"
+storage = 150000
+handling_per_day = 12000
+gate_per_day = 15000
+free_time_days = 30
+
+[[terminal.bulk.trade]]
+direction = "import"
+product = "coal"
+monthly_t = 120000
+ship_lot_t = 60000
+lead_time_days = 20
+
+[[terminal.bulk.trade]]
+direction = "import"
+product = "iron_ore"
+monthly_t = 150000
+ship_lot_t = 80000
+lead_time_days = 25
+
+[[terminal.bulk.trade]]
+direction = "import"
+product = "grain"
+monthly_t = 30000
+ship_lot_t = 30000
+lead_time_days = 20
+
+[[terminal.bulk.trade]]
+direction = "export"
+product = "cement"
+monthly_t = 20000
+ship_lot_t = 10000
+lead_time_days = 5
+
+[[terminal.bulk.trade]]
+direction = "export"
+product = "scrap"
+monthly_t = 15000
+ship_lot_t = 10000
+lead_time_days = 5
+
+[terminal.liquid]
+label = "液体ふ頭"
+storage = 300000
+handling_per_day = 20000
+gate_per_day = 20000
+free_time_days = 30
+
+[[terminal.liquid.trade]]
+direction = "import"
+product = "crude_oil"
+monthly_t = 200000
+ship_lot_t = 100000
+lead_time_days = 20
+
+[[terminal.liquid.trade]]
+direction = "export"
+product = "petroleum"
+monthly_t = 30000
+ship_lot_t = 20000
+lead_time_days = 5
+
+[terminal.general]
+label = "一般貨物ふ頭"
+storage = 50000
+handling_per_day = 5000
+gate_per_day = 5000
+free_time_days = 14
+
+[[terminal.general.trade]]
+direction = "import"
+product = "paper"
+monthly_t = 5000
+ship_lot_t = 5000
+lead_time_days = 15
+
+[[terminal.general.trade]]
+direction = "export"
+product = "steel"
+monthly_t = 30000
+ship_lot_t = 10000
+lead_time_days = 5
+
+[[terminal.general.trade]]
+direction = "export"
+product = "machinery"
+monthly_t = 5000
+ship_lot_t = 5000
+lead_time_days = 5

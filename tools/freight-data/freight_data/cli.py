@@ -112,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--sources", type=Path, default=HERE / "sources.toml")
     b.add_argument("--dict", type=Path, default=HERE / "dict" / "keywords.tsv")
     b.add_argument("--overrides", type=Path, default=HERE / "ports_overrides.toml")
+    sm = sub.add_parser("sample", help="合成データから試験用の underlay.sqlite を作る（アプリの E2E 用）")
+    sm.add_argument("--out", type=Path, default=HERE.parent.parent / "fixtures" / "freight" / "underlay-test.sqlite")
     qq = sub.add_parser("quality", help="品質レポートを作る")
     qq.add_argument("db", type=Path)
     qq.add_argument("--sources", type=Path, default=HERE / "sources.toml")
@@ -119,6 +121,14 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "fetch":
         fetch(a.snapshot, a.input or HERE / "data_in" / a.snapshot, a.sources)
+        return 0
+    if a.cmd == "sample":
+        import tempfile
+
+        from .synthetic import sample
+
+        with tempfile.TemporaryDirectory() as t:
+            print(f"作成しました：{sample(a.out, Path(t))}")
         return 0
     if a.cmd == "build":
         out = build(a.snapshot, a.input or HERE / "data_in" / a.snapshot, a.out, sources_toml=a.sources,
