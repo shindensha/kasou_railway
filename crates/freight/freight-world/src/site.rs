@@ -121,6 +121,10 @@ pub fn capacity(c: &Catalog, r: &Recipe, s: &Scale) -> Capacity {
                 out.inputs = spec.demand.iter().map(|(p, kg)| flow(c, p, *kg)).collect();
                 out.outputs = spec.generation.iter().map(|(p, kg)| flow(c, p, *kg)).collect();
                 out.input_limit_t = Some(spec.demand.keys().map(|p| t(spec.target_kg(p))).sum());
+                if !spec.generation.is_empty() && spec.output_stock_days > 0 {
+                    let days = i64::from(spec.output_stock_days);
+                    out.output_limit_t = Some(spec.generation.values().map(|kg| t(*kg * days)).sum());
+                }
             }
         }
     }
@@ -303,6 +307,7 @@ mod tests {
         );
         assert_eq!(totals(&k.inputs)["consumer"], 200.0);
         assert_eq!(totals(&k.outputs)["waste"], 160.0);
+        assert_eq!(k.output_limit_t, Some((160.0 + 60.0) * 7.0));
         // 発電所
         let k = capacity(&c, &c.recipes["power_plant"], &scale(100_000.0));
         assert_eq!(totals(&k.inputs)["coal"], 600.0);

@@ -78,7 +78,7 @@ export function SiteDetailPanel({ detail }: { detail: SiteDetail }) {
         ) : null}
         {c?.output_limit_t ? (
           <>
-            <dt>製品在庫の上限</dt>
+            <dt>{city ? "発生品目の在庫上限" : "製品在庫の上限"}</dt>
             <dd>{fmtT(c.output_limit_t)} t</dd>
           </>
         ) : null}

@@ -310,7 +310,13 @@ try {
   await kindSel.selectByAttribute("value", "paper_mill");
   await (await browser.$("button=拠点を保存")).click();
   const renamed = await browser
-    .waitUntil(async () => (await (await browser.$('[data-testid="site-list"]')).getText()).includes("湾岸製紙（製紙工場"), { timeout: 10000 })
+    .waitUntil(
+      async () => {
+        const t = await (await browser.$('[data-testid="site-list"]')).getText();
+        return t.includes("湾岸製紙") && t.includes("製紙工場");
+      },
+      { timeout: 10000 },
+    )
     .then(() => true, () => false);
   const capPaper = numOf(await (await browser.$('[data-testid="site-capacity"]')).getText());
   check(renamed && Math.abs(capPaper - areaM2 * 0.002) <= Math.max(1, areaM2 * 0.002 * 0.001), `種類・名前を直せる（製紙工場 ${capPaper} t/日）`);

@@ -65,14 +65,21 @@ function RecipeSelect({
   value,
   onChange,
   label,
+  disabled,
 }: {
   recipes: RecipeChoice[];
   value: string;
   onChange: (v: string) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    >
       {KIND_ORDER.map((k) => {
         const rs = recipes.filter((r) => r.kind === k);
         if (rs.length === 0) return null;
@@ -126,8 +133,9 @@ export function SiteInspector({
       polygon: site.polygon,
       point: site.polygon ? null : [site.lon, site.lat],
       area_m2: site.polygon ? null : num(area),
-      capacity_factor: num(factor) ?? 1,
-      storage_floors: Math.round(num(floors) ?? 1),
+      capacity_factor: kind === "city" ? 1 : (num(factor) ?? 0),
+      storage_floors:
+        kind === "warehouse" ? (num(floors) === null ? 0 : Math.round(num(floors)!)) : 1,
       population: kind === "city" ? num(pop) : null,
       active,
     });
@@ -375,6 +383,7 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
             value={recipe}
             onChange={setRecipe}
             label="置く拠点の種類"
+            disabled={reshape !== null}
           />
         </label>
         <label>

@@ -250,7 +250,7 @@ pub fn build(c: &Catalog, id: i64, input: &SiteInput, default_name: String) -> A
                     "点で置くときは面積（m²、100 km² まで）を入れてください",
                 ));
             }
-            if !(a >= 0.0 && a.is_finite()) {
+            if !(0.0..=MAX_AREA_M2).contains(&a) {
                 return Err(bad("area_m2", "面積が正しくありません"));
             }
             (p[0], p[1], a, None)
@@ -642,6 +642,13 @@ mod tests {
             ..input("city")
         });
         assert_eq!(x.entity_ids, ["population"]);
+        let x = e(SiteInput {
+            point: Some([139.7, 35.5]),
+            population: Some(100_000),
+            area_m2: Some(MAX_AREA_M2 + 1.0),
+            ..input("city")
+        });
+        assert_eq!(x.entity_ids, ["area_m2"]);
         let x = e(SiteInput {
             polygon: Some(poly.clone()),
             capacity_factor: 0.0,
