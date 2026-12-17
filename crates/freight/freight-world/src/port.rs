@@ -937,6 +937,9 @@ mod tests {
         ct.trades[0].ship_lot_t = 0.0001;
         let errs = validate_terminals(&[ct], |p| c.products.contains_key(p));
         assert!(errs.iter().any(|m| m.contains("重さ")), "{errs:?}");
-        assert!(errs.iter().any(|m| m.contains("量が正しくありません")), "{errs:?}");
+        assert!(
+            errs.iter().any(|m| m.contains("量が正しくありません")),
+            "{errs:?}"
+        );
     }
 }

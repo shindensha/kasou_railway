@@ -351,10 +351,7 @@ pub fn view(conn: &Connection, underlay: Option<&Path>, focus: Option<i64>) -> A
                 underlay_attribution(&ul).ok(),
             )
         }
-        _ => (
-            0,
-            (!ports.0.is_empty()).then(|| DEFAULT_ATTRIBUTION.to_string()),
-        ),
+        _ => (0, (!ports.0.is_empty()).then(|| DEFAULT_ATTRIBUTION.to_string())),
     };
     Ok(PortsView {
         ports: ports.0.values().map(|p| view_of(&d, p)).collect(),
