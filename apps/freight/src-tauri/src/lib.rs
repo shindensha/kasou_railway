@@ -22,6 +22,21 @@ pub struct AppState {
     pub log_dir: std::path::PathBuf,
     /// 自動ルート候補の進み具合と取り消し（T-113）
     pub route_ctl: Arc<app_service_freight::route::RouteControl>,
+    /// 同梱の下絵DB（港データ、FT-212）。なければ None
+    pub underlay: Option<std::path::PathBuf>,
+}
+
+/// 下絵DB（underlay.sqlite）の場所：環境変数 FREIGHT_UNDERLAY、なければ実行ファイルの隣の data/underlay.sqlite。
+fn underlay_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("FREIGHT_UNDERLAY") {
+        return Some(std::path::PathBuf::from(p));
+    }
+    let p = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("data")
+        .join("underlay.sqlite");
+    p.exists().then_some(p)
 }
 
 /// panic を画面に知らせるための通知内容。
@@ -117,6 +132,7 @@ pub fn run() {
             terrain,
             calc: CalcPool::new(),
             log_dir,
+            underlay: underlay_path(),
         })
         .register_asynchronous_uri_scheme_protocol("gsi", move |_ctx, request, responder| {
             let t = tiles_terrain.clone();
@@ -177,6 +193,9 @@ pub fn run() {
             commands::site_list,
             commands::site_edit,
             commands::site_detail,
+            commands::port_list,
+            commands::port_edit,
+            commands::port_detail,
             commands::station_list,
             commands::station_detail,
             commands::station_platforms,

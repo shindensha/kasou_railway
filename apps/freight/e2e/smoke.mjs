@@ -23,6 +23,8 @@ mkdirSync(shots, { recursive: true });
 const project = resolve(tmpdir(), `kasou-e2e-${process.pid}.krf`);
 copyFileSync(resolve(import.meta.dirname, "fixtures", "e2e-run.krf"), project);
 process.env.FREIGHT_E2E_PROJECT = project;
+// 港のデータは試験用の下絵DB（架空の港、tools/freight-data の sample）を使う（FT-212）
+process.env.FREIGHT_UNDERLAY = resolve(import.meta.dirname, "../../../fixtures/freight/underlay-test.sqlite");
 
 // Windows では Edge Driver の場所を明示できる（CI では MSEDGEDRIVER に入れる）
 const driverArgs = process.env.MSEDGEDRIVER ? ["--native-driver", process.env.MSEDGEDRIVER] : [];
@@ -326,6 +328,36 @@ try {
     .waitUntil(async () => !(await (await browser.$('[data-testid="site-list"]')).isExisting()), { timeout: 10000 })
     .then(() => true, () => false);
   check(gone, "工場を消せる");
+
+  // 港（FT-212・FT-213）：港データを取り込む → 港を選ぶと詳細（ふ頭・定期便・出典）→ 地方港湾を使うようにする
+  await (await browser.$("button*=港データを取り込む")).click();
+  const portList = await browser.$('[data-testid="port-list"]');
+  const imported = await portList.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  check(imported && (await portList.$$("li")).length === 4, "港データを取り込める（架空の港 4 つ）");
+  await (await browser.$("button*=架空湾港")).click();
+  const pd = await browser.$('[data-testid="port-detail"]');
+  const pdShown = await pd.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  const liner = pdShown ? await (await browser.$('[data-testid="port-liner"]')).getText() : "";
+  const portAttr = pdShown ? await (await browser.$('[data-testid="port-attribution"]')).getText() : "";
+  check(pdShown && liner.includes("締切") && portAttr.includes("OpenStreetMap"), `港を選ぶと詳細が出る（${liner}）`);
+  await browser.saveScreenshot(resolve(shots, "15-port-detail.png"));
+  const smallPort = await browser.$("button*=小架空港");
+  await smallPort.scrollIntoView({ block: "center" });
+  await smallPort.click();
+  await browser.pause(800);
+  const useCb = await browser.$('input[aria-label="港を使う"]');
+  await useCb.scrollIntoView({ block: "center" });
+  await useCb.click();
+  // 通知（トースト）が下の欄に重なるので、ボタンは直接押す
+  const savePort = await browser.$("button=港の調整を保存");
+  await browser.execute((el) => el.click(), savePort);
+  const enabledNow = await browser
+    .waitUntil(async () => !(await (await browser.$('[data-testid="port-list"]')).getText()).includes("使わない"), {
+      timeout: 10000,
+    })
+    .then(() => true, () => false);
+  check(enabledNow, "地方港湾を使うようにできる");
+  check(!(await browser.$("button*=港を置く").isExisting()), "港を新しく置く操作はない");
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);

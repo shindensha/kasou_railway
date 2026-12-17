@@ -1,5 +1,5 @@
 {
-  "content_hash": "30f7f09105bb5c0f8e9e1d3dfcd2cd9b5303c23e3347d13aa5a396d0d18c8882",
+  "content_hash": "19590e4c88dfd6eb3770f11f307570fb9904eb8a1e18c594f44577e5d2a11d54",
   "migrated_on_load": [
     {
       "component": "shared",
@@ -9,7 +9,7 @@
     {
       "component": "freight",
       "from": 1,
-      "to": 3
+      "to": 4
     }
   ],
   "output_format": 1,
@@ -21,7 +21,7 @@
     "uuid": "01a2ce8b-d400-7672-9d8e-295d0c3ce4c4"
   },
   "schema_versions": {
-    "freight": 3,
+    "freight": 4,
     "shared": 8
   },
   "sim": {

@@ -16,6 +16,8 @@ from pathlib import Path
 from .common import dumps, read_jsonl
 
 FORMAT_VERSION = 1
+# SQLite の application_id（F11：'KRFU'）
+APPLICATION_ID = int.from_bytes(b"KRFU", "big")
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -74,6 +76,7 @@ def package(in_dir: Path, out_dir: Path, snapshot: str, sources: dict, hashes: d
         db.unlink()
     con = sqlite3.connect(db)
     con.execute("PRAGMA page_size = 4096")
+    con.execute(f"PRAGMA application_id = {APPLICATION_ID}")
     con.execute("PRAGMA journal_mode = DELETE")
     con.executescript(SCHEMA)
     meta = {

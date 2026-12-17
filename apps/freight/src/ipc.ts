@@ -418,6 +418,91 @@ export interface SiteDetail extends SiteView {
   stores: string[];
 }
 
+// ---- 港（FT-212・FT-213） ----
+
+export type PortKind = "strategic" | "hub" | "major" | "local";
+export type TerminalKind = "container" | "bulk" | "liquid" | "general";
+
+export interface TradeSpec {
+  direction: "import" | "export";
+  product: string;
+  monthly_t: number;
+  ship_lot_t: number;
+  lead_time_days: number;
+}
+
+export interface PortTerminal {
+  kind: TerminalKind;
+  storage: number;
+  handling_per_day: number;
+  gate_per_day: number;
+  free_time_days: number;
+  trades: TradeSpec[];
+  liner_weekday?: number;
+  cutoff_minute?: number;
+  box_t?: number;
+}
+
+export interface PortView {
+  id: number;
+  code: string;
+  name: string;
+  kind: PortKind;
+  lon: number;
+  lat: number;
+  /** 港域（GeoJSON の Polygon / MultiPolygon） */
+  area: { type: string; coordinates: unknown } | null;
+  mooring_m: number;
+  enabled: boolean;
+  capacity_factor: number;
+  terminals: PortTerminal[] | null;
+  kind_label: string;
+  scale: number;
+  terminal_kinds: TerminalKind[];
+  custom_terminals: boolean;
+}
+
+export interface PortsView {
+  ports: PortView[];
+  importable: number;
+  attribution: string | null;
+  focus: number | null;
+}
+
+export interface PortUpdate {
+  id: number;
+  enabled: boolean;
+  capacity_factor: number;
+  terminals?: PortTerminal[] | null;
+}
+
+export type PortEdit = { op: "import" } | { op: "update"; update: PortUpdate };
+
+export interface TradeOutlook extends TradeSpec {
+  name: string;
+  ships: number;
+  stockout_days: number;
+  min_stock_t: number;
+  avg_stock_t: number;
+  first_eta: { y: number; m: number; d: number } | null;
+}
+
+export interface TerminalDetail extends PortTerminal {
+  label: string;
+  unit: string;
+  trades: TradeOutlook[];
+  next_call: { y: number; m: number; d: number } | null;
+  next_departure: { y: number; m: number; d: number } | null;
+  cutoff: string | null;
+  import_boxes_per_call: number | null;
+}
+
+export interface PortDetail extends PortView {
+  terminal_details: TerminalDetail[];
+  available_terminals: PortTerminal[];
+  outlook_days: number;
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -488,6 +573,9 @@ export const api = {
   siteList: () => call<SitesView>(inv, "site_list"),
   siteEdit: (edit: SiteEdit) => call<SitesView>(inv, "site_edit", { edit }),
   siteDetail: (id: number, days: number) => call<SiteDetail>(inv, "site_detail", { id, days }),
+  portList: () => call<PortsView>(inv, "port_list"),
+  portEdit: (edit: PortEdit) => call<PortsView>(inv, "port_edit", { edit }),
+  portDetail: (id: number, days: number) => call<PortDetail>(inv, "port_detail", { id, days }),
   runaroundCompute: (input: RunaroundInput) =>
     call<RunaroundView>(inv, "runaround_compute", { input }),
   // 駅と配線（M3：T-201〜T-204・FT-003）

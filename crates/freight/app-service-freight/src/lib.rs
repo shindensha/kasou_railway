@@ -18,6 +18,7 @@
 //! - [`signalling`]：軌道回路・信号機の自動配置・手動の編集・検査（T-207・T-208）
 //! - [`blocks`]：駅間区間と閉塞方式の設定（T-211）
 //! - [`industry`]：品目・種類のカタログとプレイヤーの調整の保存（FT-201・FT-202）
+//! - [`ports`]：港の取り込み・調整・詳細（FT-212・FT-213）
 //! - [`sites`]：拠点（工場・倉庫・消費地）の配置・編集と詳細（FT-206・FT-209・FT-211）
 //! - [`interlocking`]：進路・競合表と、連動で試す操作・自己点検（T-209・T-210）
 //!
@@ -32,6 +33,7 @@ pub mod interlocking;
 pub mod netedit;
 pub mod netmodel;
 pub mod network;
+pub mod ports;
 pub mod profile;
 pub mod route;
 pub mod runaround;
