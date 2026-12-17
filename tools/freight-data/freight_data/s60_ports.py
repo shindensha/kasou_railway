@@ -17,10 +17,12 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from shapely import make_valid
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
 from .common import GEOD, geodesic_area, geom_from_json, geom_to_json, in_japan, read_jsonl, write_jsonl
+from .s20_normalize import polygonal
 from .s50_simplify import simplify_geom
 
 KIND_BY_TYPE2 = {"11": "strategic", "12": "hub", "13": "major", "14": "local"}
@@ -133,7 +135,7 @@ def ports(src: Path, in_dir: Path, out_dir: Path, overrides: Path | None = None)
         if not in_japan(lon, lat):
             outside += 1
         try:
-            mooring = int(str(f.get("mooringFacilitiesLength", "0")))
+            mooring = round(float(str(f.get("mooringFacilitiesLength", "0"))))
         except ValueError:
             mooring = 0
         rows.append(
@@ -160,6 +162,10 @@ def ports(src: Path, in_dir: Path, out_dir: Path, overrides: Path | None = None)
     if areas.exists() and rows:
         for a in read_jsonl(areas):
             g = geom_from_json(a["geometry"])
+            if not g.is_valid:
+                g = polygonal(make_valid(g))
+                if g is None or g.is_empty:
+                    continue
             best = None
             for r in rows:
                 d = _distance_m((r["lon"], r["lat"]), g)
@@ -170,9 +176,14 @@ def ports(src: Path, in_dir: Path, out_dir: Path, overrides: Path | None = None)
     for r in rows:
         gs = assigned.get(r["id"])
         if gs:
-            g = simplify_geom(unary_union(gs), 5.0)
+            u = unary_union(gs)
+            if not u.is_valid:
+                u = polygonal(make_valid(u)) or u
+            g = simplify_geom(u, 5.0)
+            if g.is_empty or not g.is_valid:
+                g = u
             r["area"] = geom_to_json(g)
-            r["area_m2"] = geodesic_area(g)
+            r["area_m2"] = geodesic_area(geom_from_json(r["area"]))
     n = write_jsonl(out_dir / "s60_ports.jsonl", rows)
     counts = {f"s60_ports_{k}": sum(1 for r in rows if r["kind"] == k) for k in KIND_LABEL}
     return {"s60_ports": n, "s60_skipped": skipped, "s60_outside_japan": outside,

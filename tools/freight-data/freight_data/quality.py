@@ -69,11 +69,20 @@ def check(db: Path, names_from: Path | None = None, sources_toml: Path | None = 
     r["samples"] = {
         k: [x[1:] for x in sorted(v)[:sample_per_region]] for k, v in sorted(samples.items())
     }
-    # 名称の除去：入力の名称（2文字以上）が港以外の文字列に現れないこと
+    # 名称の除去：入力の名称（2文字以上）が港以外の文字列に現れないこと（geom は座標数値以外を抽出して高速化）
     leaks = 0
     if names_from is not None and names_from.exists():
         names = {n for row in read_jsonl(names_from) for n in row.get("names", []) if len(n) >= 2}
-        texts = [t for row in con.execute("SELECT source_ref, category, hints, geom FROM underlay") for t in row if isinstance(t, str)]
+        texts = [t for row in con.execute("SELECT source_ref, category, hints FROM underlay") for t in row if isinstance(t, str)]
+        for (gstr,) in con.execute("SELECT geom FROM underlay"):
+            if isinstance(gstr, str):
+                gd = json.loads(gstr)
+                if isinstance(gd, dict):
+                    for k, v in gd.items():
+                        if k not in ("type", "coordinates"):
+                            texts.append(f"{k}:{v}")
+                        elif k == "type" and isinstance(v, str):
+                            texts.append(v)
         texts += [str(v) for row in con.execute("SELECT key, value FROM meta") for v in row]
         blob = "\n".join(texts)
         leaks = sum(1 for n in names if n in blob)

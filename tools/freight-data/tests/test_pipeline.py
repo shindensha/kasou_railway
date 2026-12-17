@@ -196,3 +196,48 @@ def test_quality_report(snapshot_dir: Path, tmp_path: Path) -> None:
     for f in ["s40_underlay.jsonl", "s50_underlay.jsonl"]:
         text = (out / "work" / f).read_text(encoding="utf-8")
         assert "製鉄所" not in text and "names" not in text
+
+
+def test_semicolon_tags_no_tags_and_invalid_port_area(tmp_path: Path) -> None:
+    """実データ向け：セミコロン複数値タグ・no タグ除外・自己交差港域の修復と小数係留延長"""
+    from freight_data.s10_extract import category
+    from freight_data.s60_ports import ports
+
+    words = load_dict(HERE / "dict" / "keywords.tsv")
+    assert [h["recipe"] for h in hints_for({"plant:source": "biomass;coal"}, [], words)] == ["power_plant"]
+    assert [h["recipe"] for h in hints_for({"product": "lime; cement"}, [], words)] == ["cement_plant"]
+    assert category({"industrial": "no"}) is None
+    assert category({"harbour": "no"}) is None
+
+    # 自己交差する港域と小数の mooringFacilitiesLength がクラッシュせず処理される
+    gml = tmp_path / "c02.xml"
+    gml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<ksj:Dataset xmlns:ksj="http://nlftp.mlit.go.jp/ksj/schemas/ksj-app" '
+        'xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<gml:Point gml:id="p0"><gml:pos>35.500000 139.800000</gml:pos></gml:Point>'
+        '<ksj:PortAndHarbor gml:id="h0"><ksj:position xlink:href="#p0"/>'
+        "<ksj:type2>13</ksj:type2><ksj:portCode>13999</ksj:portCode><ksj:portName>試験</ksj:portName>"
+        "<ksj:mooringFacilitiesLength>1234.6</ksj:mooringFacilitiesLength></ksj:PortAndHarbor>"
+        "</ksj:Dataset>",
+        encoding="utf-8",
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    bowtie = {
+        "id": "w99",
+        "category": "port",
+        "tags": {},
+        "names": [],
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[139.799, 35.499], [139.801, 35.501], [139.801, 35.499], [139.799, 35.501], [139.799, 35.499]]],
+        },
+    }
+    (work / "s10_port_areas.jsonl").write_text(json.dumps(bowtie) + "\n", encoding="utf-8")
+    res = ports(gml, work, work, None)
+    assert res["s60_ports"] == 1 and res["s60_with_area"] == 1
+    row = next(read_jsonl(work / "s60_ports.jsonl"))
+    assert row["mooring_m"] == 1235
+    assert shape(row["area"]).is_valid
+    assert row["area_m2"] > 0

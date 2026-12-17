@@ -49,13 +49,17 @@ def fetch(snapshot: str, input_dir: Path, sources_toml: Path) -> None:
     rec = {}
     osm = input_dir / src["osm"]["file"]
     print(f"取得：{src['osm']['url']}")
-    with urllib.request.urlopen(src["osm"]["url"]) as r, osm.open("wb") as f:
+    req_osm = urllib.request.Request(src["osm"]["url"], headers={"User-Agent": "kasou-railway-freight-data/0.1"})
+    part = osm.with_suffix(osm.suffix + ".part")
+    with urllib.request.urlopen(req_osm, timeout=120) as r, part.open("wb") as f:
         shutil.copyfileobj(r, f)
+    part.replace(osm)
     rec["osm"] = {"url": src["osm"]["url"], "sha256": sha256_file(osm)}
     url = src["ports"].get("download")
     if url:
         print(f"取得：{url}")
-        with urllib.request.urlopen(url) as r:
+        req_ports = urllib.request.Request(url, headers={"User-Agent": "kasou-railway-freight-data/0.1"})
+        with urllib.request.urlopen(req_ports, timeout=120) as r:
             z = zipfile.ZipFile(io.BytesIO(r.read()))
         xml = max((i for i in z.infolist() if i.filename.lower().endswith(".xml")), key=lambda i: i.file_size)
         out = input_dir / src["ports"]["file"]
@@ -86,6 +90,7 @@ def build(snapshot: str, input_dir: Path, out_root: Path, *, sources_toml: Path,
         hashes["ports"] = sha256_file(port_src)
         counts |= ports(port_src, work, work, overrides)
     else:
+        (work / "s60_ports.jsonl").unlink(missing_ok=True)
         print(f"港の入力がありません（港は空）：{port_src}", file=sys.stderr)
     sources = {k: v for k, v in src.items() if k in hashes}
     counts |= package(work, out, snapshot, sources, hashes)

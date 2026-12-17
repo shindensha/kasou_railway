@@ -84,7 +84,7 @@ def hints_for(tags: dict[str, str], names: list[str], words: list[Keyword]) -> l
 
     for key, val, recipe in TAG_RULES:
         v = tags.get(key)
-        if v is not None and (val is None or v == val):
+        if v is not None and (val is None or v == val or val in (x.strip() for x in v.split(";"))):
             add(recipe, STRENGTH["tag"])
     text = " ".join(names)
     for w in words:

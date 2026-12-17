@@ -23,7 +23,7 @@ NAME_TAGS = ("name", "name:ja", "operator", "brand", "official_name", "short_nam
 def category(tags: dict[str, str]) -> str | None:
     """下絵の種別（F03 §2.2）。港域は 'port'。当たらなければ None。"""
     g = tags.get
-    if g("landuse") == "port" or g("industrial") == "port" or "harbour" in tags:
+    if g("landuse") == "port" or g("industrial") == "port" or g("harbour") not in (None, "no"):
         return "port"
     if g("landuse") == "quarry" or g("industrial") == "mine":
         return "quarry"
@@ -37,7 +37,7 @@ def category(tags: dict[str, str]) -> str | None:
         g("landuse") == "industrial"
         or g("man_made") == "works"
         or g("building") in ("industrial", "factory")
-        or "industrial" in tags
+        or g("industrial") not in (None, "no")
     ):
         return "industrial"
     return None
@@ -86,6 +86,7 @@ def extract(pbf: Path, out_dir: Path) -> dict[str, int]:
             continue
         if o.from_way():
             made.add(o.orig_id())
+            closed.pop(o.orig_id(), None)
         emit(("w" if o.from_way() else "r") + str(o.orig_id()), tags, g)
     for wid, (tags, coords) in closed.items():
         if wid not in made:
