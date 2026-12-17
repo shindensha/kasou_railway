@@ -1,0 +1,39 @@
+# 種類候補の辞書（F03 §2.4、FT-103）。PR でレビューする。
+# keyword	recipe	strength	exclude（この語を含む名称では使わない。カンマ区切り）
+製鉄所	steel_mill	strong	
+製鋼	electric_furnace	strong	
+電炉	electric_furnace	strong	
+製油所	refinery	strong	
+石油精製	refinery	strong	
+セメント	cement_plant	strong	セメント販売,生コン
+製紙	paper_mill	strong	
+パルプ	paper_mill	strong	
+食品	food_factory	strong	食品容器,食品機械
+乳業	food_factory	strong	
+酒造	food_factory	strong	
+製粉	food_factory	strong	
+飲料	food_factory	strong	飲料缶
+化学	chemical_plant	strong	化学機械
+製薬	chemical_plant	strong	
+樹脂	chemical_plant	strong	
+自動車	auto_plant	strong	自動車部品,自動車学校,自動車整備
+自動車部品	parts_factory	strong	
+電子	electronics_plant	strong	電子計算機センター
+半導体	electronics_plant	strong	
+鋳造	parts_factory	strong	
+製材	paper_mill	weak	
+印刷	goods_factory	strong	
+物流	warehouse	strong	
+倉庫	warehouse	strong	
+配送	warehouse	strong	
+運輸	warehouse	strong	
+石灰	limestone_quarry	strong	
+採石	limestone_quarry	strong	
+発電所	power_plant	strong	太陽光,水力,風力,原子力
+油槽所	oil_depot	strong	
+リサイクル	recycling	strong	
+清掃工場	recycling	strong	
+工業	machinery_plant	weak	
+製作所	machinery_plant	weak	
+産業	machinery_plant	weak	
+工業	parts_factory	weak	

@@ -1,0 +1,26 @@
+[project]
+name = "freight-data"
+version = "0.1.0"
+description = "創造貨物鉄路の下絵データ・港データの構築ツール（開発用、F12）"
+requires-python = ">=3.12"
+dependencies = [
+  "osmium==4.4.0",
+  "shapely==2.2.0",
+  "pyproj==3.8.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+freight-data = "freight_data.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["freight_data"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
