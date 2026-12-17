@@ -56,3 +56,6 @@ FT-202,実装済み,2026-12-16,"freight-world/src/catalog.rs、data/recipes.toml
 FT-203,実装済み,2026-12-16,crates/freight/freight-world/src/production.rs,生産エンジン：完成→今日の量＝min(能力×係数・原料・製品在庫の空き)→原料の消費とバッチ投入。kg と100万分率の整数で決定論。F04 §4.3 の計算例（5日分）と一致、原料拠点は在庫が満杯で止まる
 FT-204,実装済み,2026-12-16,crates/freight/freight-world/src/storage.rs,倉庫（扱う品目・保管能力・先入れ先出し・平均の保管日数）と消費地（人口×原単位の消費・不足・目標在庫7日分からの注文・廃棄物の発生）、発電所の消費。M4.md の計算例と一致
 FT-205,実装済み,2026-12-16,"crates/freight/freight-world/src/calendar.rs、data/seasons.toml",ゲームの暦（開始日から年月日・曜日）と変動係数＝品目の月の係数×曜日の係数（連休は連休の係数）。400日の生産量が能力×係数と一致
+FT-206,実装済み,2026-12-16,"app-service-freight/src/sites.rs、freight-world/src/geom.rs・site.rs、apps/freight/src/industry、e2e/smoke.mjs",産業マップで拠点を多角形か点（面積）で置き、種類・倍率・階数・人口・名前を直し、形を直し、消す（元に戻せる）。面積は楕円体の接平面で計算。能力＝面積×係数×倍率。辺の交差・範囲・面積などを検証（E-IND-503）。E2E で作図→能力＝面積×係数→種類と名前の変更→削除。貨物拡張スキーマ v3
+FT-209,実装済み,2026-12-16,"freight-world/src/site.rs、apps/freight/src/industry",原料拠点・加工工場・消費する拠点・倉庫・消費地を同じエディタで置く（消費地は点と人口、目安ボタン）。全種類で14日の見通しを計算し、倉庫以外の全種類で生産・消費が動くことを確認。港は FT-212、地域外の拠点はまだない
+FT-211,実装済み,2026-12-16,apps/freight/src/industry/SiteDetailPanel.tsx、freight-world/src/site.rs,拠点を選ぶと下ドックに規模（能力・保管能力・人口・在庫の上限）、入出荷（1日の量・ロット数・運べる貨車）、14日の見通し（係数・投入・出荷できる量・状態）。E2E で工場を選ぶと詳細が出る。実績の在庫・入出荷は M5 以降

@@ -324,6 +324,100 @@ export interface CandidatesView {
   notes: string[];
 }
 
+// ---- 産業：拠点（FT-206・FT-209・FT-211） ----
+
+export type SiteKind = "raw" | "processor" | "warehouse" | "consumer" | "city";
+
+export interface Flow {
+  product: string;
+  name: string;
+  /** 1日の量 [t] */
+  t_day: number;
+  /** 標準の出荷ロットに直した1日の数 */
+  lots_day: number;
+  carriers: string[];
+}
+
+export interface SiteCapacity {
+  capacity_t_day: number | null;
+  storage_t: number | null;
+  inputs: Flow[];
+  outputs: Flow[];
+  input_limit_t: number | null;
+  output_limit_t: number | null;
+}
+
+export interface SiteView {
+  id: number;
+  recipe: string;
+  name: string;
+  lon: number;
+  lat: number;
+  area_m2: number;
+  /** 多角形（点で置いた拠点は null） */
+  polygon: [number, number][] | null;
+  origin: string;
+  underlay_key: string | null;
+  capacity_factor: number;
+  storage_floors: number;
+  population: number | null;
+  active: boolean;
+  recipe_name: string;
+  kind: SiteKind | null;
+  kind_label: string;
+  capacity: SiteCapacity | null;
+  warnings: string[];
+}
+
+export interface RecipeChoice {
+  id: string;
+  name: string;
+  kind: SiteKind;
+  kind_label: string;
+  industry: string;
+  capacity_t_m2_day: number;
+}
+
+export interface SitesView {
+  sites: SiteView[];
+  recipes: RecipeChoice[];
+  focus: number | null;
+}
+
+export interface SiteInput {
+  recipe: string;
+  name?: string;
+  polygon?: [number, number][] | null;
+  point?: [number, number] | null;
+  area_m2?: number | null;
+  capacity_factor?: number;
+  storage_floors?: number;
+  population?: number | null;
+  active?: boolean;
+}
+
+export type SiteEdit =
+  | { op: "create"; input: SiteInput }
+  | { op: "update"; id: number; input: SiteInput }
+  | { op: "delete"; id: number };
+
+export interface OutlookDay {
+  day: number;
+  date: { y: number; m: number; d: number };
+  /** 0 ＝ 月曜 … 6 ＝ 日曜 */
+  weekday: number;
+  holiday: string | null;
+  factor: number;
+  produced_t: number;
+  ready_t: number;
+  status: string;
+}
+
+export interface SiteDetail extends SiteView {
+  outlook: OutlookDay[];
+  stores: string[];
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -391,6 +485,9 @@ export const api = {
     call<void>(inv, "stock_consist_couple", { id, other, atFront }),
   stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
   runCompute: (input: RunInput) => call<RunView>(inv, "run_compute", { input }),
+  siteList: () => call<SitesView>(inv, "site_list"),
+  siteEdit: (edit: SiteEdit) => call<SitesView>(inv, "site_edit", { edit }),
+  siteDetail: (id: number, days: number) => call<SiteDetail>(inv, "site_detail", { id, days }),
   runaroundCompute: (input: RunaroundInput) =>
     call<RunaroundView>(inv, "runaround_compute", { input }),
   // 駅と配線（M3：T-201〜T-204・FT-003）

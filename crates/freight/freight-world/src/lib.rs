@@ -6,12 +6,16 @@
 //! - [`production`]：生産エンジン（原料拠点・加工工場、FT-203）
 //! - [`storage`]：倉庫・消費地の入出庫（FT-204）
 //! - [`calendar`]：ゲーム内の暦と季節・曜日の変動（FT-205）
+//! - [`geom`]：工場の形の面積・重心・自己交差（FT-206）
+//! - [`site`]：拠点の規模と日ごとの見通し（FT-206・FT-209・FT-211）
 //!
 //! trace: FT-006
 
 pub mod calendar;
 pub mod catalog;
+pub mod geom;
 pub mod production;
+pub mod site;
 pub mod storage;
 
 use rail_store::{shared_component, Component, Migration, Profile};
@@ -37,6 +41,11 @@ static FREIGHT_MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "catalog_overrides",
         sql: include_str!("../migrations/V2__catalog_overrides.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "site",
+        sql: include_str!("../migrations/V3__site.sql"),
     },
 ];
 

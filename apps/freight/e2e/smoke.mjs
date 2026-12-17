@@ -263,6 +263,69 @@ try {
     .then(() => true, () => false);
   const pushS = await totalOf();
   check(pushed && pushS > normalS, `推進運転は所要時分が延びる（${normalS} s → ${pushS} s）`);
+
+  // 工場配置エディタ（FT-206・FT-211）：形を描いてセメント工場を置く → 能力＝面積×係数 → 詳細 → 種類・名前を直す → 消す
+  await browser.execute(() => {
+    window.location.hash = "#/ws/industry";
+  });
+  await (await browser.$('[aria-label="拠点を置く"]')).waitForExist({ timeout: 15000 });
+  await browser.pause(1500);
+  // 工場の大きさ（数百 m）になるまで拡大する（拡大率 15 前後）
+  for (let i = 0; i < 12; i++) {
+    await (await browser.$(".maplibregl-ctrl-zoom-in")).click();
+    await browser.pause(400);
+  }
+  await browser.pause(800);
+  await (await browser.$("button=形を描き始める")).click();
+  const mapCanvas = await browser.$(".maplibregl-canvas");
+  for (const [x, y] of [
+    [-80, -60],
+    [80, -60],
+    [80, 60],
+    [-80, 60],
+  ]) {
+    await mapCanvas.click({ x, y });
+    await browser.pause(250);
+  }
+  const drawing = await (await browser.$('[data-testid="site-drawing"]')).getText();
+  check(drawing.includes("4 点"), `地図のクリックで頂点を足す（${drawing}）`);
+  await (await browser.$("button=拠点を確定")).click();
+  const firstSite = await browser.$('[data-testid="site-list"] li button');
+  const placed = await firstSite.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  check(placed && (await firstSite.getText()).includes("セメント工場1"), "形を描いて工場を置ける");
+  const numOf = (t) => Number((t.match(/[\d,]+(\.\d+)?/) ?? ["NaN"])[0].replace(/,/g, ""));
+  const areaM2 = numOf(await (await browser.$('[data-testid="site-area"]')).getText());
+  const capT = numOf(await (await browser.$('[data-testid="site-capacity"]')).getText());
+  check(
+    areaM2 > 0 && Math.abs(capT - areaM2 * 0.004) <= Math.max(1, areaM2 * 0.004 * 0.001),
+    `能力 ＝ 面積 × 係数（${areaM2} m² × 0.004 ＝ ${capT} t/日）`,
+  );
+  const det = await browser.$('[data-testid="site-detail"]');
+  const detShown = await det.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  check(detShown && (await (await browser.$('[data-testid="site-outlook"]')).isExisting()), "工場を選ぶと詳細（入出荷・見通し）が出る");
+  await browser.saveScreenshot(resolve(shots, "14-industry-site.png"));
+  // 種類を製紙工場に、名前を変えて保存
+  await (await browser.$('input[aria-label="拠点の名前"]')).setValue("湾岸製紙");
+  const kindSel = await browser.$('select[aria-label="拠点の種類"]');
+  await kindSel.selectByAttribute("value", "paper_mill");
+  await (await browser.$("button=拠点を保存")).click();
+  const renamed = await browser
+    .waitUntil(
+      async () => {
+        const t = await (await browser.$('[data-testid="site-list"]')).getText();
+        return t.includes("湾岸製紙") && t.includes("製紙工場");
+      },
+      { timeout: 10000 },
+    )
+    .then(() => true, () => false);
+  const capPaper = numOf(await (await browser.$('[data-testid="site-capacity"]')).getText());
+  check(renamed && Math.abs(capPaper - areaM2 * 0.002) <= Math.max(1, areaM2 * 0.002 * 0.001), `種類・名前を直せる（製紙工場 ${capPaper} t/日）`);
+  // 消す
+  await (await browser.$("button=拠点を消す")).click();
+  const gone = await browser
+    .waitUntil(async () => !(await (await browser.$('[data-testid="site-list"]')).isExisting()), { timeout: 10000 })
+    .then(() => true, () => false);
+  check(gone, "工場を消せる");
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);

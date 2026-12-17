@@ -63,7 +63,39 @@ export interface MapViewProps {
   areas?: AreasGeoJson;
   /** 信号機・軌道回路の継目（T-207・T-208） */
   signals?: SignalsGeoJson;
+  /** 拠点（工場・倉庫・消費地、FT-206） */
+  sites?: SitesGeoJson;
+  /** 拠点を押したとき（onMapClick がないときだけ） */
+  onSiteClick?: (id: number) => void;
 }
+
+/** 拠点の形（多角形）と点。kind は種類の区分（raw・processor・warehouse・consumer・city） */
+export interface SitesGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { id: number; kind: string; selected: boolean; name: string };
+    geometry:
+      | { type: "Polygon"; coordinates: [number, number][][] }
+      | { type: "Point"; coordinates: [number, number] };
+  }[];
+}
+
+/** 拠点の区分ごとの色 */
+export const SITE_COLORS: Record<string, string> = {
+  raw: "#8d6e63",
+  processor: "#c0392b",
+  warehouse: "#2471a3",
+  consumer: "#7f8c8d",
+  city: "#27ae60",
+};
+
+const SITE_COLOR_EXPR = [
+  "match",
+  ["get", "kind"],
+  ...Object.entries(SITE_COLORS).flat(),
+  "#555555",
+] as unknown as string;
 
 /** 信号機（kind：home・starting・block・shunt…、selected）と継目（kind：joint）の点 */
 export interface SignalsGeoJson {
@@ -141,6 +173,40 @@ function addOverlayLayers(m: MlMap) {
       "line-color": ["case", ["get", "draft"], "#e67e22", "#2e86c1"],
       "line-width": ["case", ["get", "selected"], 3, 1.5],
       "line-dasharray": [2, 1],
+    },
+  });
+  // 拠点（FT-206。線路網より下に描く）
+  m.addSource("site", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "site-fill",
+    type: "fill",
+    source: "site",
+    filter: ["==", ["geometry-type"], "Polygon"],
+    paint: {
+      "fill-color": SITE_COLOR_EXPR,
+      "fill-opacity": ["case", ["get", "selected"], 0.45, 0.25],
+    },
+  });
+  m.addLayer({
+    id: "site-line",
+    type: "line",
+    source: "site",
+    filter: ["==", ["geometry-type"], "Polygon"],
+    paint: {
+      "line-color": SITE_COLOR_EXPR,
+      "line-width": ["case", ["get", "selected"], 3, 1.5],
+    },
+  });
+  m.addLayer({
+    id: "site-point",
+    type: "circle",
+    source: "site",
+    filter: ["==", ["geometry-type"], "Point"],
+    paint: {
+      "circle-radius": ["case", ["get", "selected"], 9, 6],
+      "circle-color": SITE_COLOR_EXPR,
+      "circle-stroke-color": ["case", ["get", "selected"], "#e67e22", "#ffffff"],
+      "circle-stroke-width": 2,
     },
   });
   // 確定した線路網（下書きより下に描く）
@@ -303,6 +369,8 @@ export function MapView({
   nodes,
   areas,
   signals,
+  sites,
+  onSiteClick,
 }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
@@ -312,6 +380,8 @@ export function MapView({
   clickRef.current = onMapClick;
   const dragRef = useRef(onIpDrag);
   dragRef.current = onIpDrag;
+  const siteClickRef = useRef(onSiteClick);
+  siteClickRef.current = onSiteClick;
   const markers = useRef<Marker[]>([]);
   const [layer, setLayer] = useState<LayerDef["id"]>(DEFAULT_LAYER);
   const [zoom, setZoom] = useState(JAPAN_VIEW.zoom);
@@ -372,6 +442,17 @@ export function MapView({
           hit = { segment: Number(f.properties?.id), lon: ll.lng, lat: ll.lat };
         }
       }
+      if (!clickRef.current && siteClickRef.current && m.getLayer("site-fill")) {
+        const s = m.queryRenderedFeatures(
+          [
+            [x - 4, y - 4],
+            [x + 4, y + 4],
+          ],
+          { layers: ["site-point", "site-fill"] },
+        )[0];
+        if (s) siteClickRef.current(Number(s.properties?.id));
+        return;
+      }
       clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat, hit);
     });
     map.current = m;
@@ -425,6 +506,10 @@ export function MapView({
     const src = ready ? (map.current?.getSource("sig") as GeoJSONSource | undefined) : undefined;
     src?.setData(signals ?? { type: "FeatureCollection", features: [] });
   }, [ready, signals]);
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("site") as GeoJSONSource | undefined) : undefined;
+    src?.setData((sites ?? { type: "FeatureCollection", features: [] }) as never);
+  }, [ready, sites]);
 
   // IP の印（ドラッグで動かす）。数が変わったら作り直し、それ以外は位置だけ合わせる
   useEffect(() => {
@@ -472,8 +557,13 @@ export function MapView({
   }, [ready, candidates]);
 
   useEffect(() => {
-    if (ready && map.current) map.current.getCanvas().style.cursor = onMapClick ? "crosshair" : "";
-  }, [ready, onMapClick]);
+    if (ready && map.current)
+      map.current.getCanvas().style.cursor = onMapClick
+        ? "crosshair"
+        : onSiteClick
+          ? "pointer"
+          : "";
+  }, [ready, onMapClick, onSiteClick]);
 
   // 出典リンクはアプリ内で開かず、Rust 経由で既定のブラウザに渡す
   const onClick = (e: React.MouseEvent) => {

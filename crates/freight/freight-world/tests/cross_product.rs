@@ -55,7 +55,7 @@ fn products_do_not_open_each_others_files() {
     let (s, _) = Store::open(&f, freight_profile(), 0, None).unwrap();
     assert_eq!(
         s.schema_versions().unwrap(),
-        vec![("freight".to_string(), 2), ("shared".to_string(), 8)]
+        vec![("freight".to_string(), 3), ("shared".to_string(), 8)]
     );
     assert_eq!(
         s.conn()

@@ -8,6 +8,7 @@ import { useApp } from "../store";
 import { useTrackWorkspace } from "../track/useTrackWorkspace";
 import { useStockWorkspace } from "../stock/useStockWorkspace";
 import { useStationWorkspace } from "../station/useStationWorkspace";
+import { useIndustryWorkspace } from "../industry/useIndustryWorkspace";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -41,6 +42,9 @@ export function Workspace() {
   // 車両モード（形式・個体・編成・走行計算、M3）
   const isStock = m?.id === "stock";
   const stock = useStockWorkspace(isStock, project !== null);
+  // 産業マップモード（拠点の配置・詳細、M4）
+  const isIndustry = m?.id === "industry";
+  const industry = useIndustryWorkspace(isIndustry, project !== null);
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -74,6 +78,7 @@ export function Workspace() {
               track.refresh();
               stock.refresh();
               station.refresh();
+              industry.refresh();
             })}
           >
             元に戻す
@@ -86,6 +91,7 @@ export function Workspace() {
               track.refresh();
               stock.refresh();
               station.refresh();
+              industry.refresh();
             })}
           >
             やり直す
@@ -99,6 +105,8 @@ export function Workspace() {
           stock.right
         ) : isStation ? (
           station.right
+        ) : isIndustry ? (
+          industry.right
         ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
@@ -123,6 +131,8 @@ export function Workspace() {
           stock.dock
         ) : isStation ? (
           station.dock
+        ) : isIndustry ? (
+          industry.dock
         ) : (
           <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
         )
@@ -138,6 +148,7 @@ export function Workspace() {
           }
           {...track.map}
           {...(isStation ? station.map : {})}
+          {...(isIndustry ? industry.map : {})}
         />
       ) : isStock ? (
         stock.center
