@@ -513,9 +513,25 @@ export function MapView({
           ],
           { layers: ["site-point", "site-fill"] },
         )[0];
-        if (s) siteClickRef.current(Number(s.properties?.id));
-        return;
+        if (s) {
+          siteClickRef.current(Number(s.properties?.id));
+          return;
+        }
       }
+      if (!clickRef.current && portClickRef.current && m.getLayer("port-fill")) {
+        const p = m.queryRenderedFeatures(
+          [
+            [x - 4, y - 4],
+            [x + 4, y + 4],
+          ],
+          { layers: ["port-fill"] },
+        )[0];
+        if (p) {
+          portClickRef.current(Number(p.properties?.id));
+          return;
+        }
+      }
+      if (!clickRef.current && (siteClickRef.current || portClickRef.current)) return;
       clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat, hit);
     });
     map.current = m;

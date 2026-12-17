@@ -35,6 +35,8 @@ const TABLES: [(&str, &[&str]); 1] = [("f_port", &["id"])];
 pub const UNDERLAY_APP_ID: i64 = 0x4B52_4655;
 /// 港域がないときの円の半径 [m]（F18 §3.2）
 pub const DEFAULT_AREA_RADIUS_M: f64 = 1500.0;
+/// 下絵DB がない環境で既存プロジェクトの港を表示するときの出典（AC-F18-7）
+const DEFAULT_ATTRIBUTION: &str = "© OpenStreetMap contributors / 国土数値情報（港湾データ）（国土交通省）";
 
 /// 下絵DB の港（読み取りだけ）。
 #[derive(Debug, Clone, PartialEq)]
@@ -349,7 +351,10 @@ pub fn view(conn: &Connection, underlay: Option<&Path>, focus: Option<i64>) -> A
                 underlay_attribution(&ul).ok(),
             )
         }
-        _ => (0, None),
+        _ => (
+            0,
+            (!ports.0.is_empty()).then(|| DEFAULT_ATTRIBUTION.to_string()),
+        ),
     };
     Ok(PortsView {
         ports: ports.0.values().map(|p| view_of(&d, p)).collect(),
@@ -377,15 +382,24 @@ pub struct TradeOutlook {
     /// 輸入：最も少ない在庫・平均の在庫 [t]（在庫日数 ＝ 在庫 ÷ 1日の量）
     pub min_stock_t: f64,
     pub avg_stock_t: f64,
-    /// 最初の入港予定日（輸入）・船を呼ぶ日（輸出）
+    /// 最初の入港予定日
     pub first_eta: Option<Date>,
 }
 
 /// ふ頭の詳細。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TerminalDetail {
-    #[serde(flatten)]
-    pub terminal: Terminal,
+    pub kind: TerminalKind,
+    pub storage: f64,
+    pub handling_per_day: f64,
+    pub gate_per_day: f64,
+    pub free_time_days: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liner_weekday: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_minute: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub box_t: Option<f64>,
     pub label: &'static str,
     pub unit: &'static str,
     pub trades: Vec<TradeOutlook>,
@@ -404,6 +418,8 @@ pub struct PortDetail {
     pub terminal_details: Vec<TerminalDetail>,
     /// 足せるふ頭（この港の規模の既定値）
     pub available_terminals: Vec<Terminal>,
+    /// 品目 ID → 表示名（ふ頭を追加した直後の表示にも使う）
+    pub product_names: BTreeMap<String, String>,
     pub outlook_days: u32,
 }
 
@@ -458,7 +474,7 @@ pub fn detail_of(c: &freight_world::catalog::Catalog, d: &PortDefaults, p: &Port
                         }
                         o.ships = arrivals;
                         o.stockout_days = s.stockout_days;
-                        o.min_stock_t = min as f64 / 1000.0;
+                        o.min_stock_t = if days == 0 { 0.0 } else { min as f64 / 1000.0 };
                         o.avg_stock_t = sum as f64 / 1000.0 / f64::from(days.max(1));
                     }
                     Direction::Export => {
@@ -499,6 +515,14 @@ pub fn detail_of(c: &freight_world::catalog::Catalog, d: &PortDefaults, p: &Port
             None => (None, None, None, None),
         };
         terms.push(TerminalDetail {
+            kind: t.kind,
+            storage: t.storage,
+            handling_per_day: t.handling_per_day,
+            gate_per_day: t.gate_per_day,
+            free_time_days: t.free_time_days,
+            liner_weekday: t.liner_weekday,
+            cutoff_minute: t.cutoff_minute,
+            box_t: t.box_t,
             label: t.kind.label(),
             unit: t.kind.unit(),
             trades,
@@ -506,11 +530,15 @@ pub fn detail_of(c: &freight_world::catalog::Catalog, d: &PortDefaults, p: &Port
             next_departure,
             cutoff,
             import_boxes_per_call: boxes,
-            terminal: t,
         });
     }
-    let have: Vec<TerminalKind> = terms.iter().map(|t| t.terminal.kind).collect();
+    let have: Vec<TerminalKind> = terms.iter().map(|t| t.kind).collect();
     let scale = d.scale(p.kind, p.mooring_m) * p.capacity_factor;
+    let product_names = c
+        .products
+        .iter()
+        .map(|(k, v)| (k.clone(), v.name.clone()))
+        .collect();
     PortDetail {
         view: view_of(d, p),
         available_terminals: TerminalKind::ALL
@@ -519,6 +547,7 @@ pub fn detail_of(c: &freight_world::catalog::Catalog, d: &PortDefaults, p: &Port
             .filter_map(|k| d.terminal(k, scale))
             .collect(),
         terminal_details: terms,
+        product_names,
         outlook_days: days,
     }
 }
@@ -725,7 +754,7 @@ mod tests {
         let avail: Vec<TerminalKind> = x.available_terminals.iter().map(|t| t.kind).collect();
         assert_eq!(avail, [TerminalKind::Liquid]);
         let ct = &x.terminal_details[0];
-        assert_eq!(ct.terminal.kind, TerminalKind::Container);
+        assert_eq!(ct.kind, TerminalKind::Container);
         assert_eq!(ct.cutoff.as_deref(), Some("水 17:00"));
         assert_eq!(ct.next_call, Some(Date { y: 2027, m: 4, d: 7 }));
         assert_eq!(ct.next_departure, Some(Date { y: 2027, m: 4, d: 8 }));
@@ -733,7 +762,7 @@ mod tests {
         let bulk = x
             .terminal_details
             .iter()
-            .find(|t| t.terminal.kind == TerminalKind::Bulk)
+            .find(|t| t.kind == TerminalKind::Bulk)
             .unwrap();
         let coal = bulk.trades.iter().find(|t| t.product == "coal").unwrap();
         assert_eq!(coal.name, "石炭");
@@ -742,5 +771,48 @@ mod tests {
         let cement = bulk.trades.iter().find(|t| t.product == "cement").unwrap();
         assert!(cement.ships >= 2, "{}", cement.ships);
         assert_eq!(detail_of(&c, &d, &p, 60), detail_of(&c, &d, &p, 60));
+        // JSON に重複キー "trades" が出ないこと、および追加用ふ頭の品目名も含まれること
+        let raw = serde_json::to_string(&x.terminal_details).unwrap();
+        assert_eq!(raw.matches("\"trades\":").count(), x.terminal_details.len());
+        assert_eq!(x.product_names.get("crude_oil").map(String::as_str), Some("原油"));
+    }
+
+    #[test]
+    fn underlay_app_id_check_and_fallback_attribution() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("wrong.sqlite");
+        let conn = Connection::open(&bad).unwrap();
+        conn.execute("PRAGMA application_id = 1234", []).unwrap();
+        drop(conn);
+        let e = open_underlay(&bad).unwrap_err();
+        assert_eq!(e.code, "E-IND-505");
+        // 取り込み済みの港があれば下絵DB がなくても出典が落ちない
+        let mut s = crate::netmodel::tests::store(&dir);
+        let ul = open_underlay(&sample()).unwrap();
+        let old = load(s.conn()).unwrap();
+        let new = with_imported(&old, &underlay_ports(&ul).unwrap());
+        let mut h: History<rail_store::Store> = History::default();
+        h.execute(&mut s, Box::new(changes("取り込む", &old, &new)))
+            .unwrap();
+        let v = view(s.conn(), None, None).unwrap();
+        assert!(v.attribution.as_deref().unwrap().contains("OpenStreetMap"));
+        // 月間量 0 の輸入品目は見通しで船が来ない
+        let c = crate::industry::builtin().unwrap();
+        let d = PortDefaults::builtin().unwrap();
+        let mut p = v.ports[0].port.clone();
+        let mut ts = d.terminals_for(p.kind, p.mooring_m, 1.0);
+        for t in &mut ts {
+            for x in &mut t.trades {
+                x.monthly_t = 0.0;
+            }
+        }
+        p.terminals = Some(ts);
+        let det = detail_of(&c, &d, &p, 60);
+        let bulk = det
+            .terminal_details
+            .iter()
+            .find(|t| t.kind == TerminalKind::Bulk)
+            .unwrap();
+        assert!(bulk.trades.iter().all(|x| x.ships == 0 && x.first_eta.is_none()));
     }
 }

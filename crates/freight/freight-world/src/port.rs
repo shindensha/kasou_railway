@@ -248,9 +248,9 @@ impl PortDefaults {
         let d = self.terminals.get(&tk)?;
         Some(Terminal {
             kind: tk,
-            storage: (d.storage * s).round(),
-            handling_per_day: (d.handling_per_day * s).round(),
-            gate_per_day: (d.gate_per_day * s).round(),
+            storage: (d.storage * s).round().max(1.0),
+            handling_per_day: (d.handling_per_day * s).round().max(1.0),
+            gate_per_day: (d.gate_per_day * s).round().max(1.0),
             free_time_days: d.free_time_days,
             trades: d
                 .trade
@@ -293,7 +293,7 @@ pub fn validate_terminals(ts: &[Terminal], known_product: impl Fn(&str) -> bool)
             if !t.cutoff_minute.is_some_and(|m| m < 1440) {
                 out.push(format!("{l}の締切の時刻が正しくありません"));
             }
-            if !t.box_t.is_some_and(|b| b > 0.0) {
+            if !t.box_t.is_some_and(|b| b > 0.0 && b.is_finite()) {
                 out.push(format!("{l}の1個あたりの重さがありません"));
             }
         }
@@ -308,6 +308,7 @@ pub fn validate_terminals(ts: &[Terminal], known_product: impl Fn(&str) -> bool)
             seen.push((x.direction, x.product.as_str()));
             if !(x.monthly_t >= 0.0 && x.monthly_t.is_finite())
                 || !(x.ship_lot_t > 0.0 && x.ship_lot_t.is_finite())
+                || kg(x.ship_lot_t) <= 0
             {
                 out.push(format!("{l}の「{}」の量が正しくありません", x.product));
             }
@@ -433,7 +434,8 @@ impl ImportState {
             self.demand_hist.pop_front();
         }
         let mut ordered = None;
-        if self.stock_kg + self.pending_kg() <= self.reorder_point(spec) {
+        let rp = self.reorder_point(spec);
+        if (rp > 0 || demand > 0) && spec.ship_lot_kg > 0 && self.stock_kg + self.pending_kg() <= rp {
             let eta = day + i64::from(spec.lead_time_days);
             self.calls.push_back(ShipCall {
                 eta,
@@ -518,7 +520,11 @@ impl ExportState {
         if load > 0 && self.loading_left_kg == 0 {
             self.ships += 1;
         }
-        if self.call_eta.is_none() && self.loading_left_kg == 0 && self.stock_kg >= spec.ship_lot_kg {
+        if self.call_eta.is_none()
+            && self.loading_left_kg == 0
+            && spec.ship_lot_kg > 0
+            && self.stock_kg >= spec.ship_lot_kg
+        {
             self.call_eta = Some(day + i64::from(spec.lead_time_days));
         }
         load
@@ -904,5 +910,33 @@ mod tests {
             PortDefaults::from_toml("[kind.x]\nscale=1\nmooring_ref_m=1\nterminals=[]\n[terminal]\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn zero_monthly_import_does_not_order_and_tiny_scale_stays_valid() {
+        // 月間量 0・需要 0 では船を発注しない
+        let spec = ImportSpec {
+            reorder_point_kg: 0,
+            ..coal(true)
+        };
+        let mut s = ImportState::default();
+        for day in 0..60 {
+            let r = s.daily_step(&spec, day, 0);
+            assert_eq!(r.ordered_eta, None);
+            assert_eq!(r.arrived_kg, 0);
+        }
+        assert_eq!(s.ships_ordered, 0);
+        // 極小倍率でも既定ふ頭の能力は 0 に丸められず検証を通る
+        let d = PortDefaults::builtin().unwrap();
+        let c = crate::catalog::Catalog::builtin().unwrap();
+        let tiny = d.terminals_for(PortKind::Local, 100, 0.0001);
+        assert!(validate_terminals(&tiny, |p| c.products.contains_key(p)).is_empty());
+        // 非有限の box_t や 1 kg 未満の ship_lot_t は検証で弾く
+        let mut ct = d.terminal(TerminalKind::Container, 1.0).unwrap();
+        ct.box_t = Some(f64::INFINITY);
+        ct.trades[0].ship_lot_t = 0.0001;
+        let errs = validate_terminals(&[ct], |p| c.products.contains_key(p));
+        assert!(errs.iter().any(|m| m.contains("重さ")), "{errs:?}");
+        assert!(errs.iter().any(|m| m.contains("量が正しくありません")), "{errs:?}");
     }
 }

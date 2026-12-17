@@ -500,6 +500,7 @@ export interface TerminalDetail extends PortTerminal {
 export interface PortDetail extends PortView {
   terminal_details: TerminalDetail[];
   available_terminals: PortTerminal[];
+  product_names?: Record<string, string>;
   outlook_days: number;
 }
 

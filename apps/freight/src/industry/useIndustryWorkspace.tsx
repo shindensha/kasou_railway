@@ -305,11 +305,13 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   const portList = ports?.ports ?? [];
   const curPort = portList.find((p) => p.id === portId) ?? null;
   const curPortId = curPort?.id ?? null;
+  const curPortDetail = portDetail && portDetail.id === curPortId ? portDetail : null;
   useEffect(() => {
     if (!active || curPortId === null) {
       setPortDetail(null);
       return;
     }
+    setPortDetail((prev) => (prev && prev.id === curPortId ? prev : null));
     let alive = true;
     api.portDetail(curPortId, 60).then(
       (d) => alive && setPortDetail(d),
@@ -326,11 +328,11 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
       const v = await api.portEdit(e);
       setPorts(v);
       toast.success(done);
+      refresh();
     } catch (x) {
       toast.error(formatApiError(x as ApiError));
     } finally {
       setBusy(false);
-      refresh();
     }
   };
   const selectSite = (id: number | null) => {
@@ -342,11 +344,13 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
     if (id !== null) setSelId(null);
   };
 
+  const curDetail = detail && detail.id === currentId ? detail : null;
   useEffect(() => {
     if (!active || currentId === null) {
       setDetail(null);
       return;
     }
+    setDetail((prev) => (prev && prev.id === currentId ? prev : null));
     let alive = true;
     api.siteDetail(currentId, 14).then(
       (d) => alive && setDetail(d),
@@ -639,9 +643,11 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
       <p className="kr-small">港は実在の位置にあり、新しく置いたり動かしたりはできません。</p>
     </section>
   );
-  const portProducts = (portDetail?.terminal_details ?? []).flatMap((t) =>
-    t.trades.map((x) => ({ id: x.product, name: x.name })),
-  );
+  const portProducts = curPortDetail?.product_names
+    ? Object.entries(curPortDetail.product_names).map(([id, name]) => ({ id, name }))
+    : (curPortDetail?.terminal_details ?? []).flatMap((t) =>
+        t.trades.map((x) => ({ id: x.product, name: x.name })),
+      );
 
   const right = !hasProject ? (
     <p className="kr-muted">プロジェクトを開くと、地図に工場・倉庫・消費地を置けます。</p>
@@ -652,9 +658,9 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
       {portSection}
       {curPort ? (
         <PortInspector
-          key={`port-${curPort.id}-${rev}-${portDetail ? 1 : 0}`}
+          key={`port-${curPort.id}-${rev}-${curPortDetail ? curPortDetail.id : 0}`}
           port={curPort}
-          detail={portDetail}
+          detail={curPortDetail}
           products={portProducts}
           busy={busy}
           onSave={(u) => void runPort({ op: "update", update: u }, `${curPort.name}を保存しました`)}
@@ -685,10 +691,10 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
 
   const dock = !hasProject ? (
     <p className="kr-muted">プロジェクトがありません。</p>
-  ) : portDetail && curPort ? (
-    <PortDetailPanel detail={portDetail} attribution={ports?.attribution ?? null} />
-  ) : detail ? (
-    <SiteDetailPanel detail={detail} />
+  ) : curPortDetail && curPort ? (
+    <PortDetailPanel detail={curPortDetail} attribution={ports?.attribution ?? null} />
+  ) : curDetail ? (
+    <SiteDetailPanel detail={curDetail} />
   ) : (
     <p className="kr-muted">拠点を選ぶと、規模・入出荷・日ごとの見通しを表示します。</p>
   );

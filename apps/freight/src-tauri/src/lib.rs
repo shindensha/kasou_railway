@@ -28,7 +28,7 @@ pub struct AppState {
 
 /// 下絵DB（underlay.sqlite）の場所：環境変数 FREIGHT_UNDERLAY、なければ実行ファイルの隣の data/underlay.sqlite。
 fn underlay_path() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("FREIGHT_UNDERLAY") {
+    if let Some(p) = std::env::var_os("FREIGHT_UNDERLAY").filter(|p| !p.is_empty()) {
         return Some(std::path::PathBuf::from(p));
     }
     let p = std::env::current_exe()

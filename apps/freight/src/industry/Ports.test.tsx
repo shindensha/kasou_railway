@@ -170,4 +170,41 @@ describe("港", () => {
     ]);
     expect(stripDetail(detail.terminal_details[0]!).liner_weekday).toBe(2);
   });
+
+  it("調整：空欄・小数・非数で入力欄が壊れず、削除したふ頭を足し直せる", () => {
+    const onSave = vi.fn();
+    render(
+      <PortInspector
+        port={port}
+        detail={detail}
+        products={[
+          { id: "coal", name: "石炭" },
+          { id: "consumer", name: "日用品・雑貨" },
+        ]}
+        busy={false}
+        onSave={onSave}
+      />,
+    );
+    const monthly = screen.getByLabelText("石炭の月間の量") as HTMLInputElement;
+    fireEvent.change(monthly, { target: { value: "" } });
+    expect(monthly.value).toBe("");
+    fireEvent.change(monthly, { target: { value: "12.5" } });
+    expect(monthly.value).toBe("12.5");
+    fireEvent.change(monthly, { target: { value: "abc" } });
+    expect(monthly.value).toBe("abc");
+    fireEvent.change(screen.getByLabelText("港の能力の倍率"), { target: { value: "xyz" } });
+    fireEvent.click(screen.getByRole("button", { name: "港の調整を保存" }));
+    const u = onSave.mock.calls[0]![0];
+    expect(Number.isFinite(u.capacity_factor)).toBe(true);
+    expect(u.capacity_factor).toBe(0);
+    expect(Number.isFinite(u.terminals[1].trades[0].monthly_t)).toBe(true);
+    expect(u.terminals[1].trades[0].monthly_t).toBe(-1);
+    // 元からあるふ頭を消しても、その場でもう一度足せる
+    const bulkBox = screen.getByTestId("port-terminal-bulk");
+    const delBtn = bulkBox.querySelector("button")!;
+    fireEvent.click(delBtn);
+    expect(screen.queryByTestId("port-terminal-bulk")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ばら積みふ頭を足す" }));
+    expect(screen.getByTestId("port-terminal-bulk")).not.toBeNull();
+  });
 });

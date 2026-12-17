@@ -24,9 +24,15 @@ function d2s(d: { m: number; d: number } | null): string {
   return d ? `${d.m}/${d.d}` : "―";
 }
 
-function num(v: string): number {
-  const n = Number(v.replace(/,/g, ""));
-  return Number.isFinite(n) ? n : NaN;
+function parseFinite(v: string): number | null {
+  const trimmed = v.replace(/,/g, "").trim();
+  if (trimmed === "") return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+function draftKey(kind: string, x: TradeSpec, field: "monthly" | "lot"): string {
+  return `${kind}:${x.direction}:${x.product}:${field}`;
 }
 
 /** 港の調整（有効・倍率・ふ頭・取扱品目）。 */
@@ -47,17 +53,21 @@ export function PortInspector({
   const [factor, setFactor] = useState(String(port.capacity_factor));
   // 調整中のふ頭（null は既定値のまま）
   const [terms, setTerms] = useState<PortTerminal[] | null>(port.terminals);
+  // 数値欄の編集中テキスト（空欄・小数点・不正文字列で入力欄が壊れないように保持）
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const base: PortTerminal[] = terms ?? detail?.terminal_details.map(stripDetail) ?? [];
   const edit = (f: (ts: PortTerminal[]) => PortTerminal[]) =>
-    setTerms(f(base.map((t) => ({ ...t, trades: [...t.trades] }))));
+    setTerms(f(base.map((t) => ({ ...t, trades: t.trades.map((x) => ({ ...x })) }))));
   const setTrade = (ti: number, xi: number, patch: Partial<TradeSpec>) =>
     edit((ts) => {
       ts[ti]!.trades[xi] = { ...ts[ti]!.trades[xi]!, ...patch };
       return ts;
     });
-  const avail = (detail?.available_terminals ?? []).filter(
-    (a) => !base.some((t) => t.kind === a.kind),
-  );
+  const pool: PortTerminal[] = [
+    ...(detail?.terminal_details.map(stripDetail) ?? []),
+    ...(detail?.available_terminals ?? []),
+  ];
+  const avail = pool.filter((a) => !base.some((t) => t.kind === a.kind));
   const name = (id: string) => products.find((p) => p.id === id)?.name ?? id;
   return (
     <section className="kr-track" aria-label="選んだ港">
@@ -95,7 +105,12 @@ export function PortInspector({
             <button
               type="button"
               className="kr-small"
-              onClick={() => edit((ts) => ts.filter((_, j) => j !== ti))}
+              onClick={() => {
+                setDrafts((d) =>
+                  Object.fromEntries(Object.entries(d).filter(([k]) => !k.startsWith(`${t.kind}:`))),
+                );
+                edit((ts) => ts.filter((_, j) => j !== ti));
+              }}
             >
               このふ頭をなくす
             </button>
@@ -140,28 +155,44 @@ export function PortInspector({
                     <input
                       aria-label={`${name(x.product)}の月間の量`}
                       className="kr-num-wide"
-                      value={x.monthly_t}
-                      onChange={(e) => setTrade(ti, xi, { monthly_t: num(e.target.value) })}
+                      value={drafts[draftKey(t.kind, x, "monthly")] ?? String(x.monthly_t)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const k = draftKey(t.kind, x, "monthly");
+                        setDrafts((d) => ({ ...d, [k]: v }));
+                        setTrade(ti, xi, { monthly_t: parseFinite(v) ?? -1 });
+                      }}
                     />
                   </td>
                   <td>
                     <input
                       aria-label={`${name(x.product)}の1隻の量`}
                       className="kr-num-wide"
-                      value={x.ship_lot_t}
-                      onChange={(e) => setTrade(ti, xi, { ship_lot_t: num(e.target.value) })}
+                      value={drafts[draftKey(t.kind, x, "lot")] ?? String(x.ship_lot_t)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        const k = draftKey(t.kind, x, "lot");
+                        setDrafts((d) => ({ ...d, [k]: v }));
+                        setTrade(ti, xi, { ship_lot_t: parseFinite(v) ?? -1 });
+                      }}
                     />
                   </td>
                   <td>
                     <button
                       type="button"
                       aria-label={`${name(x.product)}をやめる`}
-                      onClick={() =>
+                      onClick={() => {
+                        setDrafts((d) => {
+                          const next = { ...d };
+                          delete next[draftKey(t.kind, x, "monthly")];
+                          delete next[draftKey(t.kind, x, "lot")];
+                          return next;
+                        });
                         edit((ts) => {
                           ts[ti]!.trades.splice(xi, 1);
                           return ts;
-                        })
-                      }
+                        });
+                      }}
                     >
                       ×
                     </button>
@@ -175,7 +206,13 @@ export function PortInspector({
       {avail.length > 0 ? (
         <div className="kr-row">
           {avail.map((a) => (
-            <button key={a.kind} type="button" onClick={() => edit((ts) => [...ts, a])}>
+            <button
+              key={a.kind}
+              type="button"
+              onClick={() =>
+                edit((ts) => [...ts, { ...a, trades: a.trades.map((x) => ({ ...x })) }])
+              }
+            >
               {TK_LABEL[a.kind]}を足す
             </button>
           ))}
@@ -186,7 +223,12 @@ export function PortInspector({
           type="button"
           disabled={busy}
           onClick={() =>
-            onSave({ id: port.id, enabled, capacity_factor: num(factor), terminals: terms })
+            onSave({
+              id: port.id,
+              enabled,
+              capacity_factor: parseFinite(factor) ?? 0,
+              terminals: terms,
+            })
           }
         >
           港の調整を保存
@@ -197,7 +239,13 @@ export function PortInspector({
             disabled={busy}
             onClick={() => {
               setTerms(null);
-              onSave({ id: port.id, enabled, capacity_factor: num(factor), terminals: null });
+              setDrafts({});
+              onSave({
+                id: port.id,
+                enabled,
+                capacity_factor: parseFinite(factor) ?? 0,
+                terminals: null,
+              });
             }}
           >
             ふ頭を既定に戻す
