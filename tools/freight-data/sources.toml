@@ -1,0 +1,29 @@
+# 入力の定義（F12 §1、FDAT-010・FDAT-011）。取得日とハッシュは取得時に manifest.json へ記録する。
+# 入力ファイルは data_in/<スナップショット>/ に置く（リポジトリには入れない）。
+
+[osm]
+name = "OpenStreetMap 日本抽出（Geofabrik）"
+url = "https://download.geofabrik.de/asia/japan-latest.osm.pbf"
+file = "japan-latest.osm.pbf"
+license = "ODbL-1.0"
+attribution = "© OpenStreetMap contributors"
+license_url = "https://www.openstreetmap.org/copyright"
+
+[ports]
+name = "国土数値情報（港湾データ）"
+url = "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-C02.html"
+# fetch はこの zip を取得し、中の GML（いちばん大きい .xml）を file の名前で置く
+download = "https://nlftp.mlit.go.jp/ksj/gml/data/C02/C02-14/C02-14_GML.zip"
+file = "C02-14.xml"
+license = "国土数値情報の利用約款（出典の明記）"
+attribution = "国土数値情報（港湾データ）（国土交通省）を加工して作成"
+license_url = "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+
+# 港の種別ごとの件数の公表値（港湾数一覧、2025年4月1日現在。56条港湾を除く）。
+# 品質レポートで取得したデータの件数と比べる（データの整備時点が古いと差が出る：FT-106）。
+[ports.published_counts]
+strategic = 5
+hub = 18
+major = 102
+local = 807
+as_of = "2025-04-01"

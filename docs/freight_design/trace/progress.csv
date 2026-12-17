@@ -59,3 +59,9 @@ FT-205,実装済み,2026-12-16,"crates/freight/freight-world/src/calendar.rs、d
 FT-206,実装済み,2026-12-16,"app-service-freight/src/sites.rs、freight-world/src/geom.rs・site.rs、apps/freight/src/industry、e2e/smoke.mjs",産業マップで拠点を多角形か点（面積）で置き、種類・倍率・階数・人口・名前を直し、形を直し、消す（元に戻せる）。面積は楕円体の接平面で計算。能力＝面積×係数×倍率。辺の交差・範囲・面積などを検証（E-IND-503）。E2E で作図→能力＝面積×係数→種類と名前の変更→削除。貨物拡張スキーマ v3
 FT-209,実装済み,2026-12-16,"freight-world/src/site.rs、apps/freight/src/industry",原料拠点・加工工場・消費する拠点・倉庫・消費地を同じエディタで置く（消費地は点と人口、目安ボタン）。全種類で14日の見通しを計算し、倉庫以外の全種類で生産・消費が動くことを確認。港は FT-212、地域外の拠点はまだない
 FT-211,実装済み,2026-12-16,apps/freight/src/industry/SiteDetailPanel.tsx、freight-world/src/site.rs,拠点を選ぶと下ドックに規模（能力・保管能力・人口・在庫の上限）、入出荷（1日の量・ロット数・運べる貨車）、14日の見通し（係数・投入・出荷できる量・状態）。E2E で工場を選ぶと詳細が出る。実績の在庫・入出荷は M5 以降
+FT-101,実装済み,2026-12-17,"tools/freight-data（cli.py fetch・sources.toml・s10_extract.py）",OSM 日本抽出と国土数値情報（港湾）の取得（取得日・ハッシュを記録）、ソース台帳、F03 §2.2 のタグでの抽出。合成データで同じ入力から中間データ・下絵DBがバイト一致。実データの取得は開発者の PC で行う
+FT-102,実装済み,2026-12-17,"tools/freight-data（s20_normalize.py・s30_filter.py・s50_simplify.py）",修復・測地線面積（GRS80）・入れ子の親子付け・1,000 m² 未満と重複の除去・2 m の簡略化と表示の拡大率。面積は幅×高さと ±1%（楕円体の解析式と ±0.1%）、簡略化後の差 ±2% 以内
+FT-103,実装済み,2026-12-17,"tools/freight-data（s40_hints.py・dict/keywords.tsv）",タグの規則と名称のキーワード（強い・弱い・除外語）から種類の候補を最大3つ。名称・タグはこの段で捨てる。境界ケース表の14件どおり
+FT-104,実装済み,2026-12-17,tools/freight-data（s90_package.py）,underlay.sqlite（下絵・港・出典・メタ）、ODbL の説明、出典一覧、manifest.json を生成。DB に名称が残らないことを合成の社名で確認
+FT-105,実装済み,2026-12-17,tools/freight-data（quality.py）,正しくない・細長い輪郭、簡略化の差、候補なし、面積の分布、名称の残り、港の件数と公表値・範囲外、地方ごとの抜き取りを Markdown の品質レポートに
+FT-106,実装済み,2026-12-17,"tools/freight-data（s60_ports.py・ports_overrides.toml）",国土数値情報 C02 の GML から港の位置・港名・種別・係留施設延長（56条港湾を除く、地方港湾は既定で無効）、OSM の港域の割り当て、種別の上書き。品質レポートで公表値（5・18・102・807）と比べ、範囲外を数える

@@ -1,0 +1,5 @@
+# 港の種別の最新化（F18 §2.1）：国土数値情報の整備時点より後に指定が変わった港を、港湾コードで上書きする。
+# 例：
+# [[port]]
+# code = "28001"
+# kind = "strategic"   # strategic / hub / major / local
