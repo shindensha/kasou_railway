@@ -358,6 +358,74 @@ try {
     .then(() => true, () => false);
   check(enabledNow, "地方港湾を使うようにできる");
   check(!(await browser.$("button*=港を置く").isExisting()), "港を新しく置く操作はない");
+
+  // 下絵の採用（FT-207・FT-208・FT-210）：架空湾港を一覧で選ぶと地図が港へ移る（拡大率 14）。
+  // 架空の製鉄所の敷地（1,000 m × 600 m）は港の 2,900 m 西・100 m 南 → 拡大率 13 で画面の中心から (-373, +13) px
+  const jsClick = async (el) => browser.execute((e) => e.click(), el);
+  await jsClick(await browser.$("button*=架空湾港"));
+  await browser.pause(1000);
+  // 拡大率 13（タイル 512 px で 7.78 m/px）に引く
+  await (await browser.$(".maplibregl-ctrl-zoom-out")).click();
+  await browser.pause(2000);
+  const canvas2 = await browser.$(".maplibregl-canvas");
+  await canvas2.click({ x: -373, y: 13 });
+  const adoptPanel = await browser.$('[data-testid="underlay-adopt"]');
+  const adoptShown = await adoptPanel.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  const hintsText = adoptShown ? await (await browser.$('[data-testid="underlay-hints"]')).getText() : "";
+  const ulArea = adoptShown ? await (await browser.$('[data-testid="underlay-area"]')).getText() : "";
+  check(adoptShown && hintsText.includes("製鉄所"), `下絵を押すと採用パネル（${ulArea}、候補 ${hintsText}）`);
+  await browser.saveScreenshot(resolve(shots, "16-underlay-adopt.png"));
+  // 分割して採用：敷地の中央を南北に切る
+  await jsClick(await browser.$("button=分割して採用"));
+  await canvas2.click({ x: -373, y: 80 });
+  await browser.pause(300);
+  await canvas2.click({ x: -373, y: -60 });
+  await browser.pause(300);
+  await jsClick(await browser.$("button=切る"));
+  const totalEl = await browser.$('[data-testid="underlay-parts-total"]');
+  const cutOk = await totalEl.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  const totalText = cutOk ? await totalEl.getText() : "";
+  const m2 = (t) => [...t.matchAll(/([\d,]+) m²/g)].map((x) => Number(x[1].replace(/,/g, "")));
+  const [sumParts, ulM2] = m2(totalText);
+  check(cutOk && Math.abs(sumParts - ulM2) <= 1, `分割後の面積の合計が元と一致（${totalText}）`);
+  await browser.saveScreenshot(resolve(shots, "17-underlay-split.png"));
+  await jsClick(await browser.$("button=区画ごとに採用"));
+  const siteList2 = await browser.$('[data-testid="site-list"]');
+  const two = await browser
+    .waitUntil(async () => (await siteList2.isExisting()) && (await siteList2.$$("li")).length === 2, { timeout: 10000 })
+    .then(() => true, () => false);
+  check(two, "切った区画ごとに工場ができる（2 か所）");
+  // 範囲を指定して一括採用：1つ除外してまとめて採用
+  await jsClick(await browser.$("button=範囲を描く"));
+  for (const [x, y] of [
+    [-480, -250],
+    [-100, -250],
+    [-100, 250],
+    [-480, 250],
+  ]) {
+    await canvas2.click({ x, y });
+    await browser.pause(250);
+  }
+  await jsClick(await browser.$("button=候補を一覧にする"));
+  const bulkTable = await browser.$('[data-testid="underlay-bulk"]');
+  const listed = await bulkTable.waitForExist({ timeout: 10000 }).then(() => true, () => false);
+  const checked = listed ? await browser.$$('[data-testid="underlay-bulk"] input[type="checkbox"]:checked') : [];
+  if (checked.length > 0) await jsClick(checked[0]);
+  const bulkBtn = await browser.$("button*=まとめて採用");
+  const nBulk = Number(((await bulkBtn.getText()).match(/（(\d+)）/) ?? [0, "0"])[1]);
+  await jsClick(bulkBtn);
+  const grown = await browser
+    .waitUntil(async () => (await (await browser.$('[data-testid="site-list"]')).$$("li")).length === 2 + nBulk, {
+      timeout: 10000,
+    })
+    .then(() => true, () => false);
+  check(listed && nBulk > 0 && grown, `範囲の一覧で除外した結果どおりに工場ができる（${nBulk} か所）`);
+  // FT-210：画面のどこにも架空の社名（合成の下絵DB の名称）が出ない
+  const pageText = await browser.execute(() => document.body.innerText);
+  const leaked = ["架空製鉄所", "湾岸工場", "食品容器", "ダミー運輸", "サンプル工業", "架空セメント", "架空火力発電所"].filter((n) =>
+    pageText.includes(n),
+  );
+  check(leaked.length === 0, `下絵・候補に社名が出ない（${leaked.join("・") || "なし"}）`);
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);

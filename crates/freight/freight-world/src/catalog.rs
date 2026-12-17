@@ -259,6 +259,9 @@ pub struct Recipe {
     /// 消費地の1人1日あたりの発生量 [kg]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub per_capita_out_kg_day: BTreeMap<String, f64>,
+    /// 典型的な面積の上限 [m²]（0 は照査しない、F03 §3.2）
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub typical_area_max_m2: f64,
 }
 
 fn is_zero(x: &f64) -> bool {
@@ -494,6 +497,9 @@ impl Catalog {
                 if !known(p) {
                     err(true, id, format!("保管する品目「{p}」は品目にありません"));
                 }
+            }
+            if !(r.typical_area_max_m2 >= 0.0 && r.typical_area_max_m2.is_finite()) {
+                err(true, id, "典型的な面積の上限は 0 以上にしてください".into());
             }
             if !self.seasons.weekday.contains_key(&r.weekday) {
                 err(true, id, format!("曜日の変動の型「{}」がありません", r.weekday));

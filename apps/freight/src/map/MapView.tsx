@@ -71,6 +71,33 @@ export interface MapViewProps {
   ports?: PortsGeoJson;
   /** 港を押したとき（onMapClick がないときだけ） */
   onPortClick?: (id: number) => void;
+  /** 下絵（FT-207）：工場の輪郭と、切った区画の下書き */
+  underlay?: UnderlayGeoJson;
+  /** 下絵を押したとき（onMapClick がなく、港・拠点に当たらないとき） */
+  onUnderlayClick?: (id: number) => void;
+  /** 地図の表示範囲が変わったとき（動かし終わり） */
+  onViewChange?: (v: MapViewRange) => void;
+  /** この位置・拡大率へ移す（key が変わるたび。一覧で港・拠点を選んだときなど） */
+  focus?: { lon: number; lat: number; zoom: number; key: number } | null;
+}
+
+/** 地図の表示範囲 */
+export interface MapViewRange {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+  zoom: number;
+}
+
+/** 下絵：kind は第1候補の区分（なければ ""）、part は切った区画の下書き */
+export interface UnderlayGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { id: number; kind: string; adopted: boolean; selected: boolean; part: boolean };
+    geometry: { type: "Polygon"; coordinates: [number, number][][] };
+  }[];
 }
 
 /** 港：港域（Polygon / MultiPolygon）と位置（Point）。size は規模（1〜4）、enabled は有効 */
@@ -187,6 +214,34 @@ function addOverlayLayers(m: MlMap) {
       "line-color": ["case", ["get", "draft"], "#e67e22", "#2e86c1"],
       "line-width": ["case", ["get", "selected"], 3, 1.5],
       "line-dasharray": [2, 1],
+    },
+  });
+  // 下絵（FT-207。拠点より下に薄く描く。候補がある下絵は種類の色で縁取り、採用済みは点線）
+  m.addSource("underlay", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "underlay-fill",
+    type: "fill",
+    source: "underlay",
+    paint: {
+      "fill-color": ["case", ["get", "part"], "#e67e22", "#9e9e9e"],
+      "fill-opacity": ["case", ["get", "part"], 0.3, ["get", "selected"], 0.3, 0.08],
+    },
+  });
+  m.addLayer({
+    id: "underlay-line",
+    type: "line",
+    source: "underlay",
+    paint: {
+      "line-color": [
+        "case",
+        ["get", "part"],
+        "#e67e22",
+        ["==", ["get", "kind"], ""],
+        "#9e9e9e",
+        SITE_COLOR_EXPR,
+      ],
+      "line-width": ["case", ["get", "selected"], 3, ["get", "part"], 2, 1.2],
+      "line-dasharray": ["case", ["get", "adopted"], ["literal", [2, 2]], ["literal", [1, 0]]],
     },
   });
   // 拠点（FT-206。線路網より下に描く）
@@ -419,6 +474,10 @@ export function MapView({
   onSiteClick,
   ports,
   onPortClick,
+  underlay,
+  onUnderlayClick,
+  onViewChange,
+  focus,
 }: MapViewProps) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<MlMap | null>(null);
@@ -432,6 +491,10 @@ export function MapView({
   siteClickRef.current = onSiteClick;
   const portClickRef = useRef(onPortClick);
   portClickRef.current = onPortClick;
+  const ulClickRef = useRef(onUnderlayClick);
+  ulClickRef.current = onUnderlayClick;
+  const viewRef = useRef(onViewChange);
+  viewRef.current = onViewChange;
   const markers = useRef<Marker[]>([]);
   const [layer, setLayer] = useState<LayerDef["id"]>(DEFAULT_LAYER);
   const [zoom, setZoom] = useState(JAPAN_VIEW.zoom);
@@ -461,10 +524,22 @@ export function MapView({
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
     m.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
     m.on("zoomend", () => setZoom(m.getZoom()));
+    const reportView = () => {
+      const b = m.getBounds();
+      viewRef.current?.({
+        west: b.getWest(),
+        south: b.getSouth(),
+        east: b.getEast(),
+        north: b.getNorth(),
+        zoom: m.getZoom(),
+      });
+    };
+    m.on("moveend", reportView);
     // タイルが届かなくても（通信できない環境など）重ね描きできるよう、スタイルの読み込みだけを待つ
     const onStyle = () => {
       if (!m.getSource("ov-line")) addOverlayLayers(m);
       setReady(true);
+      reportView();
     };
     if (m.isStyleLoaded()) onStyle();
     else m.once("style.load", onStyle);
@@ -531,6 +606,23 @@ export function MapView({
           return;
         }
       }
+      if (!clickRef.current && ulClickRef.current && m.getLayer("underlay-fill")) {
+        // 入れ子は内側（小さい方）を選べるよう、当たったものの最後（上に描かれた方）
+        const u = m
+          .queryRenderedFeatures(
+            [
+              [x - 2, y - 2],
+              [x + 2, y + 2],
+            ],
+            { layers: ["underlay-fill"] },
+          )
+          .filter((f) => !f.properties?.part);
+        const hitU = u.at(0);
+        if (hitU) {
+          ulClickRef.current(Number(hitU.properties?.id));
+          return;
+        }
+      }
       if (!clickRef.current && (siteClickRef.current || portClickRef.current)) return;
       clickRef.current?.(ev.lngLat.lng, ev.lngLat.lat, hit);
     });
@@ -589,6 +681,20 @@ export function MapView({
     const src = ready ? (map.current?.getSource("site") as GeoJSONSource | undefined) : undefined;
     src?.setData((sites ?? { type: "FeatureCollection", features: [] }) as never);
   }, [ready, sites]);
+  const focusKey = focus?.key;
+  useEffect(() => {
+    if (ready && focus && map.current) {
+      map.current.jumpTo({ center: [focus.lon, focus.lat], zoom: focus.zoom });
+    }
+    // key が変わったときだけ移す
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, focusKey]);
+  useEffect(() => {
+    const src = ready
+      ? (map.current?.getSource("underlay") as GeoJSONSource | undefined)
+      : undefined;
+    src?.setData((underlay ?? { type: "FeatureCollection", features: [] }) as never);
+  }, [ready, underlay]);
   useEffect(() => {
     const src = ready ? (map.current?.getSource("port") as GeoJSONSource | undefined) : undefined;
     src?.setData((ports ?? { type: "FeatureCollection", features: [] }) as never);

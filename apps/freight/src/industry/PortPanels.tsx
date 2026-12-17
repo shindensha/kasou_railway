@@ -107,7 +107,9 @@ export function PortInspector({
               className="kr-small"
               onClick={() => {
                 setDrafts((d) =>
-                  Object.fromEntries(Object.entries(d).filter(([k]) => !k.startsWith(`${t.kind}:`))),
+                  Object.fromEntries(
+                    Object.entries(d).filter(([k]) => !k.startsWith(`${t.kind}:`)),
+                  ),
                 );
                 edit((ts) => ts.filter((_, j) => j !== ti));
               }}
