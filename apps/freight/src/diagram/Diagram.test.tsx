@@ -9,6 +9,7 @@ import {
   hitTrain,
   HOUR,
   layout,
+  MARGIN,
   MINUTE,
   parseTime,
   trainPoints,
@@ -43,6 +44,10 @@ function recorder() {
     fillText: f("fillText"),
     setLineDash: f("setLineDash"),
     closePath: f("closePath"),
+    save: f("save"),
+    restore: f("restore"),
+    rect: f("rect"),
+    clip: f("clip"),
     strokeStyle: "",
     fillStyle: "",
     lineWidth: 1,
@@ -166,6 +171,8 @@ describe("運行図表の描画（T-405）", () => {
     expect(fmtTime(T("10:04:30"))).toBe("10:04:30");
     expect(fmtTime(T("25:30"))).toBe("25:30");
     expect(fmtTime(T("9:05"), true)).toBe("9:05:00");
+    expect(fmtTime(-15 * MINUTE)).toBe("-0:15");
+    expect(fmtTime(-10_000)).toBe("-0:00:10");
     expect(parseTime("10:4")).toBeNull();
     expect(parseTime("48:00")).toBeNull();
   });
@@ -184,6 +191,15 @@ describe("運行図表の描画（T-405）", () => {
     }
     expect(r.calls.arc).toBe(1); // 交換の○
     expect(r.calls.fillRect).toBeGreaterThanOrEqual(2); // 背景と競合の帯
+    expect(r.calls.clip).toBe(1);
+    expect(r.calls.save).toBe(1);
+    expect(r.calls.restore).toBe(1);
+    // 表示時間帯外の交換印・競合は描かない
+    const offVp: Viewport = { t0: T("12:00"), t1: T("13:00"), width: 900, height: 400 };
+    const r2 = recorder();
+    expect(drawDiagram(r2.ctx, base, offVp)).toBe(0);
+    expect(r2.calls.arc ?? 0).toBe(0);
+    expect(r2.calls.fillRect).toBe(1); // 背景だけ
   });
 
   it("クリックした所に近いスジを選ぶ", () => {
@@ -192,9 +208,26 @@ describe("運行図表の描画（T-405）", () => {
     const y = L.y(0.3 + (4.5 - 0.3) / 2);
     expect(hitTrain(base, vp, x, y)).toBe(1);
     expect(hitTrain(base, vp, 5, 5)).toBeNull();
+    // 駅名欄（プロット領域の左外）はスジがはみ出していても当たらない
+    const shiftedVp: Viewport = { t0: T("10:03"), t1: T("10:33"), width: 900, height: 400 };
+    const Ls = layout(base, shiftedVp);
+    const lx = Ls.x(T("10:02"));
+    expect(lx).toBeLessThan(MARGIN.left);
+    expect(hitTrain(base, shiftedVp, lx, Ls.y(2.4))).toBeNull();
     const [a, b] = fitWindow(base);
     expect(a).toBe(T("9:45"));
     expect(b).toBe(T("10:45")); // 30 分より短いときは 30 分＋前後 15 分
+    // 0:00 発の列車でも左端が負にならない
+    const early = {
+      ...base,
+      trains: [
+        train(9, "1", true, [
+          [0.3, 0, 0],
+          [8.7, 10 * MINUTE, 10 * MINUTE],
+        ]),
+      ],
+    };
+    expect(fitWindow(early)[0]).toBe(0);
   });
 
   it("5,000 本でも表示の時間帯だけを描き、1回の描画は 1 フレームの目安に収まる", () => {
@@ -267,6 +300,34 @@ describe("列車の作成（T-401・T-402）", () => {
     fireEvent.change(screen.getByLabelText("終着駅"), { target: { value: "0" } });
     expect((screen.getByRole("button", { name: "列車を作る" }) as HTMLButtonElement).disabled).toBe(
       false,
+    );
+  });
+
+  it("不正な停車時間・空の余裕率・別路線の編集では保存できない", () => {
+    const onSave = vi.fn();
+    render(<TrainForm view={base} train={null} busy={false} onSave={onSave} />);
+    const make = screen.getByRole("button", { name: "列車を作る" }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText("列車番号"), { target: { value: "8099" } });
+    expect(make.disabled).toBe(false);
+    // 停車時間に非数・負数・小数を入れると無効
+    for (const bad of ["abc", "-10", "12.5"]) {
+      fireEvent.change(screen.getByLabelText("B駅 の停車時間"), { target: { value: bad } });
+      expect(make.disabled).toBe(true);
+    }
+    fireEvent.change(screen.getByLabelText("B駅 の停車時間"), { target: { value: "60" } });
+    expect(make.disabled).toBe(false);
+    // 余裕率が空なら無効
+    fireEvent.change(screen.getByLabelText("余裕率"), { target: { value: "" } });
+    expect(make.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("余裕率"), { target: { value: "5" } });
+    expect(make.disabled).toBe(false);
+    cleanup();
+    // 別路線の列車を表示中の路線で編集しようとしても保存不可
+    const otherLineTrain = { ...base.trains[0]!, line_id: 99 };
+    render(<TrainForm view={base} train={otherLineTrain} busy={false} onSave={onSave} />);
+    expect(screen.getByText(/別の路線です/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "列車を保存" }) as HTMLButtonElement).disabled).toBe(
+      true,
     );
   });
 });

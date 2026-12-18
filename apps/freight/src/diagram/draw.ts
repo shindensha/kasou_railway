@@ -3,7 +3,7 @@
 // trace: T-405, T-502
 import type { ConflictView, DiagramMark, DiagramView, TrainView } from "../ipc";
 
-export const MARGIN = { left: 96, right: 12, top: 26, bottom: 12 };
+export const MARGIN = { left: 96, right: 24, top: 26, bottom: 12 };
 
 export type Viewport = {
   /** 表示の左端・右端の時刻 [ms] */
@@ -43,20 +43,27 @@ export type Ctx = Pick<
   textAlign: CanvasTextAlign;
   textBaseline: CanvasTextBaseline;
   globalAlpha: number;
+  save?: () => void;
+  restore?: () => void;
+  rect?: (x: number, y: number, w: number, h: number) => void;
+  clip?: () => void;
 };
 
 export const HOUR = 3_600_000;
 export const MINUTE = 60_000;
 
-/** 時刻 [ms] を H:MM:SS（秒が 0 なら H:MM）に。24 時以降もそのまま。 */
+/** 時刻 [ms] を H:MM:SS（秒が 0 なら H:MM）に。24 時以降もそのまま、負の時刻も符号つき。 */
 export function fmtTime(ms: number | null | undefined, withSec = false): string {
   if (ms == null) return "";
   const s = Math.round(ms / 1000);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
+  const neg = s < 0;
+  const a = Math.abs(s);
+  const h = Math.floor(a / 3600);
+  const m = Math.floor((a % 3600) / 60);
+  const sec = a % 60;
   const base = `${h}:${String(m).padStart(2, "0")}`;
-  return withSec || sec !== 0 ? `${base}:${String(sec).padStart(2, "0")}` : base;
+  const out = withSec || sec !== 0 ? `${base}:${String(sec).padStart(2, "0")}` : base;
+  return neg ? `-${out}` : out;
 }
 
 /** 「10:04」「10:04:30」「9:05」を ms に。読めなければ null。 */
@@ -129,7 +136,8 @@ function dash(style: string): number[] {
   return [];
 }
 
-function drawMark(ctx: Ctx, L: Layout, m: DiagramMark) {
+function drawMark(ctx: Ctx, L: Layout, vp: Viewport, m: DiagramMark) {
+  if (m.t < vp.t0 || m.t > vp.t1) return;
   const x = L.x(m.t);
   const y = L.y(m.km);
   ctx.setLineDash([]);
@@ -147,12 +155,15 @@ function drawMark(ctx: Ctx, L: Layout, m: DiagramMark) {
   ctx.stroke();
 }
 
-function drawConflict(ctx: Ctx, L: Layout, c: ConflictView) {
+function drawConflict(ctx: Ctx, L: Layout, vp: Viewport, c: ConflictView) {
   if (c.km_from == null || c.km_to == null) return;
+  if (c.end < vp.t0 || c.start > vp.t1) return;
   const x0 = L.x(c.start);
   const x1 = L.x(c.end);
-  const y0 = L.y(c.km_from);
-  const y1 = L.y(c.km_to);
+  const yTop = MARGIN.top;
+  const yBot = vp.height - MARGIN.bottom;
+  const y0 = Math.max(yTop, Math.min(yBot, L.y(c.km_from)));
+  const y1 = Math.max(yTop, Math.min(yBot, L.y(c.km_to)));
   ctx.globalAlpha = 0.25;
   ctx.fillStyle = "#d32f2f";
   ctx.fillRect(
@@ -219,7 +230,19 @@ export function drawDiagram(
     ctx.fillStyle = "#222222";
     ctx.fillText(`${s.name} ${s.km.toFixed(1)}`, MARGIN.left - 6, y);
   }
-  // スジ
+  // スジ・交換/追越し印・競合はプロット領域内にクリップする
+  const clipped = Boolean(ctx.save && ctx.restore && ctx.rect && ctx.clip);
+  if (clipped) {
+    ctx.save!();
+    ctx.beginPath();
+    ctx.rect!(
+      MARGIN.left,
+      MARGIN.top,
+      Math.max(1, vp.width - MARGIN.left - MARGIN.right),
+      Math.max(1, vp.height - MARGIN.top - MARGIN.bottom),
+    );
+    ctx.clip!();
+  }
   const trains = visibleTrains(view, vp);
   const labels = o.showLabels ?? trains.length <= 400;
   ctx.textAlign = "left";
@@ -242,12 +265,13 @@ export function drawDiagram(
       ctx.fillText(t.number, L.x(tt) + 3, L.y(km) - 2);
     }
   }
-  for (const m of view.marks) drawMark(ctx, L, m);
-  for (const c of view.conflicts) drawConflict(ctx, L, c);
+  for (const m of view.marks) drawMark(ctx, L, vp, m);
+  for (const c of view.conflicts) drawConflict(ctx, L, vp, c);
+  if (clipped) ctx.restore!();
   return trains.length;
 }
 
-/** 点 (x, y) に最も近いスジ（`tol` px 以内）。 */
+/** 点 (x, y) に最も近いスジ（`tol` px 以内）。プロット領域外は無視する。 */
 export function hitTrain(
   view: DiagramView,
   vp: Viewport,
@@ -255,6 +279,14 @@ export function hitTrain(
   y: number,
   tol = 6,
 ): number | null {
+  if (
+    x < MARGIN.left ||
+    x > vp.width - MARGIN.right ||
+    y < MARGIN.top ||
+    y > vp.height - MARGIN.bottom
+  ) {
+    return null;
+  }
   const L = layout(view, vp);
   let best: number | null = null;
   let bestD = tol;
@@ -289,5 +321,6 @@ export function fitWindow(view: DiagramView): [number, number] {
     }
   }
   if (!Number.isFinite(lo)) return [6 * HOUR, 10 * HOUR];
-  return [lo - 15 * MINUTE, Math.max(hi, lo + 30 * MINUTE) + 15 * MINUTE];
+  const start = lo >= 0 ? Math.max(0, lo - 15 * MINUTE) : lo - 15 * MINUTE;
+  return [start, Math.max(hi, lo + 30 * MINUTE) + 15 * MINUTE];
 }

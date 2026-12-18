@@ -125,7 +125,13 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
 
   useEffect(() => {
     if (!active || !hasProject) {
-      if (!hasProject) setView(EMPTY);
+      if (!hasProject) {
+        setView(EMPTY);
+        setLineId(null);
+        setSelected(null);
+        setCreating(false);
+        setWin(null);
+      }
       return;
     }
     let alive = true;
@@ -159,6 +165,19 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
 
   const train = view.trains.find((t) => t.id === selected) ?? null;
   const vl = view.line_id;
+  const selectTrain = (id: number) => {
+    setSelected(id);
+    setCreating(false);
+    const target = view.trains.find((t) => t.id === id);
+    if (
+      target &&
+      target.line_id !== vl &&
+      view.lines.some((l) => l.id === target.line_id)
+    ) {
+      setLineId(target.line_id);
+      setWin(null);
+    }
+  };
   const save = (t: TrainInput) =>
     fire(
       async () => {
@@ -215,7 +234,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         </button>
         <button
           type="button"
-          disabled={view.trains.length === 0}
+          disabled={!view.trains.some((t) => t.on_line)}
           onClick={() => setWin(fitWindow(view))}
         >
           全体を表示
@@ -286,7 +305,16 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             </button>
           </div>
           <TrainForm
-            key={`${train.id}:${JSON.stringify(train.stops)}`}
+            key={JSON.stringify([
+              train.id,
+              train.number,
+              train.kind_id,
+              train.consist_id,
+              train.line_id,
+              train.reverse,
+              train.margin_rate,
+              train.stops,
+            ])}
             view={view}
             train={train}
             busy={busy}
@@ -295,14 +323,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         </>
       ) : null}
       <h2>列車（{view.trains.length}）</h2>
-      <TrainList
-        view={view}
-        selected={selected}
-        onSelect={(id) => {
-          setSelected(id);
-          setCreating(false);
-        }}
-      />
+      <TrainList view={view} selected={selected} onSelect={selectTrain} />
     </section>
   );
 
@@ -337,6 +358,14 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       onPick={(id, t) => {
         setSelected(id);
         setCreating(false);
+        const target = view.trains.find((x) => x.id === id);
+        if (
+          target &&
+          target.line_id !== vl &&
+          view.lines.some((l) => l.id === target.line_id)
+        ) {
+          setLineId(target.line_id);
+        }
         const span = win ? win[1] - win[0] : 60 * MINUTE;
         setWin([t - span / 2, t + span / 2]);
       }}

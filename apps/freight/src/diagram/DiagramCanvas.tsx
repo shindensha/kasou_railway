@@ -2,7 +2,7 @@
 // trace: T-405
 import { useEffect, useRef, useState } from "react";
 import type { DiagramView } from "../ipc";
-import { drawDiagram, hitTrain, MINUTE, type Ctx, type Viewport } from "./draw";
+import { drawDiagram, hitTrain, MARGIN, MINUTE, type Ctx, type Viewport } from "./draw";
 
 type Props = {
   view: DiagramView;
@@ -71,10 +71,12 @@ export function DiagramCanvas(p: Props) {
           const { x } = local(e);
           const [t0, t1] = p.window;
           const span = t1 - t0;
+          if (span <= 0) return;
+          const plotW = Math.max(1, size.width - MARGIN.left - MARGIN.right);
           const f = e.deltaY > 0 ? 1.25 : 0.8;
           const ns = Math.min(30 * 3_600_000, Math.max(10 * MINUTE, span * f));
-          const at = t0 + ((x - 96) / Math.max(1, size.width - 108)) * span;
-          const r = (at - t0) / span;
+          const r = Math.max(0, Math.min(1, (x - MARGIN.left) / plotW));
+          const at = t0 + r * span;
           p.onWindow([at - ns * r, at + ns * (1 - r)]);
         }}
         onMouseDown={(e) => {
@@ -87,13 +89,14 @@ export function DiagramCanvas(p: Props) {
           if (Math.abs(dx) > 3) d.moved = true;
           if (!d.moved) return;
           const span = d.w[1] - d.w[0];
-          const dt = (dx / Math.max(1, size.width - 108)) * span;
+          const plotW = Math.max(1, size.width - MARGIN.left - MARGIN.right);
+          const dt = (dx / plotW) * span;
           p.onWindow([d.w[0] - dt, d.w[1] - dt]);
         }}
         onMouseUp={(e) => {
           const d = drag.current;
           drag.current = null;
-          if (d?.moved) return;
+          if (!d || d.moved) return;
           const { x, y } = local(e);
           p.onSelect(hitTrain(p.view, vp, x, y));
         }}

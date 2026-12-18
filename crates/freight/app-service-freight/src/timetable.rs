@@ -333,6 +333,9 @@ pub fn train_path(
         sets.get(&sid)
             .ok_or_else(|| err(502, format!("駅 {sid} がありません")))
     };
+    if t.stops.len() < 2 {
+        return Err(err(501, "駅が2つ以上必要です"));
+    }
     let (Some(first), Some(last)) = (t.stops.first(), t.stops.last()) else {
         return Err(err(501, "駅が2つ以上必要です"));
     };
@@ -592,6 +595,18 @@ pub fn save_train(
         let Some(s) = tr.stops.iter_mut().find(|s| s.station == e.station) else {
             return Err(err(501, format!("駅 {} はこの列車の駅ではありません", e.station)));
         };
+        if let Some(seg) = e.track {
+            let valid = order
+                .iter()
+                .find(|ls| ls.id == e.station)
+                .is_some_and(|ls| ls.tracks.iter().any(|(tid, _)| *tid == seg));
+            if !valid {
+                return Err(err(
+                    501,
+                    format!("線路 {seg} は駅「{}」の番線ではありません", station_name(net, e.station)),
+                ));
+            }
+        }
         if !matches!(s.kind, StopKind::Origin | StopKind::Terminus) {
             if let Some(k) = &e.kind {
                 s.kind = match k.as_str() {
@@ -616,7 +631,7 @@ pub fn save_train(
         id,
         number: number.clone(),
         kind_id: i.kind_id,
-        name: i.name.clone().filter(|s| !s.trim().is_empty()),
+        name: i.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from),
         consist_id: i.consist_id,
         line_id: i.line_id,
         reverse: i.reverse,
@@ -638,37 +653,48 @@ pub fn save_train(
 
 /// 列車を消す。
 pub fn delete_trains(d: &mut TimetableData, ids: &[i64]) -> ApiResult<(String, ())> {
-    for id in ids {
+    let unique: BTreeSet<i64> = ids.iter().copied().collect();
+    for id in &unique {
         if !d.trains.contains_key(id) {
             return Err(err(502, format!("列車 {id} がありません")));
         }
     }
-    for id in ids {
+    for id in &unique {
         d.trains.remove(id);
     }
-    Ok((format!("列車 {} 本の削除", ids.len()), ()))
+    Ok((format!("列車 {} 本の削除", unique.len()), ()))
 }
 
 /// 列車の時刻をまとめてずらす（平行移動、TT-022 の一部）。
 pub fn shift_trains(d: &mut TimetableData, ids: &[i64], delta_ms: TimeMs) -> ApiResult<(String, ())> {
-    for id in ids {
+    let unique: BTreeSet<i64> = ids.iter().copied().collect();
+    let max_t = 48 * rail_timetable::time::HOUR;
+    for id in &unique {
         let t = d
             .trains
             .get(id)
             .ok_or_else(|| err(502, format!("列車 {id} がありません")))?;
         let dep = t.stops.first().and_then(|s| s.dep).unwrap_or(0);
-        if !(0..48 * rail_timetable::time::HOUR).contains(&(dep + delta_ms)) {
+        let shifted = dep.checked_add(delta_ms);
+        if !shifted.is_some_and(|x| (0..max_t).contains(&x)) {
             return Err(err(
                 501,
                 format!("列車 {} の発車時刻が 0:00〜47:59 を外れます", t.number),
             ));
         }
+        for s in &t.stops {
+            if s.arr.is_some_and(|x| x.checked_add(delta_ms).is_none())
+                || s.dep.is_some_and(|x| x.checked_add(delta_ms).is_none())
+            {
+                return Err(err(501, format!("列車 {} の時刻が範囲を外れます", t.number)));
+            }
+        }
     }
-    for id in ids {
+    for id in &unique {
         if let Some(t) = d.trains.get_mut(id) {
             for s in &mut t.stops {
-                s.arr = s.arr.map(|x| x + delta_ms);
-                s.dep = s.dep.map(|x| x + delta_ms);
+                s.arr = s.arr.and_then(|x| x.checked_add(delta_ms));
+                s.dep = s.dep.and_then(|x| x.checked_add(delta_ms));
             }
         }
     }
@@ -678,14 +704,14 @@ pub fn shift_trains(d: &mut TimetableData, ids: &[i64], delta_ms: TimeMs) -> Api
         "繰り上げ"
     };
     Ok((
-        format!("列車 {} 本を {} 秒{sign}", ids.len(), delta_ms.abs() / 1000),
+        format!("列車 {} 本を {} 秒{sign}", unique.len(), delta_ms.unsigned_abs() / 1000),
         (),
     ))
 }
 
 // ---- 競合 ----
 
-fn train_length(stock: &StockData, t: &TrainRec) -> f64 {
+fn train_dyn(stock: &StockData, t: &TrainRec) -> (rail_track::VehicleCompat, f64) {
     let vt = stock.vehicle_types();
     t.consist_id
         .and_then(|c| stock.consists.get(&c))
@@ -699,7 +725,10 @@ fn train_length(stock: &StockData, t: &TrainRec) -> f64 {
             )
             .ok()
         })
-        .map_or(0.0, |x| x.length_m)
+        .map_or_else(
+            || (rail_track::VehicleCompat::diesel_narrow(), 0.0),
+            |x| (x.compat(), x.length_m),
+        )
 }
 
 /// 列車の占有時間（経路の線路ごと。駅の中は番線、駅間は閉塞区間）。
@@ -709,22 +738,7 @@ pub fn occupations(
     stock: &StockData,
     t: &TrainRec,
 ) -> ApiResult<Vec<Occupation>> {
-    let vt = stock.vehicle_types();
-    let compat = t
-        .consist_id
-        .and_then(|c| stock.consists.get(&c))
-        .and_then(|c| {
-            rail_runcalc::TrainDyn::new(
-                &c.consist,
-                &rail_runcalc::Stock {
-                    types: &vt,
-                    units: &stock.units,
-                },
-            )
-            .ok()
-        })
-        .map(|x| x.compat());
-    let compat = compat.unwrap_or_else(rail_track::VehicleCompat::diesel_narrow);
+    let (compat, length_m) = train_dyn(stock, t);
     let p = train_path(net, sets, t, &compat)?;
     let mut pts = Vec::new();
     for (s, st) in p.station_s.iter().zip(&t.stops) {
@@ -760,7 +774,7 @@ pub fn occupations(
     Ok(blocking_times(
         t.id,
         &Motion { points: pts },
-        train_length(stock, t),
+        length_m,
         &uses,
         &BlockingParams::default(),
     ))
@@ -986,6 +1000,10 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
                 .collect()
         })
         .unwrap_or_default();
+    let station_km_range: BTreeMap<i64, (f64, f64)> = stations
+        .iter()
+        .map(|s| (s.id, (s.from_m / 1000.0, s.to_m / 1000.0)))
+        .collect();
     let number = |id: i64| d.trains.get(&id).map(|t| t.number.clone()).unwrap_or_default();
     let conflicts = detect_conflicts(&occ)
         .into_iter()
@@ -1003,7 +1021,12 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
                 .collect();
             let ranges: Vec<(f64, f64)> = segs
                 .iter()
-                .filter_map(|s| line_seg_range.get(s).copied())
+                .filter_map(|s| {
+                    line_seg_range
+                        .get(s)
+                        .copied()
+                        .or_else(|| seg_station.get(s).and_then(|st| station_km_range.get(st).copied()))
+                })
                 .collect();
             let km_from = ranges.iter().map(|r| r.0).reduce(f64::min);
             let km_to = ranges.iter().map(|r| r.1).reduce(f64::max);
@@ -1027,6 +1050,7 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
                             let before = stations.iter().rev().find(|s| s.km <= m).map(|s| s.name.clone());
                             let after = stations.iter().find(|s| s.km >= m).map(|s| s.name.clone());
                             match (before, after) {
+                                (Some(a), Some(b)) if a == b => a,
                                 (Some(a), Some(b)) => format!("{a}–{b}"),
                                 (Some(a), None) | (None, Some(a)) => a,
                                 _ => "駅間".into(),
@@ -1258,6 +1282,27 @@ pub(crate) mod tests {
             shift_trains(&mut d, &[id], -11 * 3_600_000).unwrap_err().code,
             "E-TT-501"
         );
+        // 極端なシフト量でもパニックせず E-TT-501
+        assert_eq!(shift_trains(&mut d, &[id], i64::MIN).unwrap_err().code, "E-TT-501");
+        // 他駅の線路を番線に指定すると E-TT-501
+        let ls = line_stations(&n, line).unwrap();
+        let c_track = ls[2].tracks[0].0;
+        let mut bad_track = input("4", line, false, a, c, "12:00", cid);
+        bad_track.stops = vec![StopEdit {
+            station: _b,
+            kind: Some("stop".into()),
+            track: Some(c_track),
+            min_dwell_s: None,
+        }];
+        assert_eq!(save_train(&mut d, &n, &s, &bad_track).unwrap_err().code, "E-TT-501");
+        // 重複 ID でも 1 回だけシフト・削除される
+        let before = d.trains[&id].stops[0].dep.unwrap();
+        let (lbl, ()) = shift_trains(&mut d, &[id, id], 60_000).unwrap();
+        assert!(lbl.contains("1 本"), "{lbl}");
+        assert_eq!(d.trains[&id].stops[0].dep.unwrap(), before + 60_000);
+        let (dlbl, ()) = delete_trains(&mut d, &[id, id]).unwrap();
+        assert!(dlbl.contains("1 本"), "{dlbl}");
+        assert!(d.trains.is_empty());
     }
 
     #[test]
@@ -1309,6 +1354,21 @@ pub(crate) mod tests {
             "{:?}",
             v.marks
         );
+        // 下りも同時に B の副本線へ入れると、副本線の番線競合にキロ程の範囲が付く
+        let down_id = d.trains.values().find(|t| t.number == "8091").unwrap().id;
+        let mut j = input("8091", line, false, a, c, "10:00:00", cid);
+        j.id = Some(down_id);
+        j.stops = vec![StopEdit {
+            station: b,
+            kind: Some("opstop".into()),
+            track: Some(loop_track),
+            min_dwell_s: Some(60),
+        }];
+        save_train(&mut d, &n, &s, &j).unwrap();
+        let v2 = diagram(&n, &s, &d, Some(line));
+        let pc = v2.conflicts.iter().find(|c| c.kind == ConflictKind::Platform).unwrap();
+        assert_eq!(pc.place, "B駅");
+        assert!(pc.km_from.is_some() && pc.km_to.is_some(), "{pc:?}");
     }
 
     #[test]

@@ -48,21 +48,35 @@ export function TrainForm(p: Props) {
   });
 
   // 途中駅（路線の順、向きに合わせる）
+  const sameLine = t == null || t.line_id === v.line_id;
   const ia = st.findIndex((s) => s.id === from);
   const ib = st.findIndex((s) => s.id === to);
   const orderOk = ia >= 0 && ib >= 0 && (reverse ? ia > ib : ia < ib);
   const middle = orderOk ? (reverse ? st.slice(ib + 1, ia).reverse() : st.slice(ia + 1, ib)) : [];
   const depMs = parseTime(dep);
   const marginN = Number(margin);
+  const marginOk =
+    margin.trim() !== "" && Number.isFinite(marginN) && marginN >= 0 && marginN <= 100;
+  const parseDwell = (raw: string): number | null | "invalid" => {
+    const s = raw.trim();
+    if (s === "") return null;
+    if (!/^\d+$/.test(s)) return "invalid";
+    const n = Number(s);
+    return Number.isSafeInteger(n) && n <= 86_400 ? n : "invalid";
+  };
+  const dwellOk = middle.every((s) => {
+    const x = stops[s.id];
+    return !x || parseDwell(x.dwell) !== "invalid";
+  });
   const ok =
+    sameLine &&
     number.trim() !== "" &&
     orderOk &&
     depMs != null &&
     consist != null &&
     v.line_id != null &&
-    Number.isFinite(marginN) &&
-    marginN >= 0 &&
-    marginN <= 100;
+    marginOk &&
+    dwellOk;
 
   const save = () => {
     if (!ok || v.line_id == null || from == null || to == null || depMs == null) return;
@@ -70,11 +84,12 @@ export function TrainForm(p: Props) {
       .filter((s) => stops[s.id])
       .map((s) => {
         const x = stops[s.id]!;
+        const d = parseDwell(x.dwell);
         return {
           station: s.id,
           kind: x.kind,
           track: x.track,
-          min_dwell_s: x.dwell.trim() === "" ? null : Number(x.dwell),
+          min_dwell_s: d === "invalid" ? null : d,
         };
       });
     p.onSave({
@@ -171,8 +186,14 @@ export function TrainForm(p: Props) {
         余裕率 %
         <input aria-label="余裕率" value={margin} onChange={(e) => setMargin(e.target.value)} />
       </label>
-      {!orderOk && st.length >= 2 ? (
+      {!sameLine ? (
+        <p className="kr-warn">この列車は別の路線です。路線を切り替えて編集してください。</p>
+      ) : null}
+      {sameLine && !orderOk && st.length >= 2 ? (
         <p className="kr-warn">始発駅と終着駅の順が向きと合いません（上りは終点側から）。</p>
+      ) : null}
+      {!dwellOk ? (
+        <p className="kr-warn">停車時間は 0〜86400 の整数（秒）にしてください。</p>
       ) : null}
       {middle.length > 0 ? (
         <table className="kr-table" aria-label="途中駅">
