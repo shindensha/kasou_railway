@@ -591,7 +591,7 @@ mod tests {
         );
         // 形式を貨車以外に変えると f_wagon 行も消える
         let mut dto = d.types[&wam].clone();
-        dto.category = "other".into();
+        dto.category = "coach".into();
         crate::stock::save_type(&mut d, Some(wam), dto).unwrap();
         assert!(!d.wagon_specs.contains_key(&wam));
         assert!(!d.wagons.contains_key(&wid));
