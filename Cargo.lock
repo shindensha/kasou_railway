@@ -3283,6 +3283,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rail-timetable"
+version = "0.1.0"
+dependencies = [
+ "rail-core",
+ "rail-track",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rail-track"
 version = "0.1.0"
 dependencies = [

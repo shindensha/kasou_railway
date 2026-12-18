@@ -53,7 +53,7 @@ fn loco(name: &str) -> TypeDto {
     }
 }
 
-/// 見本の形式（機関車3・貨車4）。
+/// 見本の形式（機関車3・貨車7）。
 pub fn presets() -> Vec<TypeDto> {
     vec![
         TypeDto {
@@ -141,6 +141,29 @@ pub fn presets() -> Vec<TypeDto> {
             max_payload_t: 35.0,
             ..base("チキA形 長物車", "wagon")
         },
+        TypeDto {
+            max_speed_kmh: 85.0,
+            car_length_m: 12.0,
+            empty_mass_t: 13.0,
+            max_payload_t: 30.0,
+            ..base("ワムA形 有蓋車", "wagon")
+        },
+        TypeDto {
+            max_speed_kmh: 85.0,
+            car_length_m: 13.0,
+            empty_mass_t: 15.0,
+            max_payload_t: 35.0,
+            ..base("トキA形 無蓋車", "wagon")
+        },
+        TypeDto {
+            max_speed_kmh: 65.0,
+            car_length_m: 24.0,
+            empty_mass_t: 60.0,
+            max_payload_t: 120.0,
+            // 12軸：(60 + 120) ÷ 12 ＝ 15 t（8軸の 22.5 t では本線の許容軸重を超える）
+            axles: 12,
+            ..base("シキA形 大物車", "wagon")
+        },
     ]
 }
 
@@ -149,11 +172,19 @@ pub fn add_samples(d: &mut crate::stock::StockData) -> crate::api::ApiResult<(St
     use crate::stock::{add_units, save_consist, save_type, AddUnitsInput, ConsistInput};
     let mut ids = Vec::new();
     for t in presets() {
+        let (wagon, name) = (t.category == "wagon", t.name.clone());
         let id = match d.types.iter().find(|(_, x)| x.name == t.name) {
             Some((id, _)) => *id,
             None => save_type(d, None, t)?.1,
         };
         ids.push(id);
+        // 貨車は区分の既定値を設定する（FT-301）
+        if wagon && !d.wagon_specs.contains_key(&id) {
+            if let Some(c) = crate::wagons::infer_category(&name) {
+                d.wagon_specs
+                    .insert(id, freight_world::wagon::WagonSpec::default_for(c));
+            }
+        }
     }
     let loco = add_units(
         d,

@@ -16,6 +16,7 @@
 use crate::api::{ApiError, ApiResult};
 use crate::netmodel::{diff_tables, Rows, TableList};
 use crate::network::{dead_from_str, elec_from_str, gauges_from_str};
+use freight_world::wagon::{WagonSpec, WagonState, WagonStatus};
 use rail_core::ErrorCode;
 use rail_runcalc::dynamics::TrainSummary;
 use rail_runcalc::{
@@ -32,7 +33,7 @@ pub(crate) fn err(n: u16, msg: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::new("VEH", n), msg)
 }
 
-fn db(e: rusqlite::Error) -> ApiError {
+fn db(e: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::new("DB", 21), "車両のデータを読み込めません").with_detail(e.to_string())
 }
 
@@ -223,21 +224,39 @@ pub struct StockData {
     pub types: BTreeMap<TypeId, TypeDto>,
     pub units: BTreeMap<InstanceId, UnitInstance>,
     pub consists: BTreeMap<i64, NamedConsist>,
+    /// 貨車形式の貨物の項目（FT-301、貨物拡張スキーマ v5）
+    pub wagon_specs: BTreeMap<TypeId, WagonSpec>,
+    /// 貨車個体の状態（行がなければ空車・置き場所なし）
+    pub wagons: BTreeMap<InstanceId, WagonState>,
 }
 
-const STOCK_TABLES: [(&str, &[&str]); 6] = [
+const STOCK_TABLES: [(&str, &[&str]); 8] = [
     ("vehicle_type", &["id"]),
     ("perf_curve", &["vehicle_type_id", "seq"]),
     ("tonnage_rating", &["vehicle_type_id", "seq"]),
     ("unit_instance", &["id"]),
     ("consist", &["id"]),
     ("consist_slot", &["consist_id", "position"]),
+    ("f_wagon_type", &["vehicle_type_id"]),
+    ("f_wagon", &["unit_id"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
     match v {
         Json::Object(m) => m,
         _ => Map::new(),
+    }
+}
+
+/// `f_wagon.status` の値（検索用。正は `state_json`）
+pub(crate) fn status_code(s: WagonStatus) -> &'static str {
+    match s {
+        WagonStatus::Empty => "empty",
+        WagonStatus::Loading => "loading",
+        WagonStatus::Loaded => "loaded",
+        WagonStatus::Unloading => "unloading",
+        WagonStatus::Maintenance => "maintenance",
+        WagonStatus::Reserved { .. } => "reserved",
     }
 }
 
@@ -336,6 +355,24 @@ impl StockData {
                     })),
                 );
             }
+        }
+        for (&id, w) in &self.wagon_specs {
+            out.insert(
+                ("f_wagon_type", vec![id]),
+                obj(json!({
+                    "vehicle_type_id": id, "category": w.category.code(),
+                    "spec_json": serde_json::to_string(w).unwrap_or_default(),
+                })),
+            );
+        }
+        for (&id, w) in &self.wagons {
+            out.insert(
+                ("f_wagon", vec![id]),
+                obj(json!({
+                    "unit_id": id, "status": status_code(w.status),
+                    "state_json": serde_json::to_string(w).unwrap_or_default(),
+                })),
+            );
         }
         out
     }
@@ -495,6 +532,33 @@ pub fn load(conn: &Connection) -> ApiResult<StockData> {
                     reversed: rev != 0,
                     load_t,
                 });
+            }
+        }
+    }
+    {
+        // 貨車（FT-301）。形式・個体がなくなった行は読まない（次の編集で消える）
+        let mut st = conn
+            .prepare("SELECT vehicle_type_id, spec_json FROM f_wagon_type ORDER BY vehicle_type_id")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db)?;
+        for x in rows {
+            let (id, j) = x.map_err(db)?;
+            if d.types.contains_key(&id) {
+                d.wagon_specs.insert(id, serde_json::from_str(&j).map_err(db)?);
+            }
+        }
+        let mut st = conn
+            .prepare("SELECT unit_id, state_json FROM f_wagon ORDER BY unit_id")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db)?;
+        for x in rows {
+            let (id, j) = x.map_err(db)?;
+            if d.units.contains_key(&id) {
+                d.wagons.insert(id, serde_json::from_str(&j).map_err(db)?);
             }
         }
     }
@@ -702,7 +766,13 @@ pub fn save_type(d: &mut StockData, id: Option<TypeId>, t: TypeDto) -> ApiResult
                 .get_mut(&id)
                 .ok_or_else(|| err(303, format!("形式 {id} がありません")))?;
             let label = format!("車両形式「{}」の変更", t.name);
+            let wagon = t.category == "wagon";
             *slot = t;
+            if !wagon {
+                d.wagon_specs.remove(&id);
+                d.wagons
+                    .retain(|uid, _| d.units.get(uid).is_none_or(|u| u.type_id != id));
+            }
             Ok((label, id))
         }
     }
@@ -725,6 +795,7 @@ pub fn delete_type(d: &mut StockData, id: TypeId) -> ApiResult<(String, ())> {
     }
     let label = format!("車両形式「{}」の削除", t.name);
     d.types.remove(&id);
+    d.wagon_specs.remove(&id);
     Ok((label, ()))
 }
 
@@ -802,6 +873,7 @@ pub fn delete_units(d: &mut StockData, ids: Vec<InstanceId>) -> ApiResult<(Strin
     }
     for id in &ids {
         d.units.remove(id);
+        d.wagons.remove(id);
     }
     Ok((format!("個体 {} 個の削除", ids.len()), ()))
 }

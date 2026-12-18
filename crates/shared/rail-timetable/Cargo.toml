@@ -1,0 +1,20 @@
+[package]
+name = "rail-timetable"
+description = "共有コア：列車の経路探索・時刻・資源の占有時間（ブロッキングタイム）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rail-track.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+rail-core.workspace = true
+
+[lints]
+workspace = true
