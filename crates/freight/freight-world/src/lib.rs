@@ -9,6 +9,7 @@
 //! - [`geom`]：工場の形の面積・重心・自己交差（FT-206）
 //! - [`port`]：港のふ頭の既定値と船の入出港（FT-212・FT-213）
 //! - [`site`]：拠点の規模と日ごとの見通し（FT-206・FT-209・FT-211）
+//! - [`wagon`]：貨車形式の貨物の項目と貨車個体の状態（FT-301）
 //!
 //! trace: FT-006
 
@@ -19,6 +20,7 @@ pub mod port;
 pub mod production;
 pub mod site;
 pub mod storage;
+pub mod wagon;
 
 use rail_store::{shared_component, Component, Migration, Profile};
 
@@ -53,6 +55,11 @@ static FREIGHT_MIGRATIONS: &[Migration] = &[
         version: 4,
         name: "port",
         sql: include_str!("../migrations/V4__port.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "wagon",
+        sql: include_str!("../migrations/V5__wagon.sql"),
     },
 ];
 

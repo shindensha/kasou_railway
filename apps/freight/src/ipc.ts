@@ -621,6 +621,12 @@ export const api = {
   stockConsistCouple: (id: number, other: number, atFront: boolean) =>
     call<void>(inv, "stock_consist_couple", { id, other, atFront }),
   stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
+  // 貨車（M5、FT-301）
+  wagonView: () => call<WagonsView>(inv, "wagon_view"),
+  wagonSpecSave: (input: { type_id: number; spec: WagonSpec | null }) =>
+    call<WagonsView>(inv, "wagon_spec_save", { input }),
+  wagonAct: (input: { ids: number[]; action: WagonAction }) =>
+    call<WagonsView>(inv, "wagon_act", { input }),
   runCompute: (input: RunInput) => call<RunView>(inv, "run_compute", { input }),
   siteList: () => call<SitesView>(inv, "site_list"),
   siteEdit: (edit: SiteEdit) => call<SitesView>(inv, "site_edit", { edit }),
@@ -779,6 +785,86 @@ export interface StockView {
   types: TypeView[];
   units: UnitView[];
   consists: ConsistView[];
+}
+
+// ---- 貨車（FT-301） ----
+
+export type WagonCategory = "tank" | "hopper" | "open" | "covered" | "flat" | "heavy" | "container";
+
+export interface WagonSpec {
+  category: WagonCategory;
+  products: string[];
+  volume_m3: number | null;
+  deck_m: number | null;
+  container_kinds: string[];
+  hazmat_ok: boolean;
+  kickable: boolean;
+  conv_empty: number;
+  conv_loaded: number;
+}
+
+export type WagonStatus =
+  | { kind: "empty" }
+  | { kind: "loading" }
+  | { kind: "loaded" }
+  | { kind: "unloading" }
+  | { kind: "maintenance" }
+  | { kind: "reserved"; lot: number };
+
+export type WagonLocation =
+  | { kind: "unplaced" }
+  | { kind: "in_consist"; consist: number; position: number }
+  | { kind: "on_track"; segment: number; offset_m: number }
+  | { kind: "at_station"; station: number }
+  | { kind: "at_site"; site: number };
+
+export type WagonAction =
+  | { kind: "start_loading"; product: string; tonnes: number }
+  | { kind: "finish_loading" }
+  | { kind: "start_unloading" }
+  | { kind: "finish_unloading" }
+  | { kind: "maintenance"; on: boolean }
+  | { kind: "reserve"; lot: number }
+  | { kind: "release" }
+  | { kind: "place"; location: WagonLocation }
+  | { kind: "set_home"; station: number | null };
+
+export interface WagonTypeView {
+  id: number;
+  name: string;
+  spec: WagonSpec | null;
+  suggested: WagonSpec | null;
+  symbol: string | null;
+  units: number;
+  length_m: number;
+  empty_mass_t: number;
+  max_payload_t: number;
+  max_speed_kmh: number;
+  carries: [string, string][];
+}
+
+export interface WagonView {
+  id: number;
+  code: string;
+  type_id: number;
+  type_name: string;
+  symbol: string | null;
+  status: WagonStatus;
+  status_label: string;
+  location: WagonLocation;
+  location_label: string;
+  load: { product: string; tonnes: number } | null;
+  product_name: string | null;
+  home: number | null;
+  odometer_km: number;
+  conversion: number | null;
+}
+
+export interface WagonsView {
+  categories: { code: WagonCategory; symbol: string; label: string }[];
+  types: WagonTypeView[];
+  wagons: WagonView[];
+  products: [string, string][];
 }
 
 export interface AddUnitsInput {

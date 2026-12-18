@@ -46,6 +46,7 @@ pub mod stock;
 pub mod stock_presets;
 pub mod template;
 pub mod underlay;
+pub mod wagons;
 pub mod writer;
 
 pub use api::{ApiError, ApiResult};

@@ -1,27 +1,39 @@
 // 車両モード（M3）：中央に編成・個体・形式、右に走行計算、下ドックに運転曲線。
 // 変更はどれも1つの「元に戻す」操作になる（サービス側で行の差分として記録）。
-// trace: T-301, T-304, T-307, FT-002, FT-005
+// 「貨車」タブで貨車形式の区分と貨車個体の状態を扱う（FT-301）。
+// trace: T-301, T-304, T-307, FT-002, FT-005, FT-301
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
-import { api, type NetView, type RunInput, type RunView, type StockView } from "../ipc";
+import {
+  api,
+  type NetView,
+  type RunInput,
+  type RunView,
+  type StockView,
+  type WagonsView,
+} from "../ipc";
 import { loadRunOptions } from "../station/runOptions";
 import { ConsistEditor } from "./ConsistEditor";
 import { MAX_COMPARE, RunChart } from "./RunChart";
 import { RunPanel, type PlatformOption, type StationTrackOption } from "./RunPanel";
 import { TypeEditor } from "./TypeEditor";
 import { UnitsPanel } from "./UnitsPanel";
+import { WagonsPanel } from "./WagonsPanel";
 
-type Tab = "consist" | "unit" | "type";
+type Tab = "consist" | "unit" | "wagon" | "type";
 const TABS: [Tab, string][] = [
   ["consist", "編成"],
   ["unit", "個体"],
+  ["wagon", "貨車"],
   ["type", "形式"],
 ];
 
 const EMPTY: StockView = { types: [], units: [], consists: [] };
+const EMPTY_WAGONS: WagonsView = { categories: [], types: [], wagons: [], products: [] };
 
 export function useStockWorkspace(active: boolean, hasProject: boolean) {
   const [view, setView] = useState<StockView>(EMPTY);
+  const [wagons, setWagons] = useState<WagonsView>(EMPTY_WAGONS);
   const [lines, setLines] = useState<NetView["lines"]>([]);
   const [stTracks, setStTracks] = useState<StationTrackOption[]>([]);
   const [stPlatforms, setStPlatforms] = useState<PlatformOption[]>([]);
@@ -37,6 +49,7 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
   useEffect(() => {
     if (!hasProject) {
       setView(EMPTY);
+      setWagons(EMPTY_WAGONS);
       setLines([]);
       setStTracks([]);
       setStPlatforms([]);
@@ -47,10 +60,11 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     }
     if (!active) return;
     let alive = true;
-    Promise.all([api.stockView(), api.networkView(), loadRunOptions()]).then(
-      ([v, n, o]) => {
+    Promise.all([api.stockView(), api.networkView(), loadRunOptions(), api.wagonView()]).then(
+      ([v, n, o, w]) => {
         if (!alive) return;
         setView(v);
+        setWagons(w);
         setLines(n.lines);
         setStTracks(o.tracks);
         setStPlatforms(o.platforms);
@@ -159,6 +173,18 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
             ) : null}
           </>
         )
+      ) : tab === "wagon" ? (
+        <WagonsPanel
+          view={wagons}
+          busy={busy}
+          onSaveSpec={(typeId, spec) =>
+            fire(
+              () => api.wagonSpecSave({ type_id: typeId, spec }),
+              spec ? "貨車の設定を保存しました" : "貨車の設定を外しました",
+            )
+          }
+          onAct={(ids, action) => fire(() => api.wagonAct({ ids, action }))}
+        />
       ) : tab === "unit" ? (
         <UnitsPanel
           units={view.units}

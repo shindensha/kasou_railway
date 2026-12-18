@@ -11,6 +11,7 @@ members = [
   "crates/shared/rail-runcalc",
   "crates/shared/rail-station",
   "crates/shared/rail-interlock",
+  "crates/shared/rail-timetable",
   "crates/shared/rail-app-support",
   "crates/freight/freight-world",
   "crates/freight/app-service-freight",
@@ -28,6 +29,7 @@ publish = false
 [workspace.dependencies]
 rail-core = { path = "crates/shared/rail-core" }
 rail-store = { path = "crates/shared/rail-store" }
+rail-timetable = { path = "crates/shared/rail-timetable" }
 rail-net = { path = "crates/shared/rail-net" }
 rail-opt = { path = "crates/shared/rail-opt" }
 rail-geo = { path = "crates/shared/rail-geo" }

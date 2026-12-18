@@ -512,6 +512,30 @@ pub async fn stock_type_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()
     on_writer(&st, move |w| stk::edit(w, move |d| stk::delete_type(d, id))).await
 }
 
+/// 貨車形式・貨車個体の一覧（FT-301）。
+#[tauri::command]
+pub async fn wagon_view(st: State<'_, AppState>) -> ApiResult<app_service_freight::wagons::WagonsView> {
+    on_writer(&st, app_service_freight::wagons::view).await
+}
+
+/// 貨車形式の貨物の項目の設定・解除（FT-301、元に戻せる）。
+#[tauri::command]
+pub async fn wagon_spec_save(
+    st: State<'_, AppState>,
+    input: app_service_freight::wagons::SpecInput,
+) -> ApiResult<app_service_freight::wagons::WagonsView> {
+    on_writer(&st, move |w| app_service_freight::wagons::run_save_spec(w, input)).await
+}
+
+/// 貨車個体への操作（積込・取卸・検修・置き場所など、FT-301、元に戻せる）。
+#[tauri::command]
+pub async fn wagon_act(
+    st: State<'_, AppState>,
+    input: app_service_freight::wagons::ActInput,
+) -> ApiResult<app_service_freight::wagons::WagonsView> {
+    on_writer(&st, move |w| app_service_freight::wagons::run_act(w, input)).await
+}
+
 /// 見本の形式・個体・編成を追加する。
 #[tauri::command]
 pub async fn stock_add_samples(st: State<'_, AppState>) -> ApiResult<()> {

@@ -266,6 +266,32 @@ try {
   const pushS = await totalOf();
   check(pushed && pushS > normalS, `推進運転は所要時分が延びる（${normalS} s → ${pushS} s）`);
 
+  // 貨車（FT-301）：見本の貨車形式は区分が設定され、編成に入った貨車個体の状態を変えられる
+  const wagonTab = await browser.$('button[role="tab"]=貨車');
+  await wagonTab.scrollIntoView();
+  await wagonTab.click();
+  const wagonTypes = await browser.$('table[aria-label="貨車形式の一覧"]');
+  const wagonTypesShown = await wagonTypes.waitForExist({ timeout: 15000 }).then(() => true, () => false);
+  const wagonTypesText = wagonTypesShown ? await wagonTypes.getText() : "";
+  check(
+    ["コキ", "タキ", "ホキ", "チキ", "ワム", "トキ", "シキ"].every((x) => wagonTypesText.includes(x)),
+    "見本の貨車形式に区分（コキ・タキ・ホキ・チキ・ワム・トキ・シキ）が設定されている",
+  );
+  const wagonList = await browser.$('table[aria-label="貨車個体の一覧"]');
+  check((await wagonList.getText()).includes("両目"), "貨車個体が編成の中の位置で追跡される");
+  const pick = await browser.$('input[aria-label="コキA 1 を選ぶ"]');
+  await browser.execute((el) => el.click(), pick);
+  await browser.execute((el) => el.click(), await browser.$("button=検修に入れる"));
+  const inMaint = await browser
+    .waitUntil(async () => (await (await browser.$('table[aria-label="貨車個体の一覧"]')).getText()).includes("検修"), {
+      timeout: 10000,
+    })
+    .then(() => true, () => false);
+  check(inMaint, "選んだ貨車を検修に入れると状態が「検修」になる");
+  await browser.saveScreenshot(resolve(shots, "13b-wagons.png"));
+  await browser.execute((el) => el.click(), await browser.$("button=検修から出す"));
+  await sleep(800);
+
   // 工場配置エディタ（FT-206・FT-211）：形を描いてセメント工場を置く → 能力＝面積×係数 → 詳細 → 種類・名前を直す → 消す
   await browser.execute(() => {
     window.location.hash = "#/ws/industry";
