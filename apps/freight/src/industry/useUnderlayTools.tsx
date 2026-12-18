@@ -25,6 +25,13 @@ type Mode =
 
 const STRENGTH = ["", "弱い", "強い", "タグ"];
 
+function parseFinite(v: string): number | null {
+  const trimmed = v.replace(/,/g, "").trim();
+  if (trimmed === "") return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function underlayGeoJson(
   items: readonly UnderlayItem[],
   selected: number | null,
@@ -131,6 +138,7 @@ export function useUnderlayTools({
     }, 250);
     return () => {
       alive = false;
+      if (timer.current) clearTimeout(timer.current);
     };
   }, [active, hasProject, range, rev]);
   useEffect(() => {
@@ -178,22 +186,27 @@ export function useUnderlayTools({
   };
 
   const cut = async () => {
-    if (!sel || mode?.kind !== "knife") return;
+    if (!sel || mode?.kind !== "knife" || busy) return;
     const target = mode.target < 0 ? sel.polygon : parts?.[mode.target]?.polygon;
     if (!target) return;
+    setBusy(true);
     try {
       const [a, b] = await api.underlaySplit(sel.id, target, mode.pts);
-      const r = recipe;
+      const r = mode.target < 0 ? recipe : (parts?.[mode.target]?.recipe ?? recipe);
       const rest = (parts ?? []).filter((_, i) => i !== mode.target);
       setParts([...(mode.target < 0 ? [] : rest), { ...a, recipe: r }, { ...b, recipe: r }]);
       setMode(null);
     } catch (x) {
       toast.error(formatApiError(x as ApiError));
+    } finally {
+      setBusy(false);
     }
   };
 
   const ck = recipes.find((r) => r.id === recipe)?.capacity_t_m2_day ?? 0;
-  const f = Number(factor) > 0 ? Number(factor) : 1;
+  const fNum = parseFinite(factor);
+  const fPreview = fNum !== null && fNum > 0 ? fNum : null;
+  const factorToSend = fNum ?? 0;
   const areaNow = trimmed
     ? sel
       ? sel.area_m2 * (polygonArea(trimmed) / polygonArea(sel.polygon))
@@ -209,6 +222,7 @@ export function useUnderlayTools({
     : mode?.kind === "knife" || mode?.kind === "range"
       ? {
           underlay: geo,
+          onViewChange: setRange,
           ipMarkers: mode.pts.map(([lon, lat]) => ({ lon, lat, locked: false })),
           onIpDrag: (i, lon, lat) =>
             setMode((m) =>
@@ -225,6 +239,7 @@ export function useUnderlayTools({
       : mode?.kind === "trim"
         ? {
             underlay: geo,
+            onViewChange: setRange,
             ipMarkers: mode.pts.map(([lon, lat]) => ({ lon, lat, locked: false })),
             onIpDrag: (i, lon, lat) => {
               const pts = mode.pts.map((p, j) => (j === i ? ([lon, lat] as [number, number]) : p));
@@ -239,6 +254,38 @@ export function useUnderlayTools({
           };
 
   const busyAll = busy || !hasProject;
+  const adoptChildren = async () => {
+    if (!sel || busyAll) return;
+    const missingIds = sel.children.filter((id) => !items.some((u) => u.id === id));
+    let fetched: UnderlayItem[] = [];
+    if (missingIds.length > 0) {
+      setBusy(true);
+      try {
+        fetched = await api.underlayGet(missingIds);
+      } catch (x) {
+        toast.error(formatApiError(x as ApiError));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    const all = [...items, ...fetched];
+    const kids = sel.children
+      .map((id) => all.find((u) => u.id === id))
+      .filter((u): u is UnderlayItem => u !== undefined && u.adopted_site === null);
+    const list = kids
+      .map((u) => ({
+        underlay: u.id,
+        recipe: u.hints[0]?.recipe ?? recipe,
+        capacity_factor: factorToSend,
+      }))
+      .filter((x) => x.recipe);
+    if (list.length === 0) {
+      toast.info("内側の区画はすべて採用済みです");
+      return;
+    }
+    await adopt(list, `内側の区画 ${list.length} か所を採用しました`);
+  };
   const adoptPanel = sel ? (
     <section className="kr-track" aria-label="下絵の採用" data-testid="underlay-adopt">
       <h2>
@@ -257,7 +304,9 @@ export function useUnderlayTools({
         </dd>
         <dt>能力</dt>
         <dd data-testid="underlay-capacity">
-          {ck > 0 ? `${fmtT(areaNow * ck * f)} t/日（面積 × ${ck} × 倍率 ${f}）` : "―"}
+          {ck > 0 && fPreview !== null
+            ? `${fmtT(areaNow * ck * fPreview)} t/日（面積 × ${ck} × 倍率 ${fPreview}）`
+            : "―"}
         </dd>
       </dl>
       {sel.complex ? (
@@ -347,7 +396,11 @@ export function useUnderlayTools({
       <div className="kr-row kr-wrap">
         {mode?.kind === "knife" ? (
           <>
-            <button type="button" disabled={mode.pts.length < 2} onClick={() => void cut()}>
+            <button
+              type="button"
+              disabled={busyAll || mode.pts.length < 2}
+              onClick={() => void cut()}
+            >
               切る
             </button>
             <button type="button" onClick={() => setMode(null)}>
@@ -365,7 +418,7 @@ export function useUnderlayTools({
                     underlay: sel.id,
                     recipe: p.recipe,
                     polygon: p.polygon,
-                    capacity_factor: f,
+                    capacity_factor: factorToSend,
                   })),
                   `${parts.length} か所を採用しました`,
                 )
@@ -384,7 +437,15 @@ export function useUnderlayTools({
               disabled={busyAll || !recipe}
               onClick={() =>
                 void adopt(
-                  [{ underlay: sel.id, recipe, name, polygon: trimmed, capacity_factor: f }],
+                  [
+                    {
+                      underlay: sel.id,
+                      recipe,
+                      name,
+                      polygon: trimmed,
+                      capacity_factor: factorToSend,
+                    },
+                  ],
                   "下絵を採用しました",
                 )
               }
@@ -418,23 +479,7 @@ export function useUnderlayTools({
               </button>
             )}
             {sel.children.length > 0 ? (
-              <button
-                type="button"
-                disabled={busyAll}
-                onClick={() => {
-                  const kids = items.filter(
-                    (u) => sel.children.includes(u.id) && u.adopted_site === null,
-                  );
-                  const list = kids
-                    .map((u) => ({
-                      underlay: u.id,
-                      recipe: u.hints[0]?.recipe ?? recipe,
-                      capacity_factor: f,
-                    }))
-                    .filter((x) => x.recipe);
-                  void adopt(list, `内側の区画 ${list.length} か所を採用しました`);
-                }}
-              >
+              <button type="button" disabled={busyAll} onClick={() => void adoptChildren()}>
                 内側の区画を個別に採用（{sel.children.length}）
               </button>
             ) : null}
@@ -460,16 +505,20 @@ export function useUnderlayTools({
           <div className="kr-row">
             <button
               type="button"
-              disabled={mode.pts.length < 3}
-              onClick={() =>
-                void api.underlayBulk(mode.pts).then(
-                  (c) => {
-                    setBulk(c);
-                    setMode(null);
-                  },
-                  (e: ApiError) => toast.error(formatApiError(e)),
-                )
-              }
+              disabled={busyAll || mode.pts.length < 3}
+              onClick={() => {
+                setBusy(true);
+                void api
+                  .underlayBulk(mode.pts)
+                  .then(
+                    (c) => {
+                      setBulk(c);
+                      setMode(null);
+                    },
+                    (e: ApiError) => toast.error(formatApiError(e)),
+                  )
+                  .finally(() => setBusy(false));
+              }}
             >
               候補を一覧にする
             </button>

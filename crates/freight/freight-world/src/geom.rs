@@ -180,6 +180,8 @@ pub enum SplitError {
     ShortKnife,
     /// 境界を横切る回数が2回でない（回数）
     Crossings(usize),
+    /// 外から外へ2つの区画に分かれていない（内から外へ出た・自己交差・面積が 0 など）
+    InvalidCut,
 }
 
 impl SplitError {
@@ -190,6 +192,7 @@ impl SplitError {
             Self::Crossings(n) => {
                 format!("切る線は形の外から外へ、境界をちょうど2回横切るように引いてください（今は {n} 回）")
             }
+            Self::InvalidCut => "切る線は形の外から外へ、2つの区画に分かれるように引いてください".into(),
         }
     }
 }
@@ -271,7 +274,20 @@ pub fn split(poly: &[LonLat], knife: &[LonLat]) -> Result<[Vec<LonLat>; 2], Spli
     b.push(h1.2);
     b.extend(inner.iter());
     let back = |r: Vec<[f64; 2]>| r.into_iter().map(|q| from_plane(o, q)).collect::<Vec<_>>();
-    Ok([back(a), back(b)])
+    let (pa, pb) = (back(a), back(b));
+    let total = area_m2_about(poly, o);
+    let (aa, ab) = (area_m2_about(&pa, o), area_m2_about(&pb, o));
+    if pa.len() < 3
+        || pb.len() < 3
+        || self_intersects(&pa)
+        || self_intersects(&pb)
+        || aa <= 1.0
+        || ab <= 1.0
+        || (aa + ab - total).abs() > total * 1e-4
+    {
+        return Err(SplitError::InvalidCut);
+    }
+    Ok([pa, pb])
 }
 
 #[cfg(test)]
@@ -389,5 +405,13 @@ mod tests {
         assert_eq!(split(&r, &zig), Err(SplitError::Crossings(4)));
         assert!(split(&r, &miss[..1]).is_err());
         assert!(SplitError::Crossings(4).message_ja().contains("4 回"));
+        // 形の内部から外へ出て戻る U 字線は2回横切るが分割にならないので拒否
+        let u_turn = [
+            from_plane(c, [-50.0, 0.0]),
+            from_plane(c, [-50.0, 300.0]),
+            from_plane(c, [50.0, 300.0]),
+            from_plane(c, [50.0, 0.0]),
+        ];
+        assert_eq!(split(&r, &u_turn), Err(SplitError::InvalidCut));
     }
 }

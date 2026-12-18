@@ -286,6 +286,31 @@ pub fn source_ref(ul_path: &Path, id: i64) -> ApiResult<String> {
     .map_err(|_| err(508, format!("下絵 {id} がありません")))
 }
 
+/// 複数の下絵の参照を1回の接続でまとめて読む。
+pub fn source_refs(ul_path: &Path, ids: &[i64]) -> ApiResult<BTreeMap<i64, String>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let ul = open_underlay(ul_path)?;
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let sql = format!("SELECT id, source_ref FROM underlay WHERE id IN ({list})");
+    let mut st = ul.prepare(&sql).map_err(db)?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(db)?;
+    let mut out = BTreeMap::new();
+    for x in rows {
+        let (id, sref) = x.map_err(db)?;
+        out.insert(id, sref);
+    }
+    for id in ids {
+        if !out.contains_key(id) {
+            return Err(err(508, format!("下絵 {id} がありません")));
+        }
+    }
+    Ok(out)
+}
+
 /// 範囲を指定した一括採用の候補（FT-208）：範囲の多角形の中に重心がある下絵（未採用）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BulkCandidate {
@@ -380,6 +405,23 @@ pub fn split(item: &UnderlayItem, polygon: &[LonLat], knife: &[LonLat]) -> ApiRe
     Ok([part(a), part(b)])
 }
 
+/// 多角形の内側にある代表点（凹多角形で重心が外に出る場合は耳の三角形の重心を使う）。
+fn sample_inside(poly: &[LonLat]) -> LonLat {
+    let c = geom::centroid(poly);
+    if geom::contains(poly, c) {
+        return c;
+    }
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b, d) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
+        let g = [(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0];
+        if geom::contains(poly, g) {
+            return g;
+        }
+    }
+    c
+}
+
 /// 採用する形の面積（下絵の外周のままなら下絵の面積。切る・縮めた形は下絵の面積の比で）。
 /// 形が下絵より大きい・下絵の外にあるときは誤り（トリミングは縮めるだけ）。
 pub fn adopted_area(item: &UnderlayItem, polygon: Option<&[LonLat]>) -> ApiResult<f64> {
@@ -387,6 +429,9 @@ pub fn adopted_area(item: &UnderlayItem, polygon: Option<&[LonLat]>) -> ApiResul
     let o = geom::origin(&item.polygon);
     let base = geom::area_m2_about(&item.polygon, o);
     let a = geom::area_m2_about(p, o);
+    if a <= 0.0 {
+        return Err(err(509, "採用する形の面積が 0 です").with_entity_ids(vec!["polygon".into()]));
+    }
     if base <= 0.0 || a > base * 1.001 {
         return Err(err(
             509,
@@ -394,7 +439,7 @@ pub fn adopted_area(item: &UnderlayItem, polygon: Option<&[LonLat]>) -> ApiResul
         )
         .with_entity_ids(vec!["polygon".into()]));
     }
-    if !geom::contains(&item.polygon, geom::centroid(p)) {
+    if !geom::contains(&item.polygon, sample_inside(p)) {
         return Err(err(509, "採用する形が下絵の外にあります").with_entity_ids(vec!["polygon".into()]));
     }
     Ok(a * item.area_m2 / base)
@@ -427,6 +472,17 @@ pub fn run_split(
             .first()
             .ok_or_else(|| err(508, format!("下絵 {id} がありません")))?;
         split(item, &polygon, &knife)
+    })?
+}
+
+pub fn run_get(
+    w: &crate::Writer,
+    ul: Option<std::path::PathBuf>,
+    ids: Vec<i64>,
+) -> ApiResult<Vec<UnderlayItem>> {
+    w.call(move |st| {
+        let s = st.store.as_ref().ok_or_else(crate::writer::no_project)?;
+        get(s.conn(), ul.as_deref(), &ids)
     })?
 }
 
@@ -566,5 +622,27 @@ pub(crate) mod tests {
             get(s.conn(), Some(&sample()), &[9999]).unwrap_err().code,
             "E-IND-508"
         );
+        // 退化多角形（面積 0）は拒否、細い L 字（重心が外に出る凹多角形）の縮めた形は通る
+        let flat = vec![c, geom::from_plane(c, [10.0, 0.0]), geom::from_plane(c, [20.0, 0.0])];
+        assert_eq!(adopted_area(mill, Some(&flat)).unwrap_err().code, "E-IND-509");
+        let l_pts = |s: f64| -> Vec<LonLat> {
+            [
+                [0.0, 0.0],
+                [200.0 * s, 0.0],
+                [200.0 * s, 40.0 * s],
+                [40.0 * s, 40.0 * s],
+                [40.0 * s, 200.0 * s],
+                [0.0, 200.0 * s],
+            ]
+            .into_iter()
+            .map(|q| geom::from_plane(c, q))
+            .collect()
+        };
+        let mut l_item = mill.clone();
+        l_item.polygon = l_pts(1.0);
+        l_item.area_m2 = geom::area_m2(&l_item.polygon);
+        let l_small = l_pts(0.8);
+        assert!(!geom::contains(&l_item.polygon, geom::centroid(&l_small)));
+        assert!(adopted_area(&l_item, Some(&l_small)).unwrap() > 0.0);
     }
 }

@@ -641,6 +641,16 @@ pub async fn underlay_split(
     .await
 }
 
+/// 下絵の id を指定して読む（入れ子の子を採用するときなど、FT-207）。
+#[tauri::command]
+pub async fn underlay_get(
+    st: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> ApiResult<Vec<app_service_freight::underlay::UnderlayItem>> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::underlay::run_get(w, ul, ids)).await
+}
+
 /// 範囲を指定した一括採用の候補（FT-208）。
 #[tauri::command]
 pub async fn underlay_bulk(

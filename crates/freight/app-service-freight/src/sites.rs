@@ -579,17 +579,18 @@ pub fn edit(w: &crate::Writer, underlay: Option<std::path::PathBuf>, e: SiteEdit
                     .ok_or_else(|| err(505, "同梱の下絵データがありません"))?;
                 let ids: Vec<i64> = items.iter().map(|i| i.underlay).collect();
                 let found = crate::underlay::get(s.conn(), Some(path), &ids)?;
+                let refs = crate::underlay::source_refs(path, &ids)?;
                 let mut triples = Vec::new();
                 for i in items {
                     let it = found
                         .iter()
                         .find(|x| x.id == i.underlay)
                         .ok_or_else(|| err(508, format!("下絵 {} がありません", i.underlay)))?;
-                    triples.push((
-                        i.clone(),
-                        it.clone(),
-                        crate::underlay::source_ref(path, i.underlay)?,
-                    ));
+                    let sref = refs
+                        .get(&i.underlay)
+                        .ok_or_else(|| err(508, format!("下絵 {} がありません", i.underlay)))?
+                        .clone();
+                    triples.push((i.clone(), it.clone(), sref));
                 }
                 apply_adopt(&c, &old, &triples)?
             }

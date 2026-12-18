@@ -3,7 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecipeChoice, UnderlayItem } from "../ipc";
 
-const calls: { edit: unknown[]; bulk: unknown[] } = { edit: [], bulk: [] };
+const calls: { edit: unknown[]; bulk: unknown[]; get: number[][] } = {
+  edit: [],
+  bulk: [],
+  get: [],
+};
+let queryItems: UnderlayItem[] = [];
 const sq = (x: number, y: number, d: number): [number, number][] => [
   [x, y],
   [x + d, y],
@@ -58,7 +63,11 @@ vi.mock("../ipc", async (orig) => {
     ...m,
     api: {
       ...m.api,
-      underlayQuery: vi.fn(async () => ({ items, truncated: false, missing: false })),
+      underlayQuery: vi.fn(async () => ({ items: queryItems, truncated: false, missing: false })),
+      underlayGet: vi.fn(async (ids: number[]) => {
+        calls.get.push(ids);
+        return items.filter((u) => ids.includes(u.id));
+      }),
       underlaySplit: vi.fn(async (_id: number, p: [number, number][]) => [
         { polygon: p.slice(0, 3), area_m2: 400_000 },
         { polygon: p.slice(1), area_m2: 200_000 },
@@ -147,6 +156,8 @@ async function loaded() {
 beforeEach(() => {
   calls.edit = [];
   calls.bulk = [];
+  calls.get = [];
+  queryItems = items;
 });
 afterEach(cleanup);
 
@@ -234,6 +245,64 @@ describe("下絵", () => {
         { underlay: 2, recipe: "steel_mill", capacity_factor: 1 },
         { underlay: 3, recipe: "warehouse", capacity_factor: 1 },
       ],
+    });
+  });
+
+  it("倍率の不正値を黙って 1 にせず、さらに切るで区画の種類を引き継ぐ", async () => {
+    await loaded();
+    act(() => tools!.map.onUnderlayClick!(1));
+    fireEvent.change(screen.getByLabelText("採用する倍率"), { target: { value: "0" } });
+    expect(screen.getByTestId("underlay-capacity").textContent).toBe("―");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "採用" })));
+    expect(calls.edit[0]).toEqual({
+      op: "adopt",
+      items: [{ underlay: 1, recipe: "steel_mill", name: "", polygon: null, capacity_factor: 0 }],
+    });
+    // さらに切る：区画2を電炉に変えてから切ると、新しい2区画も電炉を引き継ぐ
+    act(() => tools!.map.onUnderlayClick!(1));
+    fireEvent.click(screen.getByRole("button", { name: "分割して採用" }));
+    act(() => {
+      tools!.map.onMapClick!(139.805, 35.49, null);
+    });
+    act(() => {
+      tools!.map.onMapClick!(139.805, 35.52, null);
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "切る" })));
+    fireEvent.change(screen.getByLabelText("区画2の種類"), {
+      target: { value: "electric_furnace" },
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "さらに切る" })[1]!);
+    act(() => {
+      tools!.map.onMapClick!(139.79, 35.505, null);
+    });
+    act(() => {
+      tools!.map.onMapClick!(139.82, 35.505, null);
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "切る" })));
+    expect((screen.getByLabelText("区画2の種類") as HTMLSelectElement).value).toBe(
+      "electric_furnace",
+    );
+    expect((screen.getByLabelText("区画3の種類") as HTMLSelectElement).value).toBe(
+      "electric_furnace",
+    );
+  });
+
+  it("引いた表示で子が見えていなくても内側の区画を補完取得して採用できる", async () => {
+    queryItems = [items[0]!];
+    render(<Host />);
+    await act(async () => {
+      tools!.map.onViewChange!({ west: 139, south: 35, east: 140, north: 36, zoom: 12 });
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    await waitFor(() => expect(tools!.map.underlay!.features.length).toBe(1));
+    act(() => tools!.map.onUnderlayClick!(1));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "内側の区画を個別に採用（1）" })),
+    );
+    expect(calls.get).toEqual([[2]]);
+    expect(calls.edit[0]).toEqual({
+      op: "adopt",
+      items: [{ underlay: 2, recipe: "electric_furnace", capacity_factor: 1 }],
     });
   });
 });

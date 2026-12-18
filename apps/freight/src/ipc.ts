@@ -632,6 +632,7 @@ export const api = {
     north: number;
     zoom: number;
   }) => call<UnderlayView>(inv, "underlay_query", { query }),
+  underlayGet: (ids: number[]) => call<UnderlayItem[]>(inv, "underlay_get", { ids }),
   underlaySplit: (id: number, polygon: [number, number][], knife: [number, number][]) =>
     call<[SplitPart, SplitPart]>(inv, "underlay_split", { id, polygon, knife }),
   underlayBulk: (area: [number, number][]) => call<BulkCandidate[]>(inv, "underlay_bulk", { area }),

@@ -194,6 +194,7 @@ pub fn run() {
             commands::site_edit,
             commands::site_detail,
             commands::underlay_query,
+            commands::underlay_get,
             commands::underlay_split,
             commands::underlay_bulk,
             commands::port_list,

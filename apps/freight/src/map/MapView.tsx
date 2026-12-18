@@ -607,7 +607,7 @@ export function MapView({
         }
       }
       if (!clickRef.current && ulClickRef.current && m.getLayer("underlay-fill")) {
-        // 入れ子は内側（小さい方）を選べるよう、当たったものの最後（上に描かれた方）
+        // 入れ子は内側（小さい方）を選べるよう、上に描かれた先頭要素を取る
         const u = m
           .queryRenderedFeatures(
             [

@@ -360,26 +360,30 @@ try {
   check(!(await browser.$("button*=港を置く").isExisting()), "港を新しく置く操作はない");
 
   // 下絵の採用（FT-207・FT-208・FT-210）：架空湾港を一覧で選ぶと地図が港へ移る（拡大率 14）。
-  // 架空の製鉄所の敷地（1,000 m × 600 m）は港の 2,900 m 西・100 m 南 → 拡大率 13 で画面の中心から (-373, +13) px
+  // 架空の製鉄所の敷地（1,000 m × 600 m、min_zoom 12）は港の 2,900 m 西・100 m 南 →
+  // 拡大率 12（タイル 512 px で 15.56 m/px）で画面の中心から (-186, +6) px（CI の狭い幅にも余裕で収まる）
   const jsClick = async (el) => browser.execute((e) => e.click(), el);
   await jsClick(await browser.$("button*=架空湾港"));
   await browser.pause(1000);
-  // 拡大率 13（タイル 512 px で 7.78 m/px）に引く
-  await (await browser.$(".maplibregl-ctrl-zoom-out")).click();
+  // 拡大率 14 → 12 に 2 段階引く
+  const zoomOut = await browser.$(".maplibregl-ctrl-zoom-out");
+  await zoomOut.click();
+  await browser.pause(600);
+  await zoomOut.click();
   await browser.pause(2000);
   const canvas2 = await browser.$(".maplibregl-canvas");
-  await canvas2.click({ x: -373, y: 13 });
+  await canvas2.click({ x: -186, y: 6 });
   const adoptPanel = await browser.$('[data-testid="underlay-adopt"]');
   const adoptShown = await adoptPanel.waitForExist({ timeout: 10000 }).then(() => true, () => false);
   const hintsText = adoptShown ? await (await browser.$('[data-testid="underlay-hints"]')).getText() : "";
   const ulArea = adoptShown ? await (await browser.$('[data-testid="underlay-area"]')).getText() : "";
   check(adoptShown && hintsText.includes("製鉄所"), `下絵を押すと採用パネル（${ulArea}、候補 ${hintsText}）`);
   await browser.saveScreenshot(resolve(shots, "16-underlay-adopt.png"));
-  // 分割して採用：敷地の中央を南北に切る
+  // 分割して採用：敷地の中央（x = -186、y = -13..+26）を南北に切る
   await jsClick(await browser.$("button=分割して採用"));
-  await canvas2.click({ x: -373, y: 80 });
+  await canvas2.click({ x: -186, y: 45 });
   await browser.pause(300);
-  await canvas2.click({ x: -373, y: -60 });
+  await canvas2.click({ x: -186, y: -30 });
   await browser.pause(300);
   await jsClick(await browser.$("button=切る"));
   const totalEl = await browser.$('[data-testid="underlay-parts-total"]');
@@ -395,13 +399,13 @@ try {
     .waitUntil(async () => (await siteList2.isExisting()) && (await siteList2.$$("li")).length === 2, { timeout: 10000 })
     .then(() => true, () => false);
   check(two, "切った区画ごとに工場ができる（2 か所）");
-  // 範囲を指定して一括採用：1つ除外してまとめて採用
+  // 範囲を指定して一括採用：工業地帯全体（x = -218..-64、y = -129..+26）を囲み、1つ除外してまとめて採用
   await jsClick(await browser.$("button=範囲を描く"));
   for (const [x, y] of [
-    [-480, -250],
-    [-100, -250],
-    [-100, 250],
-    [-480, 250],
+    [-250, -155],
+    [-40, -155],
+    [-40, 55],
+    [-250, 55],
   ]) {
     await canvas2.click({ x, y });
     await browser.pause(250);
