@@ -261,8 +261,11 @@ export function drawDiagram(
     ctx.stroke();
     if (labels || sel) {
       const [tt, km] = pts[0]!;
+      const ly = L.y(km);
+      const below = ly - 14 < MARGIN.top;
+      ctx.textBaseline = below ? "top" : "bottom";
       ctx.fillStyle = t.color;
-      ctx.fillText(t.number, L.x(tt) + 3, L.y(km) - 2);
+      ctx.fillText(t.number, L.x(tt) + 3, below ? ly + 3 : ly - 2);
     }
   }
   for (const m of view.marks) drawMark(ctx, L, vp, m);
