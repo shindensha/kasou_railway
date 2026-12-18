@@ -255,7 +255,11 @@ pub fn save_spec(
                 let l = d.wagons.get(&u.id)?.load.as_ref()?;
                 let bad = s.category == WagonCategory::Container
                     || c.products.get(&l.product).is_none_or(|p| {
-                        let need = if p.density_t_m3 > 0.0 { l.tonnes / p.density_t_m3 } else { 0.0 };
+                        let need = if p.density_t_m3 > 0.0 {
+                            l.tonnes / p.density_t_m3
+                        } else {
+                            0.0
+                        };
                         s.carries(p).is_err() || s.volume_m3.is_some_and(|v| need > v + 1e-9)
                     });
                 bad.then(|| u.code.clone())
@@ -573,12 +577,18 @@ mod tests {
         let (lbl, ()) = act(&mut d, &c, &[wid, wid], &load("paper", 10.0)).unwrap();
         assert!(lbl.contains("1 両"));
         let koki = WagonSpec::default_for(WagonCategory::Container);
-        assert_eq!(save_spec(&mut d, &c, wam, Some(koki)).unwrap_err().code, "E-VEH-307");
+        assert_eq!(
+            save_spec(&mut d, &c, wam, Some(koki)).unwrap_err().code,
+            "E-VEH-307"
+        );
         let small = WagonSpec {
             volume_m3: Some(1.0),
             ..WagonSpec::default_for(WagonCategory::Covered)
         };
-        assert_eq!(save_spec(&mut d, &c, wam, Some(small)).unwrap_err().code, "E-VEH-307");
+        assert_eq!(
+            save_spec(&mut d, &c, wam, Some(small)).unwrap_err().code,
+            "E-VEH-307"
+        );
         // 形式を貨車以外に変えると f_wagon 行も消える
         let mut dto = d.types[&wam].clone();
         dto.category = "other".into();
