@@ -110,13 +110,13 @@ impl PartialOrd for Item {
 
 fn seg_cost(g: &TrackGraph, s: SegmentId, o: &PathOptions) -> f64 {
     g.segment(s).map_or(f64::INFINITY, |seg| {
-        let v = seg
+        let raw_v = seg
             .attrs
             .max_speed_kmh
             .map(f64::from)
-            .unwrap_or(o.default_speed_kmh)
-            .max(1.0);
-        seg.length_m / (v / 3.6)
+            .unwrap_or(o.default_speed_kmh);
+        let v = if raw_v.is_finite() { raw_v.max(1.0) } else { 1.0 };
+        seg.length_m.max(0.0) / (v / 3.6)
     })
 }
 
@@ -171,13 +171,9 @@ fn leg(g: &TrackGraph, from: Travel, target: &Via, o: &PathOptions) -> Option<(V
             return Some((path, cost));
         }
         for n in step(g, t, o) {
-            let c = cost
-                + seg_cost(g, n.seg, o)
-                + if diverging(g, t, n) {
-                    o.diverging_penalty_s
-                } else {
-                    0.0
-                };
+            let p = o.diverging_penalty_s;
+            let pen = if p.is_finite() { p.max(0.0) } else { 0.0 };
+            let c = cost + seg_cost(g, n.seg, o) + if diverging(g, t, n) { pen } else { 0.0 };
             if dist.get(&n).is_none_or(|d| c < *d) {
                 dist.insert(n, c);
                 prev.insert(n, t);
@@ -262,7 +258,17 @@ pub fn find_path(g: &TrackGraph, vias: &[Via], o: &PathOptions) -> Result<Resolv
                     best = Some(p);
                 }
             }
-            Err(e) => last_err = e,
+            Err(e) => {
+                let keep = match (&last_err, &e) {
+                    (PathError::Unreachable { from: f1, .. }, PathError::Unreachable { from: f2, .. }) => {
+                        f2 > f1
+                    }
+                    _ => true,
+                };
+                if keep {
+                    last_err = e;
+                }
+            }
         }
     }
     best.ok_or(last_err)

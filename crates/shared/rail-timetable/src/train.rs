@@ -117,7 +117,7 @@ impl MarginSpec {
     pub fn planned_run_ms(&self, i: usize, base_ms: TimeMs) -> TimeMs {
         let (r, c) = self.for_section(i);
         // ミリ秒未満は浮動小数点の誤差なので四捨五入してから切り上げる
-        let raw = (base_ms as f64 * (1.0 + r) + c * 1000.0).round() as TimeMs;
+        let raw = ((base_ms as f64 * (1.0 + r) + c * 1000.0).round() as TimeMs).max(0);
         round_up(raw, self.rounding_ms)
     }
 }
@@ -256,6 +256,14 @@ impl Train {
         if n < 2 {
             return Err(TrainError::TooFewStops);
         }
+        let ends_ok = self.stops[0].kind == StopKind::Origin
+            && self.stops[n - 1].kind == StopKind::Terminus
+            && self.stops[1..n - 1]
+                .iter()
+                .all(|s| !matches!(s.kind, StopKind::Origin | StopKind::Terminus));
+        if !ends_ok {
+            return Err(TrainError::BadEnds);
+        }
         if base_ms.len() != n - 1 {
             return Err(TrainError::SectionCount {
                 expected: n - 1,
@@ -285,11 +293,14 @@ impl Train {
                 (true, Some(fixed), Some(_)) => Some(fixed),
                 _ => d,
             };
-            if s.time_pinned && s.kind == StopKind::Terminus && s.arr.is_some_and(|f| arr > f) {
-                return Err(TrainError::Pinned(i));
-            }
+            // 終着駅の着時刻固定も同様に維持する（遅くなるならエラー）
+            let a = match (s.time_pinned && s.kind == StopKind::Terminus, s.arr, a) {
+                (true, Some(fixed), Some(calc)) if calc > fixed => return Err(TrainError::Pinned(i)),
+                (true, Some(fixed), Some(_)) => Some(fixed),
+                _ => a,
+            };
             planned.push((a, d));
-            t = d.unwrap_or(arr);
+            t = d.unwrap_or(a.unwrap_or(arr));
         }
         for (s, (a, d)) in self.stops.iter_mut().zip(planned).skip(1) {
             s.arr = a;
@@ -387,5 +398,16 @@ mod tests {
             Train::new(1, "1", "x", &[1]).validate(),
             Err(TrainError::TooFewStops)
         );
+        // 終着駅の着時刻固定：早着時は固定時刻を維持、遅着時は Pinned エラー
+        let mut term = Train::new(2, "5072", "高速貨物", &[1, 2]);
+        term.stops[0].dep = Some(0);
+        term.stops[1].time_pinned = true;
+        term.stops[1].arr = Some(10 * MINUTE);
+        term.plan_times(&[5 * MINUTE], 60).unwrap();
+        assert_eq!(term.stops[1].arr, Some(10 * MINUTE));
+        term.stops[1].arr = Some(4 * MINUTE);
+        assert_eq!(term.plan_times(&[5 * MINUTE], 60), Err(TrainError::Pinned(1)));
+        // 始発・終着不正は plan_times でも BadEnds
+        assert_eq!(bad.plan_times(&[5 * MINUTE], 30), Err(TrainError::BadEnds));
     }
 }

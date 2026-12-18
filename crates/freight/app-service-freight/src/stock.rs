@@ -770,6 +770,7 @@ pub fn save_type(d: &mut StockData, id: Option<TypeId>, t: TypeDto) -> ApiResult
             *slot = t;
             if !wagon {
                 d.wagon_specs.remove(&id);
+                d.wagons.retain(|uid, _| d.units.get(uid).is_none_or(|u| u.type_id != id));
             }
             Ok((label, id))
         }

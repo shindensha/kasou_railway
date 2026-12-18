@@ -137,7 +137,8 @@ pub fn detect_conflicts_with(occs: &[Occupation], merge_gap_ms: TimeMs) -> Vec<C
         if let Some(last) = out.last_mut() {
             let same_pair = last.first.min(last.second) == c.first.min(c.second)
                 && last.first.max(last.second) == c.first.max(c.second);
-            if last.kind == c.kind && same_pair && c.start <= last.end + merge_gap_ms {
+            let gap = merge_gap_ms.max(0);
+            if last.kind == c.kind && same_pair && c.start <= last.end.saturating_add(gap) {
                 last.end = last.end.max(c.end);
                 last.overlap_ms = last.overlap_ms.max(c.overlap_ms);
                 for r in c.resources {

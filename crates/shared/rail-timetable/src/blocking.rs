@@ -88,7 +88,8 @@ pub struct Motion {
 impl Motion {
     /// 一定速度で `from_m` から `to_m` まで、`t0` に `from_m` を通る。
     pub fn constant(from_m: f64, to_m: f64, t0: TimeMs, v_mps: f64) -> Self {
-        let dt = ((to_m - from_m) / v_mps * 1000.0).round() as TimeMs;
+        let v = if v_mps.is_finite() { v_mps.max(1e-6) } else { 1e-6 };
+        let dt = ((to_m - from_m) / v * 1000.0).round() as TimeMs;
         Self {
             points: vec![(from_m, t0), (to_m, t0 + dt)],
         }
@@ -167,7 +168,7 @@ pub fn blocking_times(
     for u in uses {
         let (Some(head), Some(clear)) = (
             motion.t_head(u.sight_m.min(u.enter_m)),
-            motion.t_head(u.exit_m + u.overlap_m + length_m),
+            motion.t_head(u.exit_m + u.overlap_m.max(0.0) + length_m.max(0.0)),
         ) else {
             continue;
         };

@@ -28,7 +28,19 @@ const STATUS_FILTERS: [string, string][] = [
   ["reserved", "予約"],
 ];
 
-const num = (s: string) => (s.trim() === "" ? null : Number(s));
+const parseOptNum = (s: string): number | null => {
+  const t = s.replace(/,/g, "").trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : -1;
+};
+
+const parseReqNum = (s: string): number => {
+  const t = s.replace(/,/g, "").trim();
+  if (t === "") return 0;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : -1;
+};
 
 function SpecEditor({
   t,
@@ -54,13 +66,13 @@ function SpecEditor({
   const spec: WagonSpec = {
     category,
     products: isContainer ? [] : products,
-    volume_m3: num(volume),
-    deck_m: isContainer ? (num(deck) ?? 20) : null,
-    container_kinds: [],
+    volume_m3: parseOptNum(volume),
+    deck_m: isContainer ? parseOptNum(deck) : null,
+    container_kinds: isContainer ? (t.spec?.container_kinds ?? []) : [],
     hazmat_ok: hazmat,
     kickable,
-    conv_empty: Number(convE),
-    conv_loaded: Number(convL),
+    conv_empty: parseReqNum(convE),
+    conv_loaded: parseReqNum(convL),
   };
   const toggle = (id: string) =>
     setProducts((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
@@ -71,7 +83,11 @@ function SpecEditor({
         <select
           aria-label="区分"
           value={category}
-          onChange={(e) => setCategory(e.target.value as WagonCategory)}
+          onChange={(e) => {
+            const next = e.target.value as WagonCategory;
+            setCategory(next);
+            if (next === "container" && deck.trim() === "") setDeck("20");
+          }}
         >
           {view.categories.map((c) => (
             <option key={c.code} value={c.code}>
@@ -163,7 +179,7 @@ export function WagonsPanel(p: Props) {
       (filter === "" || statusKind(w) === filter) &&
       (typeFilter === "" || w.type_id === Number(typeFilter)),
   );
-  const selected = p.view.wagons.filter((w) => sel.includes(w.id));
+  const selected = shown.filter((w) => sel.includes(w.id));
   const act = (a: WagonAction) => {
     if (selected.length > 0)
       p.onAct(

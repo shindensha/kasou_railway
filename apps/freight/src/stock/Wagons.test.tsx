@@ -153,4 +153,27 @@ describe("貨車（FT-301）", () => {
     fireEvent.click(screen.getByRole("button", { name: "検修に入れる" }));
     expect(onAct).toHaveBeenLastCalledWith([11, 12], { kind: "maintenance", on: true });
   });
+
+  it("絞り込みで非表示の貨車には操作が当たらず、非数入力でも有限の無効値を送る", () => {
+    const onSaveSpec = vi.fn();
+    const onAct = vi.fn();
+    render(<WagonsPanel view={view} busy={false} onSaveSpec={onSaveSpec} onAct={onAct} />);
+    // ホキA 1（積車）と ホキA 2（空車）を選んだあと「空車」で絞ると、表示中の ホキA 2 だけが対象
+    fireEvent.click(screen.getByLabelText("ホキA 1 を選ぶ"));
+    fireEvent.click(screen.getByLabelText("ホキA 2 を選ぶ"));
+    fireEvent.change(screen.getByLabelText("状態で絞る"), { target: { value: "empty" } });
+    fireEvent.click(screen.getByRole("button", { name: "検修に入れる" }));
+    expect(onAct).toHaveBeenLastCalledWith([12], { kind: "maintenance", on: true });
+    // 数値欄に非数を入れても NaN や容積 null に化けず有限の無効値を送る
+    fireEvent.click(screen.getByRole("button", { name: "ホキA形 ホッパ車" }));
+    fireEvent.change(screen.getByLabelText("容積"), { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("換算両数（空車）"), { target: { value: "xyz" } });
+    fireEvent.click(screen.getByRole("button", { name: "貨車の設定を保存" }));
+    const [, spec] = onSaveSpec.mock.calls[0]! as [number, WagonSpec];
+    expect(spec.volume_m3).toBe(-1);
+    expect(spec.conv_empty).toBe(-1);
+    // コンテナ車に切り替えるとデッキ長の既定値 20 が入る
+    fireEvent.change(screen.getByLabelText("区分"), { target: { value: "container" } });
+    expect((screen.getByLabelText("デッキ長") as HTMLInputElement).value).toBe("20");
+  });
 });

@@ -250,13 +250,15 @@ pub fn save_spec(
                 e.entity_ids.dedup();
                 return Err(e);
             }
-            // 積荷のある個体の区分を変えると積荷と合わなくなるので禁止
+            // 積荷のある個体の区分・専用品目・容積を変えると積荷と合わなくなるので禁止
             let loaded = d.units.values().filter(|u| u.type_id == id).find_map(|u| {
-                d.wagons
-                    .get(&u.id)
-                    .and_then(|w| w.load.as_ref())
-                    .filter(|l| c.products.get(&l.product).is_none_or(|p| s.carries(p).is_err()))
-                    .map(|_| u.code.clone())
+                let l = d.wagons.get(&u.id)?.load.as_ref()?;
+                let bad = s.category == WagonCategory::Container
+                    || c.products.get(&l.product).is_none_or(|p| {
+                        let need = if p.density_t_m3 > 0.0 { l.tonnes / p.density_t_m3 } else { 0.0 };
+                        s.carries(p).is_err() || s.volume_m3.is_some_and(|v| need > v + 1e-9)
+                    });
+                bad.then(|| u.code.clone())
             });
             if let Some(code) = loaded {
                 return Err(err(
@@ -272,11 +274,17 @@ pub fn save_spec(
 
 /// 貨車個体（複数可）に操作を当てる。1つでもできなければ何も変えない。
 pub fn act(d: &mut StockData, c: &Catalog, ids: &[InstanceId], a: &WagonAction) -> ApiResult<(String, ())> {
-    if ids.is_empty() {
+    let mut uniq: Vec<InstanceId> = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if !uniq.contains(&id) {
+            uniq.push(id);
+        }
+    }
+    if uniq.is_empty() {
         return Err(err(308, "貨車が選ばれていません"));
     }
     let mut next = d.wagons.clone();
-    for id in ids {
+    for id in &uniq {
         let u = d
             .units
             .get(id)
@@ -303,7 +311,7 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[InstanceId], a: &WagonAction) 
     // 編成に入っている貨車の積荷の重さを、走行計算の積載に合わせる
     for c in d.consists.values_mut() {
         for s in &mut c.consist.slots {
-            if ids.contains(&s.unit) {
+            if uniq.contains(&s.unit) {
                 s.load_t = d.wagons.get(&s.unit).map_or(0.0, WagonState::load_t);
             }
         }
@@ -320,7 +328,7 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[InstanceId], a: &WagonAction) 
         WagonAction::Place { .. } => "置き場所の変更",
         WagonAction::SetHome { .. } => "常備駅の変更",
     };
-    Ok((format!("貨車 {} 両の{what}", ids.len()), ()))
+    Ok((format!("貨車 {} 両の{what}", uniq.len()), ()))
 }
 
 /// 書き込みスレッドで車両のデータと品目カタログを読み込み、`f` で変えて1つの元に戻せる操作にする。
@@ -549,6 +557,34 @@ mod tests {
             act(&mut d, &c, &[], &WagonAction::Release).unwrap_err().code,
             "E-VEH-308"
         );
+        // 有蓋車に紙を積んだ状態でコンテナ車への区分変更・容積縮小を拒否、重複 ID の操作も安全
+        let wam = type_named(&d, "ワムA");
+        let wid = add_units(
+            &mut d,
+            AddUnitsInput {
+                type_id: wam,
+                prefix: "ワムA ".into(),
+                start: 1,
+                count: 1,
+            },
+        )
+        .unwrap()
+        .1[0];
+        let (lbl, ()) = act(&mut d, &c, &[wid, wid], &load("paper", 10.0)).unwrap();
+        assert!(lbl.contains("1 両"));
+        let koki = WagonSpec::default_for(WagonCategory::Container);
+        assert_eq!(save_spec(&mut d, &c, wam, Some(koki)).unwrap_err().code, "E-VEH-307");
+        let small = WagonSpec {
+            volume_m3: Some(1.0),
+            ..WagonSpec::default_for(WagonCategory::Covered)
+        };
+        assert_eq!(save_spec(&mut d, &c, wam, Some(small)).unwrap_err().code, "E-VEH-307");
+        // 形式を貨車以外に変えると f_wagon 行も消える
+        let mut dto = d.types[&wam].clone();
+        dto.category = "other".into();
+        crate::stock::save_type(&mut d, Some(wam), dto).unwrap();
+        assert!(!d.wagon_specs.contains_key(&wam));
+        assert!(!d.wagons.contains_key(&wid));
     }
 
     #[test]
