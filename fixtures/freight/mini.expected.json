@@ -1,10 +1,10 @@
 {
-  "content_hash": "514cd1d17e6be11d22b9ac924715db55063984c39bb1b359271981b418e024e9",
+  "content_hash": "433064c3950459faab60477c06bdd2f6c78cfd228ca5683872cb46d5a19be91c",
   "migrated_on_load": [
     {
       "component": "shared",
       "from": 1,
-      "to": 8
+      "to": 9
     },
     {
       "component": "freight",
@@ -22,7 +22,7 @@
   },
   "schema_versions": {
     "freight": 5,
-    "shared": 8
+    "shared": 9
   },
   "sim": {
     "engine": "m1-placeholder",

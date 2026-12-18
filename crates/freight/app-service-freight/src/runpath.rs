@@ -477,7 +477,7 @@ mod tests {
         n
     }
 
-    /// E2E 試験用のプロジェクト（`apps/freight/e2e/fixtures/e2e-run.krf`）を作る。6 km の確定した路線と、
+    /// E2E 試験用のプロジェクト（`apps/freight/e2e/fixtures/e2e-run.krf`）を作る。6 km の確定した路線（A駅・B駅）と、
     /// 車両の見本（電気機関車＋コキ 10 両の編成）。作り直すとき：
     /// `E2E_FIXTURE_OUT=apps/freight/e2e/fixtures/e2e-run.krf cargo test -p app-service-freight make_e2e_fixture -- --ignored`
     #[test]
@@ -503,7 +503,18 @@ mod tests {
         )
         .unwrap();
         let mut h: History<rail_store::Store> = History::default();
-        let n = net();
+        // ダイヤの E2E 用に、起点側の A駅と、単線行違いの B駅（1.3〜2.7 km）を置く（M5）
+        let mut n = net();
+        crate::template::tests::add_station(&mut n, "A駅", -50.0, 500.0);
+        let b = crate::template::tests::add_station(&mut n, "B駅", 1300.0, 2700.0);
+        crate::template::apply(
+            &mut n,
+            &crate::template::ApplyTemplateInput {
+                station: b,
+                template: "passing".into(),
+            },
+        )
+        .unwrap();
         let d = samples();
         h.execute(
             &mut s,

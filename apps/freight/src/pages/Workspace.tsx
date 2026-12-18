@@ -9,6 +9,7 @@ import { useTrackWorkspace } from "../track/useTrackWorkspace";
 import { useStockWorkspace } from "../stock/useStockWorkspace";
 import { useStationWorkspace } from "../station/useStationWorkspace";
 import { useIndustryWorkspace } from "../industry/useIndustryWorkspace";
+import { useDiagramWorkspace } from "../diagram/useDiagramWorkspace";
 
 function fmtTime(ms: number | null | undefined) {
   if (!ms) return "未保存";
@@ -45,6 +46,9 @@ export function Workspace() {
   // 産業マップモード（拠点の配置・詳細、M4）
   const isIndustry = m?.id === "industry";
   const industry = useIndustryWorkspace(isIndustry, project !== null);
+  // ダイヤモード（運行図表・列車・競合、M5）
+  const isDiagram = m?.id === "diagram";
+  const diagram = useDiagramWorkspace(isDiagram, project !== null);
 
   const act = (f: () => Promise<unknown>) => () =>
     void f().catch((e: ApiError) => toast.error(formatApiError(e)));
@@ -79,6 +83,7 @@ export function Workspace() {
               stock.refresh();
               station.refresh();
               industry.refresh();
+              diagram.refresh();
             })}
           >
             元に戻す
@@ -92,6 +97,7 @@ export function Workspace() {
               stock.refresh();
               station.refresh();
               industry.refresh();
+              diagram.refresh();
             })}
           >
             やり直す
@@ -107,6 +113,8 @@ export function Workspace() {
           station.right
         ) : isIndustry ? (
           industry.right
+        ) : isDiagram ? (
+          diagram.right
         ) : project ? (
           <dl className="kv">
             <dt>名前</dt>
@@ -133,6 +141,8 @@ export function Workspace() {
           station.dock
         ) : isIndustry ? (
           industry.dock
+        ) : isDiagram ? (
+          diagram.dock
         ) : (
           <p className="kr-muted">下ドック（運行図表・一覧・ログを表示する場所）</p>
         )
@@ -154,6 +164,8 @@ export function Workspace() {
         stock.center
       ) : isStation ? (
         station.center
+      ) : isDiagram ? (
+        diagram.center
       ) : (
         <div className="placeholder">
           <div>

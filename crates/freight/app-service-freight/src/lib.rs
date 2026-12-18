@@ -45,6 +45,7 @@ pub mod station;
 pub mod stock;
 pub mod stock_presets;
 pub mod template;
+pub mod timetable;
 pub mod underlay;
 pub mod wagons;
 pub mod writer;
