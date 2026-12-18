@@ -429,8 +429,8 @@ pub fn adopted_area(item: &UnderlayItem, polygon: Option<&[LonLat]>) -> ApiResul
     let o = geom::origin(&item.polygon);
     let base = geom::area_m2_about(&item.polygon, o);
     let a = geom::area_m2_about(p, o);
-    if a <= 0.0 {
-        return Err(err(509, "採用する形の面積が 0 です").with_entity_ids(vec!["polygon".into()]));
+    if !(a > 1.0 && a.is_finite()) {
+        return Err(err(509, "採用する形の面積が小さすぎます").with_entity_ids(vec!["polygon".into()]));
     }
     if base <= 0.0 || a > base * 1.001 {
         return Err(err(
