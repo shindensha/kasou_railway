@@ -399,7 +399,8 @@ export interface SiteInput {
 export type SiteEdit =
   | { op: "create"; input: SiteInput }
   | { op: "update"; id: number; input: SiteInput }
-  | { op: "delete"; id: number };
+  | { op: "delete"; id: number }
+  | { op: "adopt"; items: AdoptInput[] };
 
 export interface OutlookDay {
   day: number;
@@ -504,6 +505,56 @@ export interface PortDetail extends PortView {
   outlook_days: number;
 }
 
+// ---- 下絵（FT-207・FT-208・FT-210） ----
+
+export interface UnderlayHint {
+  recipe: string;
+  /** 種類の名前（社名ではない） */
+  name: string;
+  kind: SiteKind | null;
+  /** 3 タグ・2 強いキーワード・1 弱いキーワード */
+  strength: number;
+}
+
+export interface UnderlayItem {
+  id: number;
+  category: string;
+  category_label: string;
+  area_m2: number;
+  parent: number | null;
+  children: number[];
+  min_zoom: number;
+  hints: UnderlayHint[];
+  polygon: [number, number][];
+  complex: boolean;
+  adopted_site: number | null;
+}
+
+export interface UnderlayView {
+  items: UnderlayItem[];
+  truncated: boolean;
+  missing: boolean;
+}
+
+export interface SplitPart {
+  polygon: [number, number][];
+  area_m2: number;
+}
+
+export interface BulkCandidate extends UnderlayItem {
+  include: boolean;
+  recipe: string | null;
+  warning: string | null;
+}
+
+export interface AdoptInput {
+  underlay: number;
+  recipe: string;
+  name?: string;
+  polygon?: [number, number][] | null;
+  capacity_factor?: number;
+}
+
 export const api = {
   appInfo: () => call<AppInfo>(inv, "app_info"),
   projectNew: (name: string) => call<ProjectInfo | null>(inv, "project_new", { name }),
@@ -574,6 +625,17 @@ export const api = {
   siteList: () => call<SitesView>(inv, "site_list"),
   siteEdit: (edit: SiteEdit) => call<SitesView>(inv, "site_edit", { edit }),
   siteDetail: (id: number, days: number) => call<SiteDetail>(inv, "site_detail", { id, days }),
+  underlayQuery: (query: {
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+    zoom: number;
+  }) => call<UnderlayView>(inv, "underlay_query", { query }),
+  underlayGet: (ids: number[]) => call<UnderlayItem[]>(inv, "underlay_get", { ids }),
+  underlaySplit: (id: number, polygon: [number, number][], knife: [number, number][]) =>
+    call<[SplitPart, SplitPart]>(inv, "underlay_split", { id, polygon, knife }),
+  underlayBulk: (area: [number, number][]) => call<BulkCandidate[]>(inv, "underlay_bulk", { area }),
   portList: () => call<PortsView>(inv, "port_list"),
   portEdit: (edit: PortEdit) => call<PortsView>(inv, "port_edit", { edit }),
   portDetail: (id: number, days: number) => call<PortDetail>(inv, "port_detail", { id, days }),

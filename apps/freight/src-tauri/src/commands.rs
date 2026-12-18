@@ -609,7 +609,56 @@ pub async fn site_edit(
     st: State<'_, AppState>,
     edit: app_service_freight::sites::SiteEdit,
 ) -> ApiResult<app_service_freight::sites::SitesView> {
-    on_writer(&st, move |w| app_service_freight::sites::edit(w, edit)).await
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::sites::edit(w, ul, edit)).await
+}
+
+/// 見えている範囲の下絵（FT-207）。
+#[tauri::command]
+pub async fn underlay_query(
+    st: State<'_, AppState>,
+    query: app_service_freight::underlay::UnderlayQuery,
+) -> ApiResult<app_service_freight::underlay::UnderlayView> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| {
+        app_service_freight::underlay::run_query(w, ul, query)
+    })
+    .await
+}
+
+/// 下絵の形を切る（FT-207）。`polygon` は下絵の外周か、前に切った区画。
+#[tauri::command]
+pub async fn underlay_split(
+    st: State<'_, AppState>,
+    id: i64,
+    polygon: Vec<[f64; 2]>,
+    knife: Vec<[f64; 2]>,
+) -> ApiResult<[app_service_freight::underlay::SplitPart; 2]> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| {
+        app_service_freight::underlay::run_split(w, ul, id, polygon, knife)
+    })
+    .await
+}
+
+/// 下絵の id を指定して読む（入れ子の子を採用するときなど、FT-207）。
+#[tauri::command]
+pub async fn underlay_get(
+    st: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> ApiResult<Vec<app_service_freight::underlay::UnderlayItem>> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::underlay::run_get(w, ul, ids)).await
+}
+
+/// 範囲を指定した一括採用の候補（FT-208）。
+#[tauri::command]
+pub async fn underlay_bulk(
+    st: State<'_, AppState>,
+    area: Vec<[f64; 2]>,
+) -> ApiResult<Vec<app_service_freight::underlay::BulkCandidate>> {
+    let ul = st.underlay.clone();
+    on_writer(&st, move |w| app_service_freight::underlay::run_bulk(w, ul, area)).await
 }
 
 /// 拠点の詳細と日ごとの見通し（FT-211）。

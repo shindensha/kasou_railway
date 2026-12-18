@@ -19,6 +19,7 @@ import {
 } from "../ipc";
 import type { MapViewProps, PortsGeoJson, SitesGeoJson } from "../map/MapView";
 import { PortDetailPanel, PortInspector } from "./PortPanels";
+import { useUnderlayTools } from "./useUnderlayTools";
 import { SITE_COLORS } from "../map/MapView";
 import { fmtArea, fmtT, polygonArea } from "./geom";
 import { SiteDetailPanel } from "./SiteDetailPanel";
@@ -267,6 +268,15 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   const [ports, setPorts] = useState<PortsView | null>(null);
   const [portId, setPortId] = useState<number | null>(null);
   const [portDetail, setPortDetail] = useState<PortDetail | null>(null);
+  // 一覧で選んだ港・拠点へ地図を移す
+  const [focus, setFocus] = useState<{
+    lon: number;
+    lat: number;
+    zoom: number;
+    key: number;
+  } | null>(null);
+  const flyTo = (lon: number, lat: number, zoom: number) =>
+    setFocus((f) => ({ lon, lat, zoom, key: (f?.key ?? 0) + 1 }));
 
   const refresh = useCallback(() => setRev((n) => n + 1), []);
 
@@ -335,13 +345,38 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
       setBusy(false);
     }
   };
+  // 下絵の表示と採用（FT-207・FT-208）
+  const ul = useUnderlayTools({
+    active,
+    hasProject,
+    recipes: view?.recipes ?? [],
+    rev,
+    onAdopted: (v) => {
+      setView(v);
+      if (v.focus !== null) {
+        setSelId(v.focus);
+        setPortId(null);
+      }
+      refresh();
+    },
+    onSelect: () => {
+      setSelId(null);
+      setPortId(null);
+    },
+  });
   const selectSite = (id: number | null) => {
     setSelId(id);
-    if (id !== null) setPortId(null);
+    if (id !== null) {
+      setPortId(null);
+      ul.clear();
+    }
   };
   const selectPort = (id: number | null) => {
     setPortId(id);
-    if (id !== null) setSelId(null);
+    if (id !== null) {
+      setSelId(null);
+      ul.clear();
+    }
   };
 
   const curDetail = detail && detail.id === currentId ? detail : null;
@@ -427,6 +462,7 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
 
   const map: Partial<MapViewProps> = active
     ? {
+        focus,
         sites: geo,
         ports: portGeo,
         ...(draw?.shape === "polygon"
@@ -451,11 +487,14 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
                 onMapClick: (lon: number, lat: number) =>
                   setDraw({ shape: "point", at: [lon, lat] }),
               }
-            : {
-                ipMarkers: [],
-                onSiteClick: (id: number) => selectSite(id),
-                onPortClick: (id: number) => selectPort(id),
-              }),
+            : ul.capturing
+              ? ul.map
+              : {
+                  ipMarkers: [],
+                  onSiteClick: (id: number) => selectSite(id),
+                  onPortClick: (id: number) => selectPort(id),
+                  ...ul.map,
+                }),
       }
     : {};
 
@@ -587,7 +626,10 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
               <button
                 type="button"
                 className={s.id === currentId ? "is-active" : undefined}
-                onClick={() => selectSite(s.id)}
+                onClick={() => {
+                  selectSite(s.id);
+                  flyTo(s.lon, s.lat, 15);
+                }}
               >
                 <span
                   className="kr-swatch"
@@ -628,7 +670,10 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
               <button
                 type="button"
                 className={p.id === curPortId ? "is-active" : undefined}
-                onClick={() => selectPort(p.id)}
+                onClick={() => {
+                  selectPort(p.id);
+                  flyTo(p.lon, p.lat, 14);
+                }}
               >
                 {p.name}
                 <span className="kr-small">
@@ -654,6 +699,8 @@ export function useIndustryWorkspace(active: boolean, hasProject: boolean) {
   ) : (
     <>
       {placing}
+      {ul.adoptPanel}
+      {ul.bulkPanel}
       {listPanel}
       {portSection}
       {curPort ? (

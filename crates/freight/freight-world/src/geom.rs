@@ -68,6 +68,22 @@ pub fn area_m2(poly: &[LonLat]) -> f64 {
     signed_area_plane(&pts).abs()
 }
 
+/// 基準点 `o` で接する平面で測った面積 [m²]。同じ形を分けた区画の面積を同じ基準で測ると、
+/// 合計が元の面積と（丸め誤差の範囲で）一致する（FT-207）。
+pub fn area_m2_about(poly: &[LonLat], o: LonLat) -> f64 {
+    let poly = open(poly);
+    if poly.len() < 3 {
+        return 0.0;
+    }
+    let pts: Vec<[f64; 2]> = poly.iter().map(|p| to_plane(o, *p)).collect();
+    signed_area_plane(&pts).abs()
+}
+
+/// 面積の基準点（頂点の平均）。
+pub fn origin(poly: &[LonLat]) -> LonLat {
+    mean(open(poly))
+}
+
 /// 最後の点が最初の点と同じなら除く。
 fn open(poly: &[LonLat]) -> &[LonLat] {
     match (poly.first(), poly.last()) {
@@ -155,7 +171,127 @@ pub fn self_intersects(poly: &[LonLat]) -> bool {
     false
 }
 
+/// 分割の誤り。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SplitError {
+    /// 多角形が3点未満
+    NotPolygon,
+    /// 切る線が2点未満
+    ShortKnife,
+    /// 境界を横切る回数が2回でない（回数）
+    Crossings(usize),
+    /// 外から外へ2つの区画に分かれていない（内から外へ出た・自己交差・面積が 0 など）
+    InvalidCut,
+}
+
+impl SplitError {
+    pub fn message_ja(&self) -> String {
+        match self {
+            Self::NotPolygon => "分ける形がありません".into(),
+            Self::ShortKnife => "切る線は2点以上で引いてください".into(),
+            Self::Crossings(n) => {
+                format!("切る線は形の外から外へ、境界をちょうど2回横切るように引いてください（今は {n} 回）")
+            }
+            Self::InvalidCut => "切る線は形の外から外へ、2つの区画に分かれるように引いてください".into(),
+        }
+    }
+}
+
+fn seg_intersection(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<(f64, f64)> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let den = r[0] * s[1] - r[1] * s[0];
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let q = [c[0] - a[0], c[1] - a[1]];
+    let t = (q[0] * s[1] - q[1] * s[0]) / den;
+    let u = (q[0] * r[1] - q[1] * r[0]) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+}
+
+/// 多角形 `poly` を、折れ線 `knife`（形の外から外へ、境界をちょうど2回横切る）で2つに分ける（F03 §3.2、FT-207）。
+/// 分けた2つの面積の合計は元の面積と一致する（同じ接平面で計算するので丸め誤差の範囲）。
+pub fn split(poly: &[LonLat], knife: &[LonLat]) -> Result<[Vec<LonLat>; 2], SplitError> {
+    let poly = open(poly);
+    if poly.len() < 3 {
+        return Err(SplitError::NotPolygon);
+    }
+    if knife.len() < 2 {
+        return Err(SplitError::ShortKnife);
+    }
+    let o = mean(poly);
+    let ring: Vec<[f64; 2]> = poly.iter().map(|p| to_plane(o, *p)).collect();
+    let kn: Vec<[f64; 2]> = knife.iter().map(|p| to_plane(o, *p)).collect();
+    let n = ring.len();
+    // (切る線に沿った位置, 境界に沿った位置, 点)
+    let mut hits: Vec<(f64, f64, [f64; 2])> = Vec::new();
+    for k in 0..kn.len() - 1 {
+        for e in 0..n {
+            let (a, b) = (ring[e], ring[(e + 1) % n]);
+            if let Some((t, u)) = seg_intersection(kn[k], kn[k + 1], a, b) {
+                let p = [
+                    kn[k][0] + t * (kn[k + 1][0] - kn[k][0]),
+                    kn[k][1] + t * (kn[k + 1][1] - kn[k][1]),
+                ];
+                let pos = e as f64 + u;
+                // 頂点で2辺に当たったものは1回に数える
+                if !hits.iter().any(|h| (h.2[0] - p[0]).hypot(h.2[1] - p[1]) < 1e-6) {
+                    hits.push((k as f64 + t, pos.rem_euclid(n as f64), p));
+                }
+            }
+        }
+    }
+    if hits.len() != 2 {
+        return Err(SplitError::Crossings(hits.len()));
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (h1, h2) = (hits[0], hits[1]);
+    // 切る線の内側の点（2つの交点の間）
+    let inner: Vec<[f64; 2]> = (0..kn.len())
+        .filter(|&i| (i as f64) > h1.0 && (i as f64) < h2.0)
+        .map(|i| kn[i])
+        .collect();
+    // 境界に沿って位置 a から b まで進むときに通る頂点
+    let walk = |a: f64, b: f64| -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        let mut i = a.floor() as usize + 1;
+        let len = if b > a { b - a } else { b + n as f64 - a };
+        let mut d = i as f64 - a;
+        while d < len {
+            out.push(ring[i % n]);
+            i += 1;
+            d += 1.0;
+        }
+        out
+    };
+    let mut a: Vec<[f64; 2]> = vec![h1.2];
+    a.extend(walk(h1.1, h2.1));
+    a.push(h2.2);
+    a.extend(inner.iter().rev());
+    let mut b: Vec<[f64; 2]> = vec![h2.2];
+    b.extend(walk(h2.1, h1.1));
+    b.push(h1.2);
+    b.extend(inner.iter());
+    let back = |r: Vec<[f64; 2]>| r.into_iter().map(|q| from_plane(o, q)).collect::<Vec<_>>();
+    let (pa, pb) = (back(a), back(b));
+    let total = area_m2_about(poly, o);
+    let (aa, ab) = (area_m2_about(&pa, o), area_m2_about(&pb, o));
+    if pa.len() < 3
+        || pb.len() < 3
+        || self_intersects(&pa)
+        || self_intersects(&pb)
+        || aa <= 1.0
+        || ab <= 1.0
+        || (aa + ab - total).abs() > total * 1e-4
+    {
+        return Err(SplitError::InvalidCut);
+    }
+    Ok([pa, pb])
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -218,5 +354,64 @@ mod tests {
         // 平面へ写して戻す
         let p = from_plane([139.0, 35.0], to_plane([139.0, 35.0], [139.003, 35.002]));
         assert!((p[0] - 139.003).abs() < 1e-12 && (p[1] - 35.002).abs() < 1e-12);
+    }
+
+    #[test]
+    fn split_keeps_total_area() {
+        // 600 m × 400 m を縦に（x ＝ +100 m で）切る → 西 400 × 400、東 200 × 400
+        let c = [139.8, 35.5];
+        let r = rect(c, 600.0, 400.0);
+        let knife = [from_plane(c, [100.0, -300.0]), from_plane(c, [100.0, 300.0])];
+        let [a, b] = split(&r, &knife).unwrap();
+        let o = origin(&r);
+        let (aa, ab) = (area_m2_about(&a, o), area_m2_about(&b, o));
+        assert!((aa + ab - area_m2(&r)).abs() / area_m2(&r) < 1e-9, "{aa} + {ab}");
+        let (big, small) = if aa > ab { (aa, ab) } else { (ab, aa) };
+        assert!(
+            (big - 160_000.0).abs() < 1.0 && (small - 80_000.0).abs() < 1.0,
+            "{big} {small}"
+        );
+        assert!(!self_intersects(&a) && !self_intersects(&b));
+        // 折れ線（L 字に切る）でも合計は同じ。さらに片方を分けても同じ
+        let knife = [
+            from_plane(c, [-400.0, 50.0]),
+            from_plane(c, [0.0, 50.0]),
+            from_plane(c, [0.0, 300.0]),
+        ];
+        let [a, b] = split(&r, &knife).unwrap();
+        assert!((area_m2_about(&a, o) + area_m2_about(&b, o) - area_m2(&r)).abs() / area_m2(&r) < 1e-9);
+        // 区画ごとの基準でも差は 0.001% 未満
+        assert!((area_m2(&a) + area_m2(&b) - area_m2(&r)).abs() / area_m2(&r) < 1e-5);
+        assert!((area_m2(&a).min(area_m2(&b)) - 300.0 * 150.0).abs() < 1.0);
+        let big = if area_m2(&a) > area_m2(&b) { a } else { b };
+        let [c1, c2] = split(
+            &big,
+            &[from_plane(c, [200.0, -300.0]), from_plane(c, [200.0, 300.0])],
+        )
+        .unwrap();
+        let sum = area_m2_about(&c1, o) + area_m2_about(&c2, o);
+        assert!((sum - area_m2_about(&big, o)).abs() / sum < 1e-9);
+        // 横切らない・1回だけ・3回以上は誤り
+        let miss = [from_plane(c, [1000.0, 0.0]), from_plane(c, [1100.0, 0.0])];
+        assert_eq!(split(&r, &miss), Err(SplitError::Crossings(0)));
+        let half = [from_plane(c, [0.0, 0.0]), from_plane(c, [0.0, 300.0])];
+        assert_eq!(split(&r, &half), Err(SplitError::Crossings(1)));
+        let zig = [
+            from_plane(c, [-100.0, -300.0]),
+            from_plane(c, [-100.0, 300.0]),
+            from_plane(c, [100.0, 300.0]),
+            from_plane(c, [100.0, -300.0]),
+        ];
+        assert_eq!(split(&r, &zig), Err(SplitError::Crossings(4)));
+        assert!(split(&r, &miss[..1]).is_err());
+        assert!(SplitError::Crossings(4).message_ja().contains("4 回"));
+        // 形の内部から外へ出て戻る U 字線は2回横切るが分割にならないので拒否
+        let u_turn = [
+            from_plane(c, [-50.0, 0.0]),
+            from_plane(c, [-50.0, 300.0]),
+            from_plane(c, [50.0, 300.0]),
+            from_plane(c, [50.0, 0.0]),
+        ];
+        assert_eq!(split(&r, &u_turn), Err(SplitError::InvalidCut));
     }
 }

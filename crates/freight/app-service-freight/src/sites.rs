@@ -287,13 +287,109 @@ fn default_name(sites: &Sites, r: &Recipe) -> String {
     format!("{}{}", r.name, n)
 }
 
+/// 下絵の採用（FT-207・FT-208）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct AdoptInput {
+    /// 下絵の id（下絵DB の underlay.id）
+    pub underlay: i64,
+    pub recipe: String,
+    #[serde(default)]
+    pub name: String,
+    /// 切った・縮めた形（None は下絵の外周のまま）
+    #[serde(default)]
+    pub polygon: Option<Vec<LonLat>>,
+    #[serde(default = "one")]
+    pub capacity_factor: f64,
+}
+
 /// 拠点の変更（画面から）。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SiteEdit {
-    Create { input: SiteInput },
-    Update { id: i64, input: SiteInput },
-    Delete { id: i64 },
+    Create {
+        input: SiteInput,
+    },
+    Update {
+        id: i64,
+        input: SiteInput,
+    },
+    Delete {
+        id: i64,
+    },
+    /// 下絵を採用する（1つ、分けた区画ごと、まとめて）
+    Adopt {
+        items: Vec<AdoptInput>,
+    },
+}
+
+/// 下絵を採用して拠点にする（F03 §3.1）。`items` は (入力, 下絵, 下絵の参照)。1回の「元に戻す」で戻る。
+pub fn apply_adopt(
+    c: &Catalog,
+    old: &Sites,
+    items: &[(AdoptInput, crate::underlay::UnderlayItem, String)],
+) -> ApiResult<(Sites, String, Option<i64>)> {
+    if items.is_empty() {
+        return Err(bad("items", "採用する下絵がありません"));
+    }
+    let mut s = old.clone();
+    let mut last = None;
+    for (input, item, sref) in items {
+        let r = c
+            .recipes
+            .get(&input.recipe)
+            .ok_or_else(|| bad("recipe", format!("種類「{}」がありません", input.recipe)))?;
+        if r.kind == SiteKind::City {
+            return Err(bad(
+                "recipe",
+                "消費地は下絵から採用できません（点で置いて人口を入れてください）",
+            ));
+        }
+        if !(input.capacity_factor > 0.0 && input.capacity_factor <= 100.0) {
+            return Err(bad(
+                "capacity_factor",
+                "能力の倍率は 0 より大きく 100 以下にしてください",
+            ));
+        }
+        let poly = input.polygon.clone().unwrap_or_else(|| item.polygon.clone());
+        if poly.len() < 3 || geom::self_intersects(&poly) {
+            return Err(bad(
+                "polygon",
+                "採用する形が正しくありません（3点以上で、辺が交わらない形）",
+            ));
+        }
+        let area = crate::underlay::adopted_area(item, input.polygon.as_deref())?;
+        let id = s.0.keys().next_back().copied().unwrap_or(0) + 1;
+        let name = if input.name.trim().is_empty() {
+            default_name(&s, r)
+        } else {
+            input.name.trim().to_string()
+        };
+        let ctr = geom::centroid(&poly);
+        s.0.insert(
+            id,
+            Site {
+                id,
+                recipe: r.id.clone(),
+                name,
+                lon: ctr[0],
+                lat: ctr[1],
+                area_m2: area,
+                polygon: Some(poly),
+                origin: "underlay".into(),
+                underlay_key: Some(sref.clone()),
+                capacity_factor: input.capacity_factor,
+                storage_floors: 1,
+                population: None,
+                active: true,
+            },
+        );
+        last = Some(id);
+    }
+    let label = match (items.len(), last) {
+        (1, Some(id)) => format!("下絵を{}として採用", s.0[&id].name),
+        (n, _) => format!("下絵を {n} か所まとめて採用"),
+    };
+    Ok((s, label, last))
 }
 
 /// 変更を当てる。返り値：新しい拠点のまとまり・元に戻す操作の名前・対象の拠点（消したときは None）。
@@ -330,6 +426,7 @@ pub fn apply_edit(c: &Catalog, old: &Sites, e: &SiteEdit) -> ApiResult<(Sites, S
                     .ok_or_else(|| err(504, format!("拠点 {id} がありません")))?;
             Ok((s, format!("{}を消す", cur.name), None))
         }
+        SiteEdit::Adopt { .. } => Err(err(505, "下絵の採用には下絵データが要ります")),
     }
 }
 
@@ -344,6 +441,18 @@ pub struct SiteView {
     pub kind_label: String,
     pub capacity: Option<Capacity>,
     pub warnings: Vec<String>,
+}
+
+/// 種類の典型的な面積を超えるときの注意（F03 §3.2。採用はできる）。
+pub fn area_warning(r: &Recipe, area_m2: f64) -> Option<String> {
+    (r.typical_area_max_m2 > 0.0 && area_m2 > r.typical_area_max_m2).then(|| {
+        format!(
+            "{}としては広すぎます（典型は {:.0} ha まで、この形は {:.0} ha）。工業団地全体を1工場にしていませんか",
+            r.name,
+            r.typical_area_max_m2 / 10_000.0,
+            area_m2 / 10_000.0
+        )
+    })
 }
 
 fn scale(s: &Site) -> Scale {
@@ -363,6 +472,9 @@ pub fn view_of(c: &Catalog, s: &Site) -> SiteView {
     }
     if !s.active {
         warnings.push("操業を止めています".into());
+    }
+    if let Some(w) = r.and_then(|r| area_warning(r, s.area_m2)) {
+        warnings.push(w);
     }
     SiteView {
         recipe_name: r.map_or_else(|| s.recipe.clone(), |r| r.name.clone()),
@@ -454,12 +566,36 @@ pub fn detail(conn: &Connection, id: i64, days: u32) -> ApiResult<SiteDetail> {
 }
 
 /// 書き込みスレッドで変更を保存し、新しい一覧を返す。
-pub fn edit(w: &crate::Writer, e: SiteEdit) -> ApiResult<SitesView> {
+pub fn edit(w: &crate::Writer, underlay: Option<std::path::PathBuf>, e: SiteEdit) -> ApiResult<SitesView> {
     w.call(move |st| {
         let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
         let c = crate::industry::catalog(s.conn())?;
         let old = load(s.conn())?;
-        let (new, label, focus) = apply_edit(&c, &old, &e)?;
+        let (new, label, focus) = match &e {
+            SiteEdit::Adopt { items } => {
+                let path = underlay
+                    .as_deref()
+                    .filter(|p| p.exists())
+                    .ok_or_else(|| err(505, "同梱の下絵データがありません"))?;
+                let ids: Vec<i64> = items.iter().map(|i| i.underlay).collect();
+                let found = crate::underlay::get(s.conn(), Some(path), &ids)?;
+                let refs = crate::underlay::source_refs(path, &ids)?;
+                let mut triples = Vec::new();
+                for i in items {
+                    let it = found
+                        .iter()
+                        .find(|x| x.id == i.underlay)
+                        .ok_or_else(|| err(508, format!("下絵 {} がありません", i.underlay)))?;
+                    let sref = refs
+                        .get(&i.underlay)
+                        .ok_or_else(|| err(508, format!("下絵 {} がありません", i.underlay)))?
+                        .clone();
+                    triples.push((i.clone(), it.clone(), sref));
+                }
+                apply_adopt(&c, &old, &triples)?
+            }
+            _ => apply_edit(&c, &old, &e)?,
+        };
         let ed = changes(label, &old, &new);
         if !ed.changes.is_empty() {
             st.history.execute(s, Box::new(ed))?;
@@ -703,5 +839,202 @@ mod tests {
         assert_eq!(cap.outputs.len(), 2);
         assert!(d.stores.is_empty());
         assert_eq!(detail(s.conn(), 99, 7).unwrap_err().code, "E-IND-504");
+    }
+
+    fn underlay_items(s: &rail_store::Store) -> Vec<crate::underlay::UnderlayItem> {
+        crate::underlay::query(
+            s.conn(),
+            Some(&crate::underlay::tests::sample()),
+            &crate::underlay::UnderlayQuery {
+                west: 139.79,
+                south: 35.49,
+                east: 139.85,
+                north: 35.53,
+                zoom: 18.0,
+            },
+        )
+        .unwrap()
+        .items
+    }
+
+    /// FT-207：下絵をそのまま採用・分けた区画ごとに採用（面積の合計が元と一致）
+    #[test]
+    fn adopt_whole_and_split_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::netmodel::tests::store(&dir);
+        let mut h: History<rail_store::Store> = History::default();
+        let c = crate::industry::catalog(s.conn()).unwrap();
+        let items = underlay_items(&s);
+        let mill = items
+            .iter()
+            .find(|i| i.hints.first().is_some_and(|h| h.recipe == "steel_mill") && i.parent.is_none())
+            .unwrap()
+            .clone();
+        let sref = |id: i64| crate::underlay::source_ref(&crate::underlay::tests::sample(), id).unwrap();
+        let adopt = |inp: Vec<AdoptInput>, old: &Sites| {
+            let t: Vec<_> = inp
+                .into_iter()
+                .map(|i| {
+                    let it = items.iter().find(|x| x.id == i.underlay).unwrap().clone();
+                    let r = sref(i.underlay);
+                    (i, it, r)
+                })
+                .collect();
+            apply_adopt(&c, old, &t)
+        };
+        let whole = |recipe: &str| AdoptInput {
+            underlay: mill.id,
+            recipe: recipe.into(),
+            name: String::new(),
+            polygon: None,
+            capacity_factor: 1.0,
+        };
+        // そのまま採用：面積は下絵の面積、能力 ＝ 面積 × 0.004
+        let old = load(s.conn()).unwrap();
+        let (new, label, id) = adopt(vec![whole("steel_mill")], &old).unwrap();
+        assert!(label.contains("製鉄所1"));
+        h.execute(&mut s, Box::new(changes(label, &old, &new))).unwrap();
+        let v = view(s.conn(), None).unwrap();
+        let x = v.sites.iter().find(|x| Some(x.site.id) == id).unwrap();
+        assert_eq!(x.site.area_m2, mill.area_m2);
+        assert_eq!(x.site.origin, "underlay");
+        assert_eq!(x.site.underlay_key.as_deref(), Some(sref(mill.id).as_str()));
+        assert!((x.capacity.as_ref().unwrap().capacity_t_day.unwrap() - mill.area_m2 * 0.004).abs() < 0.01);
+        // 採用済みとして下絵に記録される
+        assert_eq!(
+            underlay_items(&s)
+                .iter()
+                .find(|i| i.id == mill.id)
+                .unwrap()
+                .adopted_site,
+            id
+        );
+        // 元に戻して、2つに分けてから区画ごとに採用（製鉄所と電炉）
+        h.undo(&mut s).unwrap();
+        let ctr = geom::centroid(&mill.polygon);
+        let knife = [
+            geom::from_plane(ctr, [100.0, -1000.0]),
+            geom::from_plane(ctr, [100.0, 1000.0]),
+        ];
+        let [a, b] = crate::underlay::split(&mill, &mill.polygon, &knife).unwrap();
+        let old = load(s.conn()).unwrap();
+        let (new, label, _) = adopt(
+            vec![
+                AdoptInput {
+                    polygon: Some(a.polygon.clone()),
+                    ..whole("steel_mill")
+                },
+                AdoptInput {
+                    polygon: Some(b.polygon.clone()),
+                    ..whole("electric_furnace")
+                },
+            ],
+            &old,
+        )
+        .unwrap();
+        assert!(label.contains("2 か所"));
+        h.execute(&mut s, Box::new(changes(label, &old, &new))).unwrap();
+        let sites = load(s.conn()).unwrap();
+        let total: f64 = sites.0.values().map(|x| x.area_m2).sum();
+        assert!(
+            (total - mill.area_m2).abs() < 1e-6 * mill.area_m2,
+            "{total} {}",
+            mill.area_m2
+        );
+        assert_eq!(sites.0.len(), 2);
+        // 消費地は採用できない、ない種類も誤り
+        let e = adopt(vec![whole("city")], &old).unwrap_err();
+        assert_eq!(e.entity_ids, ["recipe"]);
+        assert_eq!(adopt(vec![], &old).unwrap_err().code, "E-IND-503");
+    }
+
+    /// FT-208：一覧で除外・種類を変えた結果どおりに作られる
+    #[test]
+    fn bulk_adopt_follows_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = crate::netmodel::tests::store(&dir);
+        let c = crate::industry::catalog(s.conn()).unwrap();
+        let sample = crate::underlay::tests::sample();
+        // 工業地帯の全体を囲む範囲
+        let area = vec![[139.79, 35.49], [139.85, 35.49], [139.85, 35.53], [139.79, 35.53]];
+        let cands = crate::underlay::bulk_candidates(s.conn(), Some(&sample), &area).unwrap();
+        assert_eq!(cands.len(), 12);
+        // 既定：候補がない・内側の区画を持つ（敷地全体）は含めない
+        let default_in: Vec<&crate::underlay::BulkCandidate> = cands.iter().filter(|c| c.include).collect();
+        assert!(cands.iter().filter(|c| c.recipe.is_none()).all(|c| !c.include));
+        assert!(cands
+            .iter()
+            .filter(|c| !c.item.children.is_empty())
+            .all(|c| !c.include));
+        assert!(default_in.len() >= 4);
+        // 一覧で：1つ除外、1つの種類を変える
+        let mut chosen: Vec<AdoptInput> = default_in
+            .iter()
+            .map(|c| AdoptInput {
+                underlay: c.item.id,
+                recipe: c.recipe.clone().unwrap(),
+                name: String::new(),
+                polygon: None,
+                capacity_factor: 1.0,
+            })
+            .collect();
+        let excluded = chosen.remove(0).underlay;
+        chosen[0].recipe = "machinery_plant".into();
+        let changed = chosen[0].underlay;
+        let items = crate::underlay::get(
+            s.conn(),
+            Some(&sample),
+            &chosen.iter().map(|i| i.underlay).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let t: Vec<_> = chosen
+            .iter()
+            .map(|i| {
+                (
+                    i.clone(),
+                    items.iter().find(|x| x.id == i.underlay).unwrap().clone(),
+                    crate::underlay::source_ref(&sample, i.underlay).unwrap(),
+                )
+            })
+            .collect();
+        let old = load(s.conn()).unwrap();
+        let (new, label, _) = apply_adopt(&c, &old, &t).unwrap();
+        let mut h: History<rail_store::Store> = History::default();
+        h.execute(&mut s, Box::new(changes(label, &old, &new))).unwrap();
+        let sites = load(s.conn()).unwrap();
+        assert_eq!(sites.0.len(), chosen.len());
+        let ex_ref = crate::underlay::source_ref(&sample, excluded).unwrap();
+        assert!(
+            sites
+                .0
+                .values()
+                .all(|x| x.underlay_key.as_deref() != Some(ex_ref.as_str())),
+            "除外した下絵は作らない"
+        );
+        let ch_ref = crate::underlay::source_ref(&sample, changed).unwrap();
+        let x = sites
+            .0
+            .values()
+            .find(|x| x.underlay_key.as_deref() == Some(ch_ref.as_str()))
+            .unwrap();
+        assert_eq!(x.recipe, "machinery_plant");
+        // 一度の「元に戻す」ですべて戻る。採用済みは次の一覧で既定で外れる
+        let again = crate::underlay::bulk_candidates(s.conn(), Some(&sample), &area).unwrap();
+        assert!(again
+            .iter()
+            .filter(|c| c.item.adopted_site.is_some())
+            .all(|c| !c.include));
+        h.undo(&mut s).unwrap();
+        assert!(load(s.conn()).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn typical_area_warning() {
+        let c = crate::industry::builtin().unwrap();
+        let r = &c.recipes["food_factory"];
+        assert!(area_warning(r, 200_000.0).is_none());
+        let w = area_warning(r, 1_000_000.0).unwrap();
+        assert!(w.contains("工業団地全体") && w.contains("100 ha"), "{w}");
+        assert!(area_warning(&c.recipes["city"], 1e12).is_none());
     }
 }

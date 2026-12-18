@@ -10,11 +10,13 @@
 # weekday：曜日の変動の型（seasons.toml の [weekday.*]）
 # stores：倉庫が扱う品目。storage_t_m2：倉庫の保管密度 [t/m²]（階数を掛ける）
 # per_capita_kg_day：消費地の1人1日あたりの消費量 [kg]、per_capita_out_kg_day：発生量 [kg]
+# typical_area_max_m2：典型的な面積の上限 [m²]。超えると「工業団地全体を1工場にしていませんか」と注意する（F03 §3.2）
 
 # ---- 原料拠点 ----
 
 [[recipe]]
 id = "limestone_quarry"
+typical_area_max_m2 = 5000000
 name = "石灰石鉱山"
 kind = "raw"
 industry = "鉱業"
@@ -25,6 +27,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "coal_mine"
+typical_area_max_m2 = 5000000
 name = "炭鉱"
 kind = "raw"
 industry = "鉱業"
@@ -35,6 +38,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "farm"
+typical_area_max_m2 = 50000000
 name = "農産地"
 kind = "raw"
 industry = "農業"
@@ -45,6 +49,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "forest"
+typical_area_max_m2 = 50000000
 name = "林業地"
 kind = "raw"
 industry = "林業"
@@ -57,6 +62,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "cement_plant"
+typical_area_max_m2 = 1500000
 name = "セメント工場"
 kind = "processor"
 industry = "窯業・土石"
@@ -70,6 +76,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "refinery"
+typical_area_max_m2 = 5000000
 name = "製油所"
 kind = "processor"
 industry = "石油製品"
@@ -83,6 +90,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "chemical_plant"
+typical_area_max_m2 = 1000000
 name = "化学工場"
 kind = "processor"
 industry = "化学"
@@ -96,6 +104,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "steel_mill"
+typical_area_max_m2 = 10000000
 name = "製鉄所"
 kind = "processor"
 industry = "鉄鋼"
@@ -109,6 +118,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "electric_furnace"
+typical_area_max_m2 = 500000
 name = "電炉"
 kind = "processor"
 industry = "鉄鋼"
@@ -122,6 +132,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "paper_mill"
+typical_area_max_m2 = 1000000
 name = "製紙工場"
 kind = "processor"
 industry = "紙・パルプ"
@@ -135,6 +146,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "food_factory"
+typical_area_max_m2 = 300000
 name = "食品工場"
 kind = "processor"
 industry = "食料品"
@@ -148,6 +160,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "parts_factory"
+typical_area_max_m2 = 500000
 name = "自動車部品工場"
 kind = "processor"
 industry = "輸送機械"
@@ -161,6 +174,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "auto_plant"
+typical_area_max_m2 = 2000000
 name = "自動車工場"
 kind = "processor"
 industry = "輸送機械"
@@ -174,6 +188,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "electronics_plant"
+typical_area_max_m2 = 500000
 name = "電子部品工場"
 kind = "processor"
 industry = "電子部品"
@@ -187,6 +202,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "machinery_plant"
+typical_area_max_m2 = 500000
 name = "機械工場"
 kind = "processor"
 industry = "機械"
@@ -200,6 +216,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "goods_factory"
+typical_area_max_m2 = 300000
 name = "日用品工場"
 kind = "processor"
 industry = "日用品"
@@ -213,6 +230,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "recycling"
+typical_area_max_m2 = 300000
 name = "リサイクル施設"
 kind = "processor"
 industry = "廃棄物処理"
@@ -228,6 +246,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "power_plant"
+typical_area_max_m2 = 2000000
 name = "火力発電所"
 kind = "consumer"
 industry = "電力"
@@ -240,6 +259,7 @@ weekday = "continuous"
 
 [[recipe]]
 id = "warehouse"
+typical_area_max_m2 = 300000
 name = "倉庫・物流センター"
 kind = "warehouse"
 industry = "倉庫"
@@ -249,6 +269,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "cement_depot"
+typical_area_max_m2 = 100000
 name = "セメント基地"
 kind = "warehouse"
 industry = "倉庫"
@@ -258,6 +279,7 @@ weekday = "factory"
 
 [[recipe]]
 id = "oil_depot"
+typical_area_max_m2 = 500000
 name = "油槽所"
 kind = "warehouse"
 industry = "倉庫"

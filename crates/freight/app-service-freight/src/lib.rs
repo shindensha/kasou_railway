@@ -19,6 +19,7 @@
 //! - [`blocks`]：駅間区間と閉塞方式の設定（T-211）
 //! - [`industry`]：品目・種類のカタログとプレイヤーの調整の保存（FT-201・FT-202）
 //! - [`ports`]：港の取り込み・調整・詳細（FT-212・FT-213）
+//! - [`underlay`]：下絵の表示・分割・一括採用の候補（FT-207・FT-208・FT-210）
 //! - [`sites`]：拠点（工場・倉庫・消費地）の配置・編集と詳細（FT-206・FT-209・FT-211）
 //! - [`interlocking`]：進路・競合表と、連動で試す操作・自己点検（T-209・T-210）
 //!
@@ -44,6 +45,7 @@ pub mod station;
 pub mod stock;
 pub mod stock_presets;
 pub mod template;
+pub mod underlay;
 pub mod writer;
 
 pub use api::{ApiError, ApiResult};
