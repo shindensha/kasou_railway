@@ -623,7 +623,11 @@ pub(crate) mod tests {
             "E-IND-508"
         );
         // 退化多角形（面積 0）は拒否、細い L 字（重心が外に出る凹多角形）の縮めた形は通る
-        let flat = vec![c, geom::from_plane(c, [10.0, 0.0]), geom::from_plane(c, [20.0, 0.0])];
+        let flat = vec![
+            c,
+            geom::from_plane(c, [10.0, 0.0]),
+            geom::from_plane(c, [20.0, 0.0]),
+        ];
         assert_eq!(adopted_area(mill, Some(&flat)).unwrap_err().code, "E-IND-509");
         let l_pts = |s: f64| -> Vec<LonLat> {
             [
