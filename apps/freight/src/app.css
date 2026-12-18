@@ -633,3 +633,16 @@ input[type="text"] {
 .kr-num-wide {
   width: 6.5em;
 }
+
+/* ダイヤ（T-405・T-502） */
+.kr-diagram {
+  min-height: 320px;
+  overflow: hidden;
+}
+.kr-ok {
+  color: #1b5e20;
+}
+.kr-error {
+  color: #c62828;
+  font-weight: 600;
+}

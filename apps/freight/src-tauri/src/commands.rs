@@ -512,6 +512,42 @@ pub async fn stock_type_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()
     on_writer(&st, move |w| stk::edit(w, move |d| stk::delete_type(d, id))).await
 }
 
+/// 運行図表（路線の駅・列車のスジ・交換と追越し・競合、T-405・T-502）。
+#[tauri::command]
+pub async fn diagram_view(
+    st: State<'_, AppState>,
+    line_id: Option<i64>,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::view(w, line_id)).await
+}
+
+/// 列車の作成・変更（時刻は走行計算と余裕時分から、T-401・T-402。元に戻せる）。
+#[tauri::command]
+pub async fn train_save(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::SaveInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_save(w, input)).await
+}
+
+/// 列車の削除（元に戻せる）。
+#[tauri::command]
+pub async fn trains_delete(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::IdsInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_delete(w, input)).await
+}
+
+/// 列車の時刻の平行移動（元に戻せる）。
+#[tauri::command]
+pub async fn trains_shift(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::IdsInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_shift(w, input)).await
+}
+
 /// 貨車形式・貨車個体の一覧（FT-301）。
 #[tauri::command]
 pub async fn wagon_view(st: State<'_, AppState>) -> ApiResult<app_service_freight::wagons::WagonsView> {

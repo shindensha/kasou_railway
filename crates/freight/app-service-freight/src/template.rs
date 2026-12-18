@@ -1029,6 +1029,21 @@ pub(crate) mod tests {
         (n, id)
     }
 
+    /// x = `x0`〜`x1` を囲む駅を足す（線路は東西の直線、y = 0）。
+    pub(crate) fn add_station(n: &mut Network, name: &str, x0: f64, x1: f64) -> i64 {
+        save_station(
+            n,
+            &StationInput {
+                id: None,
+                name: name.into(),
+                kind: "freight".into(),
+                area: vec![ll(x0, -40.0), ll(x1, -40.0), ll(x1, 40.0), ll(x0, 40.0)],
+            },
+        )
+        .unwrap()
+        .1
+    }
+
     /// テンプレートを当てはめた駅
     pub(crate) fn templated(id: &str) -> (Network, i64) {
         let (mut n, st) = match id {

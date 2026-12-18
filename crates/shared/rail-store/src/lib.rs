@@ -69,4 +69,9 @@ static SHARED_MIGRATIONS: &[Migration] = &[
         name: "clearance",
         sql: include_str!("../migrations/shared/V8__clearance.sql"),
     },
+    Migration {
+        version: 9,
+        name: "timetable",
+        sql: include_str!("../migrations/shared/V9__timetable.sql"),
+    },
 ];

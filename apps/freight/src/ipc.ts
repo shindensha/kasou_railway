@@ -621,6 +621,14 @@ export const api = {
   stockConsistCouple: (id: number, other: number, atFront: boolean) =>
     call<void>(inv, "stock_consist_couple", { id, other, atFront }),
   stockConsistTurn: (id: number) => call<void>(inv, "stock_consist_turn", { id }),
+  // ダイヤ（M5、T-401・T-402・T-405・T-502）
+  diagramView: (lineId: number | null) => call<DiagramView>(inv, "diagram_view", { lineId }),
+  trainSave: (input: { view_line: number | null; train: TrainInput }) =>
+    call<DiagramView>(inv, "train_save", { input }),
+  trainsDelete: (input: { view_line: number | null; ids: number[] }) =>
+    call<DiagramView>(inv, "trains_delete", { input }),
+  trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
+    call<DiagramView>(inv, "trains_shift", { input }),
   // 貨車（M5、FT-301）
   wagonView: () => call<WagonsView>(inv, "wagon_view"),
   wagonSpecSave: (input: { type_id: number; spec: WagonSpec | null }) =>
@@ -785,6 +793,114 @@ export interface StockView {
   types: TypeView[];
   units: UnitView[];
   consists: ConsistView[];
+}
+
+// ---- ダイヤ（T-401・T-402・T-405・T-502） ----
+
+export interface ServiceKind {
+  id: number;
+  name: string;
+  color: string;
+  line_style: "solid" | "dashed" | "dashdot";
+  priority: number;
+  default_stop_rule: "all" | "ends";
+  is_freight: boolean;
+}
+
+export type StopKindCode = "origin" | "stop" | "pass" | "opstop" | "terminus";
+
+export interface StopView {
+  station: number;
+  station_name: string;
+  kind: StopKindCode;
+  arr: number | null;
+  dep: number | null;
+  track: number | null;
+  min_dwell_s: number | null;
+  km: number | null;
+}
+
+export interface TrainView {
+  id: number;
+  number: string;
+  kind_id: number;
+  kind_name: string;
+  color: string;
+  line_style: string;
+  name: string | null;
+  consist_id: number | null;
+  line_id: number;
+  reverse: boolean;
+  margin_rate: number;
+  down: boolean;
+  stops: StopView[];
+  on_line: boolean;
+}
+
+export interface LineStation {
+  id: number;
+  name: string;
+  from_m: number;
+  to_m: number;
+  km: number;
+  tracks: [number, string][];
+}
+
+export interface DiagramMark {
+  kind: "cross" | "overtake";
+  station: number;
+  km: number;
+  t: number;
+  trains: [number, number];
+}
+
+export type ConflictKind = "following" | "opposing" | "route" | "platform";
+
+export interface ConflictView {
+  kind: ConflictKind;
+  label: string;
+  trains: [number, number];
+  numbers: [string, string];
+  start: number;
+  end: number;
+  overlap_ms: number;
+  place: string;
+  km_from: number | null;
+  km_to: number | null;
+}
+
+export interface DiagramView {
+  lines: { id: number; name: string }[];
+  line_id: number | null;
+  stations: LineStation[];
+  kinds: ServiceKind[];
+  consists: [number, string][];
+  trains: TrainView[];
+  marks: DiagramMark[];
+  conflicts: ConflictView[];
+  warnings: string[];
+}
+
+export interface StopEdit {
+  station: number;
+  kind?: "stop" | "pass" | "opstop";
+  track?: number | null;
+  min_dwell_s?: number | null;
+}
+
+export interface TrainInput {
+  id?: number | null;
+  number: string;
+  kind_id: number;
+  name?: string | null;
+  consist_id: number | null;
+  line_id: number;
+  reverse: boolean;
+  from_station: number;
+  to_station: number;
+  dep_ms: number;
+  margin_rate?: number | null;
+  stops?: StopEdit[];
 }
 
 // ---- 貨車（FT-301） ----

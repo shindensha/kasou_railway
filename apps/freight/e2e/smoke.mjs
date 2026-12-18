@@ -292,6 +292,51 @@ try {
   await browser.execute((el) => el.click(), await browser.$("button=検修から出す"));
   await sleep(800);
 
+  // ダイヤ（T-405・T-502・T-401・T-402）：A駅→B駅の列車を作ると運行図表にスジが出る。同じ時刻に
+  // もう1本作ると続行競合が一覧に出て、1本を消すと競合がなくなる
+  await browser.execute(() => {
+    window.location.hash = "#/ws/diagram";
+  });
+  const newTrain = await browser.$("button=新しい列車");
+  await newTrain.waitForEnabled({ timeout: 15000 }).catch(() => undefined);
+  const makeTrain = async (no, dep) => {
+    await browser.execute((el) => el.click(), await browser.$("button=新しい列車"));
+    const num = await browser.$('input[aria-label="列車番号"]');
+    await num.waitForExist({ timeout: 10000 });
+    await num.setValue(no);
+    const depIn = await browser.$('input[aria-label="発車時刻"]');
+    await depIn.clearValue();
+    await depIn.setValue(dep);
+    await browser.execute((el) => el.click(), await browser.$("button=列車を作る"));
+    await browser.waitUntil(
+      async () => (await (await browser.$('table[aria-label="列車の一覧"]')).getText().catch(() => "")).includes(no),
+      { timeout: 15000 },
+    );
+  };
+  const made = await makeTrain("8091", "10:00").then(() => true, () => false);
+  check(made, "A駅→B駅の列車を作ると一覧に出る");
+  const diagramCanvas = await browser.$('canvas[aria-label="運行図表"]');
+  check(
+    made && (await diagramCanvas.getAttribute("data-trains")) === "1",
+    "運行図表にスジが1本描かれる",
+  );
+  const timeTable = await browser.$('table[aria-label="列車 8091 の時刻"]');
+  const ttText = (await timeTable.isExisting()) ? await timeTable.getText() : "";
+  check(/10:00:00/.test(ttText) && /10:\d\d:\d[05]/.test(ttText), `時刻が走行計算から決まる（${ttText.replace(/\s+/g, " ")}）`);
+  const dock = async () => (await (await browser.$('section[aria-label="競合の一覧"]')).getText().catch(() => ""));
+  check((await dock()).includes("競合はありません"), "1本なら競合はない");
+  await makeTrain("8093", "10:00").catch(() => undefined);
+  const conflictShown = await browser
+    .waitUntil(async () => (await dock()).includes("続行競合"), { timeout: 15000 })
+    .then(() => true, () => false);
+  check(conflictShown, `同じ時刻の2本目で続行競合が一覧に出る（${(await dock()).split("\n").slice(0, 3).join(" ")}）`);
+  await browser.saveScreenshot(resolve(shots, "13c-diagram.png"));
+  await browser.execute((el) => el.click(), await browser.$("button=列車を消す"));
+  const cleared = await browser
+    .waitUntil(async () => (await dock()).includes("競合はありません"), { timeout: 15000 })
+    .then(() => true, () => false);
+  check(cleared, "1本を消すと競合がなくなる");
+
   // 工場配置エディタ（FT-206・FT-211）：形を描いてセメント工場を置く → 能力＝面積×係数 → 詳細 → 種類・名前を直す → 消す
   await browser.execute(() => {
     window.location.hash = "#/ws/industry";
