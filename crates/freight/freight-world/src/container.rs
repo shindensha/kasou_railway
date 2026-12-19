@@ -230,7 +230,9 @@ impl ContainerSpec {
         if !(tonnes.is_finite() && tonnes > 0.0 && tonnes <= self.max_load_t + 1e-9) {
             return Err(ContainerRefusal::Overweight);
         }
-        if p.density_t_m3 > 0.0 && !(tonnes / p.density_t_m3 <= self.volume_m3 + 1e-9) {
+        if p.density_t_m3 > 0.0
+            && (!self.volume_m3.is_finite() || tonnes / p.density_t_m3 > self.volume_m3 + 1e-9)
+        {
             return Err(ContainerRefusal::Overvolume);
         }
         Ok(())
@@ -393,11 +395,11 @@ pub fn stow(
     let n = items.len();
     let total_len: f64 = items.iter().map(|i| i.length_m).sum();
     let used_m = total_len + gap_m * n.saturating_sub(1) as f64;
-    if !(used_m <= deck_m + 1e-9) {
+    if !used_m.is_finite() || used_m > deck_m + 1e-9 {
         return Err(StowError::TooLong { used_m, deck_m });
     }
     let gross_t: f64 = items.iter().map(|i| i.gross_t).sum();
-    if !(gross_t <= max_payload_t + 1e-9) {
+    if !gross_t.is_finite() || gross_t > max_payload_t + 1e-9 {
         return Err(StowError::Overweight {
             gross_t,
             max_t: max_payload_t,
@@ -429,7 +431,7 @@ pub fn stow(
         if !(s.is_finite() && *s >= -1e-9 && s + i.length_m <= deck_m + 1e-9) {
             return Err(StowError::Overlap);
         }
-        if k > 0 && !(*s >= starts[k - 1] + items[k - 1].length_m - 1e-9) {
+        if k > 0 && *s < starts[k - 1] + items[k - 1].length_m - 1e-9 {
             return Err(StowError::Overlap);
         }
     }
@@ -445,7 +447,7 @@ pub fn stow(
         0.0
     };
     let limit_m = deck_m * ratio;
-    if !(offset_m.abs() <= limit_m + 1e-9) {
+    if !offset_m.is_finite() || offset_m.abs() > limit_m + 1e-9 {
         return Err(StowError::Unbalanced { offset_m, limit_m });
     }
     Ok(StowPlan {
