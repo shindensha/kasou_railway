@@ -855,18 +855,42 @@ pub fn save_type(d: &mut StockData, id: Option<TypeId>, t: TypeDto) -> ApiResult
             Ok((label, id))
         }
         Some(id) => {
-            let slot = d
-                .types
-                .get_mut(&id)
-                .ok_or_else(|| err(303, format!("形式 {id} がありません")))?;
+            if !d.types.contains_key(&id) {
+                return Err(err(303, format!("形式 {id} がありません")));
+            }
             let label = format!("車両形式「{}」の変更", t.name);
             let wagon = t.category == "wagon";
-            *slot = t;
             if !wagon {
-                d.wagon_specs.remove(&id);
-                d.wagons
-                    .retain(|uid, _| d.units.get(uid).is_none_or(|u| u.type_id != id));
+                let carrying = d.units.values().filter(|u| u.type_id == id).find(|u| {
+                    d.containers.values().any(|x| {
+                        matches!(
+                            x.state.location,
+                            ContainerLocation::OnWagon { wagon: w, .. } if w == u.id
+                        )
+                    })
+                });
+                if let Some(u) = carrying {
+                    return Err(err(
+                        307,
+                        format!(
+                            "個体「{}」にコンテナが載っているので、貨車以外へ変えられません",
+                            u.code
+                        ),
+                    ));
+                }
             }
+            let mut next = d.clone();
+            if let Some(slot) = next.types.get_mut(&id) {
+                *slot = t;
+            }
+            if !wagon {
+                next.wagon_specs.remove(&id);
+                next.wagons
+                    .retain(|uid, _| next.units.get(uid).is_none_or(|u| u.type_id != id));
+            } else {
+                crate::containers::restow_all(&mut next).map_err(|e| err(307, e.message_ja))?;
+            }
+            *d = next;
             Ok((label, id))
         }
     }

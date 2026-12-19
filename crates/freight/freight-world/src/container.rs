@@ -227,10 +227,10 @@ impl ContainerSpec {
     /// 量も含めて積めるか。
     pub fn can_load(&self, p: &Product, tonnes: f64) -> Result<(), ContainerRefusal> {
         self.carries(p)?;
-        if tonnes > self.max_load_t + 1e-9 {
+        if !(tonnes.is_finite() && tonnes > 0.0 && tonnes <= self.max_load_t + 1e-9) {
             return Err(ContainerRefusal::Overweight);
         }
-        if p.density_t_m3 > 0.0 && tonnes / p.density_t_m3 > self.volume_m3 + 1e-9 {
+        if p.density_t_m3 > 0.0 && !(tonnes / p.density_t_m3 <= self.volume_m3 + 1e-9) {
             return Err(ContainerRefusal::Overvolume);
         }
         Ok(())
@@ -360,14 +360,46 @@ pub fn stow(
     items: &[StowItem],
     r: &StowRules,
 ) -> Result<StowPlan, StowError> {
+    if !(deck_m.is_finite() && deck_m > 0.0) {
+        return Err(StowError::TooLong {
+            used_m: 0.0,
+            deck_m: 0.0,
+        });
+    }
+    let gap_m = if r.gap_m.is_finite() {
+        r.gap_m.max(0.0)
+    } else {
+        0.0
+    };
+    let ratio = if r.max_offset_ratio.is_finite() {
+        r.max_offset_ratio.max(0.0)
+    } else {
+        0.0
+    };
+    if items
+        .iter()
+        .any(|i| !(i.length_m.is_finite() && i.length_m > 0.0))
+    {
+        return Err(StowError::Overlap);
+    }
+    if items
+        .iter()
+        .any(|i| !(i.gross_t.is_finite() && i.gross_t >= 0.0))
+        || !(max_payload_t.is_finite() && max_payload_t >= 0.0)
+    {
+        return Err(StowError::Overweight {
+            gross_t: f64::INFINITY,
+            max_t: max_payload_t,
+        });
+    }
     let n = items.len();
     let total_len: f64 = items.iter().map(|i| i.length_m).sum();
-    let used_m = total_len + r.gap_m * n.saturating_sub(1) as f64;
-    if used_m > deck_m + 1e-9 {
+    let used_m = total_len + gap_m * n.saturating_sub(1) as f64;
+    if !(used_m <= deck_m + 1e-9) {
         return Err(StowError::TooLong { used_m, deck_m });
     }
     let gross_t: f64 = items.iter().map(|i| i.gross_t).sum();
-    if gross_t > max_payload_t + 1e-9 {
+    if !(gross_t <= max_payload_t + 1e-9) {
         return Err(StowError::Overweight {
             gross_t,
             max_t: max_payload_t,
@@ -379,7 +411,7 @@ pub fn stow(
             .iter()
             .map(|i| {
                 let s = x;
-                x += i.length_m + r.gap_m;
+                x += i.length_m + gap_m;
                 s
             })
             .collect()
@@ -390,16 +422,16 @@ pub fn stow(
             .iter()
             .map(|i| {
                 let s = i.start_m.unwrap_or(x);
-                x = s + i.length_m + r.gap_m;
+                x = s + i.length_m + gap_m;
                 s
             })
             .collect()
     };
     for (k, (s, i)) in starts.iter().zip(items).enumerate() {
-        if *s < -1e-9 || s + i.length_m > deck_m + 1e-9 {
+        if !(s.is_finite() && *s >= -1e-9 && s + i.length_m <= deck_m + 1e-9) {
             return Err(StowError::Overlap);
         }
-        if k > 0 && *s < starts[k - 1] + items[k - 1].length_m - 1e-9 {
+        if k > 0 && !(*s >= starts[k - 1] + items[k - 1].length_m - 1e-9) {
             return Err(StowError::Overlap);
         }
     }
@@ -414,8 +446,8 @@ pub fn stow(
     } else {
         0.0
     };
-    let limit_m = deck_m * r.max_offset_ratio;
-    if offset_m.abs() > limit_m + 1e-9 {
+    let limit_m = deck_m * ratio;
+    if !(offset_m.abs() <= limit_m + 1e-9) {
         return Err(StowError::Unbalanced { offset_m, limit_m });
     }
     Ok(StowPlan {
@@ -542,6 +574,22 @@ mod tests {
         assert_eq!(stow(20.0, 40.5, &[c], &r), Err(StowError::Overlap));
         // 何も積まなければ空の計画
         assert_eq!(stow(20.0, 40.5, &[], &r).unwrap().gross_t, 0.0);
+        // NaN の位置・重さはすり抜けず拒否される
+        let nan_pos = StowItem {
+            length_m: 3.715,
+            gross_t: 5.0,
+            start_m: Some(f64::NAN),
+        };
+        assert_eq!(stow(20.0, 40.5, &[nan_pos], &r), Err(StowError::Overlap));
+        let nan_wt = StowItem {
+            length_m: 3.715,
+            gross_t: f64::NAN,
+            start_m: None,
+        };
+        assert!(matches!(
+            stow(20.0, 40.5, &[nan_wt], &r),
+            Err(StowError::Overweight { .. })
+        ));
     }
 
     #[test]

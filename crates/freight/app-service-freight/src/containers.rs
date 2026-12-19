@@ -23,10 +23,10 @@ use freight_world::container::{
     kind_label, sample_types, stow, ContainerLocation, ContainerSpec, ContainerState, ContainerStatus,
     StowItem, StowRules,
 };
-use freight_world::wagon::{CargoLoad, WagonCategory};
+use freight_world::wagon::{CargoLoad, WagonCategory, WagonStatus};
 use rail_runcalc::InstanceId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---- 画面に返す形 ----
 
@@ -324,7 +324,8 @@ pub fn save_type(
                     }
                 }
             }
-            d.container_types.insert(
+            let mut next = d.clone();
+            next.container_types.insert(
                 id,
                 ContainerTypeRec {
                     id,
@@ -332,7 +333,8 @@ pub fn save_type(
                     spec,
                 },
             );
-            restow_all(d)?;
+            restow_all(&mut next)?;
+            *d = next;
             Ok((format!("コンテナ形式「{name}」の変更"), id))
         }
         None => {
@@ -389,9 +391,12 @@ pub fn add_samples(d: &mut StockData) -> ApiResult<(String, ())> {
         first.get_or_insert(id);
     }
     if let Some(t) = first {
-        let start = (1..)
-            .find(|n| !d.containers.values().any(|c| c.number == format!("CA-{n:04}")))
-            .unwrap_or(1);
+        let start = d
+            .containers
+            .values()
+            .filter_map(|c| c.number.strip_prefix("CA-")?.parse::<u32>().ok())
+            .max()
+            .map_or(1, |m| m.saturating_add(1));
         add_containers(d, t, "CA-", start, 10)?;
     }
     Ok(("コンテナの見本の追加".into(), ()))
@@ -413,8 +418,11 @@ pub fn add_containers(
     if !(1..=500).contains(&count) {
         return Err(err(309, "一度に足せるのは 1〜500 個です"));
     }
+    let end = start
+        .checked_add(count)
+        .ok_or_else(|| err(309, "開始番号が大きすぎます"))?;
     let width = 4;
-    let numbers: Vec<String> = (start..start + count)
+    let numbers: Vec<String> = (start..end)
         .map(|n| format!("{prefix}{n:0width$}"))
         .collect();
     if let Some(n) = numbers
@@ -442,25 +450,28 @@ pub fn add_containers(
 }
 
 pub fn delete_containers(d: &mut StockData, ids: &[i64]) -> ApiResult<(String, ())> {
-    for id in ids {
+    let unique: BTreeSet<i64> = ids.iter().copied().collect();
+    for id in &unique {
         if !d.containers.contains_key(id) {
             return Err(err(303, format!("コンテナ {id} がありません")));
         }
     }
-    let wagons: Vec<InstanceId> = ids
+    let mut next = d.clone();
+    let wagons: BTreeSet<InstanceId> = unique
         .iter()
-        .filter_map(|id| match d.containers.get(id).map(|c| &c.state.location) {
+        .filter_map(|id| match next.containers.get(id).map(|c| &c.state.location) {
             Some(ContainerLocation::OnWagon { wagon, .. }) => Some(*wagon),
             _ => None,
         })
         .collect();
-    for id in ids {
-        d.containers.remove(id);
+    for id in &unique {
+        next.containers.remove(id);
     }
     for w in wagons {
-        restow(d, w)?;
+        restow(&mut next, w)?;
     }
-    Ok((format!("コンテナ {} 個の削除", ids.len()), ()))
+    *d = next;
+    Ok((format!("コンテナ {} 個の削除", unique.len()), ()))
 }
 
 /// コンテナに対する操作。
@@ -516,8 +527,8 @@ fn restow(d: &mut StockData, w: InstanceId) -> ApiResult<()> {
     Ok(())
 }
 
-fn restow_all(d: &mut StockData) -> ApiResult<()> {
-    let wagons: std::collections::BTreeSet<InstanceId> = d
+pub(crate) fn restow_all(d: &mut StockData) -> ApiResult<()> {
+    let wagons: BTreeSet<InstanceId> = d
         .containers
         .values()
         .filter_map(|c| match c.state.location {
@@ -531,9 +542,14 @@ fn restow_all(d: &mut StockData) -> ApiResult<()> {
     Ok(())
 }
 
+/// 貨車 `w` の上に載っているコンテナの総重量 [t]。
+pub(crate) fn wagon_gross_t(d: &StockData, w: InstanceId) -> f64 {
+    on_wagon(d, w).iter().map(|c| gross(d, c)).sum()
+}
+
 /// 編成の中のコンテナ車の積載を、載っているコンテナの総重量に合わせる。
 fn sync_load(d: &mut StockData, w: InstanceId) {
-    let total: f64 = on_wagon(d, w).iter().map(|c| gross(d, c)).sum();
+    let total = wagon_gross_t(d, w);
     for c in d.consists.values_mut() {
         for s in &mut c.consist.slots {
             if s.unit == w {
@@ -545,12 +561,18 @@ fn sync_load(d: &mut StockData, w: InstanceId) {
 
 /// コンテナ（複数可、選んだ順）に操作を当てる。1つでもできなければ何も変えない。
 pub fn act(d: &mut StockData, c: &Catalog, ids: &[i64], a: &ContainerAction) -> ApiResult<(String, ())> {
-    if ids.is_empty() {
+    let mut uniq: Vec<i64> = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if !uniq.contains(&id) {
+            uniq.push(id);
+        }
+    }
+    if uniq.is_empty() {
         return Err(err(310, "コンテナが選ばれていません"));
     }
     let mut next = d.clone();
     let mut touched: Vec<InstanceId> = Vec::new();
-    for id in ids {
+    for id in &uniq {
         let rec = next
             .containers
             .get(id)
@@ -605,6 +627,17 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[i64], a: &ContainerAction) -> 
                         format!("{code} はコンテナ車ではありません（貨車の区分を確かめてください）"),
                     ));
                 }
+                if matches!(
+                    next.wagons.get(wagon).map(|w| w.status),
+                    Some(WagonStatus::Maintenance)
+                ) {
+                    let code = next
+                        .units
+                        .get(wagon)
+                        .map(|u| u.code.clone())
+                        .unwrap_or_else(|| wagon.to_string());
+                    return Err(err(310, format!("{code} は検修中のため積付けできません")));
+                }
                 if matches!(st.location, ContainerLocation::OnWagon { wagon: w, .. } if w == *wagon) {
                     continue;
                 }
@@ -651,7 +684,7 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[i64], a: &ContainerAction) -> 
         ContainerAction::Unstow => "取りおろし",
         ContainerAction::Place { .. } => "置き場所の変更",
     };
-    Ok((format!("コンテナ {} 個の{what}", ids.len()), ()))
+    Ok((format!("コンテナ {} 個の{what}", uniq.len()), ()))
 }
 
 // ---- 書き込みスレッド ----
@@ -981,6 +1014,109 @@ mod tests {
             act(&mut d, &c, &[], &ContainerAction::Unstow).unwrap_err().code,
             "E-VEH-310"
         );
+        // 途中欠番（CA-0001 削除後）でも add_samples が重複せず続き番号を足す
+        add_samples(&mut d).unwrap();
+        assert!(d.containers.values().any(|x| x.number == "CA-0011"));
+        // 重複 ID の act・delete は 1 回分として安全に処理される
+        let (lbl, ()) = act(
+            &mut d,
+            &c,
+            &[cs[2], cs[2]],
+            &ContainerAction::Stow { wagon: koki[8] },
+        )
+        .unwrap();
+        assert!(lbl.contains("1 個"), "{lbl}");
+        let (dlbl, ()) = delete_containers(&mut d, &[cs[2], cs[2]]).unwrap();
+        assert!(dlbl.contains("1 個"), "{dlbl}");
+        // コンテナ搭載中の貨車に対する検修禁止・常備駅設定での積載維持・形式制約・save_type 原子性
+        let koki_tid = d.units[&koki[9]].type_id;
+        assert_eq!(
+            crate::wagons::act(
+                &mut d,
+                &c,
+                &[koki[9]],
+                &freight_world::wagon::WagonAction::Maintenance { on: true },
+            )
+            .unwrap_err()
+            .code,
+            "E-VEH-308"
+        );
+        // 空の貨車を検修に入れるとコンテナを積付けられない
+        crate::wagons::act(
+            &mut d,
+            &c,
+            &[koki[8]],
+            &freight_world::wagon::WagonAction::Maintenance { on: true },
+        )
+        .unwrap();
+        assert_eq!(
+            act(&mut d, &c, &cs[3..4], &ContainerAction::Stow { wagon: koki[8] })
+                .unwrap_err()
+                .code,
+            "E-VEH-310"
+        );
+        // 貨車操作（常備駅設定）でコンテナ総重量が編成スロットから消えない
+        let w0 = koki[0];
+        act(&mut d, &c, &cs[3..6], &ContainerAction::Stow { wagon: w0 }).unwrap();
+        let expected_load = wagon_gross_t(&d, w0);
+        crate::wagons::act(
+            &mut d,
+            &c,
+            &[w0],
+            &freight_world::wagon::WagonAction::SetHome { station: Some(1) },
+        )
+        .unwrap();
+        let slot_load = d
+            .consists
+            .values()
+            .flat_map(|x| &x.consist.slots)
+            .find(|s| s.unit == w0)
+            .unwrap()
+            .load_t;
+        assert!((slot_load - expected_load).abs() < 1e-9);
+        // コンテナ搭載中の貨車形式は設定解除・deck_m 縮小・貨車以外変更・max_payload_t 縮小が E-VEH-307
+        let snap = d.clone();
+        assert_eq!(
+            crate::wagons::save_spec(&mut d, &c, koki_tid, None).unwrap_err().code,
+            "E-VEH-307"
+        );
+        let mut short_deck = d.wagon_specs[&koki_tid].clone();
+        short_deck.deck_m = Some(5.0);
+        assert_eq!(
+            crate::wagons::save_spec(&mut d, &c, koki_tid, Some(short_deck))
+                .unwrap_err()
+                .code,
+            "E-VEH-307"
+        );
+        let mut as_coach = d.types[&koki_tid].clone();
+        as_coach.category = "coach".into();
+        assert_eq!(
+            crate::stock::save_type(&mut d, Some(koki_tid), as_coach)
+                .unwrap_err()
+                .code,
+            "E-VEH-307"
+        );
+        let mut low_pay = d.types[&koki_tid].clone();
+        low_pay.max_payload_t = 1.0;
+        assert_eq!(
+            crate::stock::save_type(&mut d, Some(koki_tid), low_pay)
+                .unwrap_err()
+                .code,
+            "E-VEH-307"
+        );
+        assert_eq!(d, snap);
+        // save_type で自重を上げて最大積載超過になると原子的にロールバックされる
+        let mut heavy_spec = d.container_types[&dry_t].spec.clone();
+        heavy_spec.tare_t = 10.0;
+        act(&mut d, &c, &cs[6..8], &ContainerAction::Stow { wagon: w0 }).unwrap();
+        let before_heavy = d.clone();
+        assert_eq!(
+            save_type(&mut d, &c, Some(dry_t), "CA形 12ft 有蓋", heavy_spec)
+                .unwrap_err()
+                .code,
+            "E-VEH-310"
+        );
+        assert_eq!(d, before_heavy);
     }
 
     #[test]

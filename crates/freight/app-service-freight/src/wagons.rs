@@ -228,6 +228,24 @@ pub fn save_spec(
                     format!("形式「{name}」の個体に状態があるので、設定を外せません"),
                 ));
             }
+            let carrying = d.units.values().filter(|u| u.type_id == id).find(|u| {
+                d.containers.values().any(|x| {
+                    matches!(
+                        x.state.location,
+                        freight_world::container::ContainerLocation::OnWagon { wagon, .. }
+                            if wagon == u.id
+                    )
+                })
+            });
+            if let Some(u) = carrying {
+                return Err(err(
+                    307,
+                    format!(
+                        "個体「{}」にコンテナが載っているので、設定を外せません",
+                        u.code
+                    ),
+                ));
+            }
             d.wagon_specs.remove(&id);
             Ok((format!("貨車形式「{name}」の設定の解除"), ()))
         }
@@ -287,7 +305,10 @@ pub fn save_spec(
                     format!("個体「{code}」の積荷を、この設定では運べません"),
                 ));
             }
-            d.wagon_specs.insert(id, s);
+            let mut next = d.clone();
+            next.wagon_specs.insert(id, s);
+            crate::containers::restow_all(&mut next).map_err(|e| err(307, e.message_ja))?;
+            *d = next;
             Ok((format!("貨車形式「{name}」の設定"), ()))
         }
     }
@@ -318,6 +339,20 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[InstanceId], a: &WagonAction) 
             .wagon_specs
             .get(&u.type_id)
             .ok_or_else(|| err(308, format!("形式「{}」の貨車の区分が設定されていません", t.name)))?;
+        if matches!(a, WagonAction::Maintenance { on: true }) {
+            let has_container = d.containers.values().any(|x| {
+                matches!(
+                    x.state.location,
+                    freight_world::container::ContainerLocation::OnWagon { wagon, .. } if wagon == *id
+                )
+            });
+            if has_container {
+                return Err(err(
+                    308,
+                    format!("{}：コンテナが載っているので検修に入れられません", u.code),
+                ));
+            }
+        }
         let in_consist = d.consist_of(*id).is_some();
         let mut st = next.get(id).cloned().unwrap_or_default();
         st.apply(a, spec, t.max_payload_t, c, in_consist)
@@ -329,11 +364,29 @@ pub fn act(d: &mut StockData, c: &Catalog, ids: &[InstanceId], a: &WagonAction) 
         }
     }
     d.wagons = next;
-    // 編成に入っている貨車の積荷の重さを、走行計算の積載に合わせる
+    // 編成に入っている貨車の積荷の重さを、走行計算の積載に合わせる（コンテナ車は積んだコンテナの総重量）
+    let container_units: Vec<InstanceId> = uniq
+        .iter()
+        .copied()
+        .filter(|uid| {
+            d.units
+                .get(uid)
+                .and_then(|u| d.wagon_specs.get(&u.type_id))
+                .is_some_and(|sp| sp.category == WagonCategory::Container)
+        })
+        .collect();
+    let gross_map: Vec<(InstanceId, f64)> = container_units
+        .iter()
+        .map(|&uid| (uid, crate::containers::wagon_gross_t(d, uid)))
+        .collect();
     for c in d.consists.values_mut() {
         for s in &mut c.consist.slots {
             if uniq.contains(&s.unit) {
-                s.load_t = d.wagons.get(&s.unit).map_or(0.0, WagonState::load_t);
+                if let Some((_, g)) = gross_map.iter().find(|(uid, _)| *uid == s.unit) {
+                    s.load_t = *g;
+                } else {
+                    s.load_t = d.wagons.get(&s.unit).map_or(0.0, WagonState::load_t);
+                }
             }
         }
     }

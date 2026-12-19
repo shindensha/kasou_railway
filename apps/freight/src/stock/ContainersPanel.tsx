@@ -21,6 +21,7 @@ type Props = {
 
 /** デッキの図：コンテナを長さの比で並べる */
 export function DeckBar({ deck }: { deck: DeckView }) {
+  const denom = deck.deck_m > 0 ? deck.deck_m : 1;
   return (
     <div
       aria-label={`${deck.code} のデッキ`}
@@ -38,8 +39,8 @@ export function DeckBar({ deck }: { deck: DeckView }) {
           title={number}
           style={{
             position: "absolute",
-            left: `${(start / deck.deck_m) * 100}%`,
-            width: `${(len / deck.deck_m) * 100}%`,
+            left: `${(start / denom) * 100}%`,
+            width: `${(len / denom) * 100}%`,
             top: 1,
             bottom: 1,
             background: "#5c6bc0",
@@ -49,6 +50,14 @@ export function DeckBar({ deck }: { deck: DeckView }) {
       ))}
     </div>
   );
+}
+
+/** 必須数値入力：空や非有限数は -1 にしてバックエンドの E-VEH-309 で日本語検証する */
+function parseReqNum(s: string): number {
+  const t = s.trim();
+  if (t === "") return -1;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : -1;
 }
 
 function TypeEditor({
@@ -73,9 +82,9 @@ function TypeEditor({
   const spec: ContainerSpec = {
     size,
     kind,
-    tare_t: Number(tare),
-    max_load_t: Number(maxLoad),
-    volume_m3: Number(vol),
+    tare_t: parseReqNum(tare),
+    max_load_t: parseReqNum(maxLoad),
+    volume_m3: parseReqNum(vol),
     products: s?.products ?? [],
     owner: s?.owner ?? "railway",
     hazmat_ok: hazmat,
@@ -188,23 +197,38 @@ export function ContainersPanel(p: Props) {
           ? c.location.kind !== "on_wagon"
           : c.status === filter),
   );
-  const selected = v.containers.filter((c) => sel.includes(c.id));
+  const shownMap = new Map(shown.map((c) => [c.id, c]));
+  // 絞り込みで見えているコンテナだけを対象にし、チェックした順を保つ
+  const selected = sel.flatMap((id) => {
+    const c = shownMap.get(id);
+    return c ? [c] : [];
+  });
   const act = (a: ContainerAction, ok: string) => {
     if (selected.length > 0) p.onEdit({ op: "act", ids: selected.map((c) => c.id), action: a }, ok);
   };
   const toggle = (id: number) =>
     setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const tn = Number(tonnes);
-  const wagonId = wagon ?? v.decks[0]?.wagon ?? null;
-  const typeForAdd = addType ?? v.types[0]?.id ?? null;
+  const tonnesOk = tonnes.trim() !== "" && Number.isFinite(tn) && tn > 0;
+  const addCountTrim = addCount.trim();
+  const addCountN = /^\d+$/.test(addCountTrim) ? Number(addCountTrim) : NaN;
+  const addCountOk = Number.isSafeInteger(addCountN) && addCountN >= 1 && addCountN <= 500;
+  const wagonId =
+    wagon != null && v.decks.some((d) => d.wagon === wagon) ? wagon : (v.decks[0]?.wagon ?? null);
+  const typeForAdd =
+    addType != null && v.types.some((x) => x.id === addType) ? addType : (v.types[0]?.id ?? null);
   const prefixOf = (id: number | null) => {
     const name = v.types.find((x) => x.id === id)?.name ?? "C";
     return `${name.split("形")[0] ?? "C"}-`;
   };
   const nextStart = (prefix: string) => {
-    let n = 1;
-    while (v.containers.some((c) => c.number === `${prefix}${String(n).padStart(4, "0")}`)) n++;
-    return n;
+    let max = 0;
+    for (const c of v.containers) {
+      if (!c.number.startsWith(prefix)) continue;
+      const tail = c.number.slice(prefix.length);
+      if (/^\d+$/.test(tail)) max = Math.max(max, Number(tail));
+    }
+    return max + 1;
   };
 
   return (
@@ -259,7 +283,7 @@ export function ContainersPanel(p: Props) {
       ) : null}
       {t ? (
         <TypeEditor
-          key={`${t.id}:${JSON.stringify(t.spec)}`}
+          key={`${t.id}:${t.name}:${JSON.stringify(t.spec)}`}
           view={v}
           t={t}
           busy={p.busy}
@@ -291,7 +315,7 @@ export function ContainersPanel(p: Props) {
         />
         <button
           type="button"
-          disabled={p.busy || typeForAdd == null || !(Number(addCount) >= 1)}
+          disabled={p.busy || typeForAdd == null || !addCountOk}
           onClick={() => {
             const prefix = prefixOf(typeForAdd);
             p.onEdit(
@@ -300,9 +324,9 @@ export function ContainersPanel(p: Props) {
                 type_id: typeForAdd!,
                 prefix,
                 start: nextStart(prefix),
-                count: Number(addCount),
+                count: addCountN,
               },
-              `コンテナを ${addCount} 個足しました`,
+              `コンテナを ${addCountN} 個足しました`,
             );
           }}
         >
@@ -382,7 +406,7 @@ export function ContainersPanel(p: Props) {
         />
         <button
           type="button"
-          disabled={p.busy || selected.length === 0 || product === "" || !(tn > 0)}
+          disabled={p.busy || selected.length === 0 || product === "" || !tonnesOk}
           onClick={() => act({ kind: "load", product, tonnes: tn }, "コンテナに積みました")}
         >
           コンテナに積込

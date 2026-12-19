@@ -160,4 +160,38 @@ describe("コンテナ（FT-302）", () => {
     expect(e).toMatchObject({ op: "save_type", id: null, name: "UTB形 20ft タンク" });
     expect(e.spec).toMatchObject({ size: "ft20", kind: "tank", hazmat_ok: true });
   });
+
+  it("絞り込みで隠れた選択を除外し、選んだ順・不正数値・欠番後の続き番号を守る", () => {
+    const onEdit = vi.fn();
+    render(<ContainersPanel view={view} busy={false} onEdit={onEdit} />);
+    // CA-0002 → CA-0001 の順に選ぶと、その順で積付けに渡される
+    fireEvent.click(screen.getByLabelText("CA-0002 を選ぶ"));
+    fireEvent.click(screen.getByLabelText("CA-0001 を選ぶ"));
+    fireEvent.click(screen.getByRole("button", { name: "貨車に積付け" }));
+    expect(onEdit.mock.calls[0]![0]).toMatchObject({ op: "act", ids: [2, 1] });
+    // 「貨車の外」に絞ると CA-0001 は非表示になり、操作対象から外れる
+    fireEvent.change(screen.getByLabelText("コンテナを絞る"), { target: { value: "off" } });
+    fireEvent.click(screen.getByRole("button", { name: "貨車に積付け" }));
+    expect(onEdit.mock.calls[1]![0]).toMatchObject({ op: "act", ids: [2] });
+    // 足す個数に小数や 500 超を入れると追加ボタンが無効
+    const addBtn = screen.getByRole("button", { name: "個体を足す" }) as HTMLButtonElement;
+    for (const bad of ["1.5", "0", "501", "abc"]) {
+      fireEvent.change(screen.getByLabelText("足す個数"), { target: { value: bad } });
+      expect(addBtn.disabled).toBe(true);
+    }
+    // 形式の数値欄に非数を入れても NaN ではなく -1 を送る
+    fireEvent.click(screen.getByRole("button", { name: "新しい形式" }));
+    fireEvent.change(screen.getByLabelText("コンテナ形式の名前"), { target: { value: "X" } });
+    fireEvent.change(screen.getByLabelText("自重"), { target: { value: "abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "形式を作る" }));
+    expect(onEdit.mock.calls[2]![0].spec.tare_t).toBe(-1);
+    cleanup();
+    // 途中欠番（CA-0001 なし、CA-0002 のみ）のときは最大番号 + 1 = 3 から足す
+    const gapped = { ...view, containers: [view.containers[1]!] };
+    const onEdit2 = vi.fn();
+    render(<ContainersPanel view={gapped} busy={false} onEdit={onEdit2} />);
+    fireEvent.change(screen.getByLabelText("足す個数"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "個体を足す" }));
+    expect(onEdit2.mock.calls[0]![0]).toMatchObject({ op: "add", start: 3, count: 2 });
+  });
 });

@@ -520,11 +520,7 @@ pub fn locos_for_path(net: &Network, stock: &StockData, steps: &[Travel]) -> Vec
             let c = vt.get(id)?.compat();
             steps
                 .iter()
-                .all(|x| {
-                    net.graph
-                        .segment(x.seg)
-                        .is_some_and(|s| s.attrs.check(&c).is_ok())
-                })
+                .all(|x| net.effective_attrs(x.seg).is_some_and(|a| a.check(&c).is_ok()))
                 .then(|| d.name.clone())
         })
         .collect()
@@ -1546,6 +1542,27 @@ pub(crate) mod tests {
         assert!(e.message_ja.contains("DD-A形"), "{}", e.message_ja);
         assert!(!e.message_ja.contains("EF-A形"), "{}", e.message_ja);
         assert_eq!(e.entity_ids, vec!["B駅"]);
+        // 狭小トンネル（実効建築限界）に入れない背高機関車は全区間候補から外れる
+        let mut s2 = s.clone();
+        s2.types
+            .values_mut()
+            .find(|t| t.name.starts_with("DD-A"))
+            .unwrap()
+            .height_m = 4.0;
+        let first_seg = steps[0].seg;
+        n.structures.insert(
+            first_seg,
+            vec![(
+                1,
+                rail_geo::structure::StructureSpan {
+                    kind: rail_geo::structure::StructureKind::Tunnel,
+                    from_m: 0.0,
+                    to_m: 50.0,
+                    manual: true,
+                },
+            )],
+        );
+        assert!(!locos_for_path(&n, &s2, &steps).iter().any(|x| x.starts_with("DD-A")));
     }
 
     #[test]
