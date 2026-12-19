@@ -10,11 +10,13 @@
 //! - [`port`]：港のふ頭の既定値と船の入出港（FT-212・FT-213）
 //! - [`site`]：拠点の規模と日ごとの見通し（FT-206・FT-209・FT-211）
 //! - [`wagon`]：貨車形式の貨物の項目と貨車個体の状態（FT-301）
+//! - [`container`]：コンテナの形式・個体とコンテナ車への積付け（FT-302）
 //!
 //! trace: FT-006
 
 pub mod calendar;
 pub mod catalog;
+pub mod container;
 pub mod geom;
 pub mod port;
 pub mod production;
@@ -60,6 +62,11 @@ static FREIGHT_MIGRATIONS: &[Migration] = &[
         version: 5,
         name: "wagon",
         sql: include_str!("../migrations/V5__wagon.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "container",
+        sql: include_str!("../migrations/V6__container.sql"),
     },
 ];
 

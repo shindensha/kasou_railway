@@ -167,7 +167,8 @@ pub fn presets() -> Vec<TypeDto> {
     ]
 }
 
-/// 見本を追加する：見本の形式（同じ名前がなければ）と、機関車1両＋コンテナ車10両（各 20t 積載）の編成。
+/// 見本を追加する：見本の形式（同じ名前がなければ）と、機関車1両＋コンテナ車10両（各 20t 積載）の編成、
+/// コンテナの見本（形式と 12ft 有蓋 10 個）。
 pub fn add_samples(d: &mut crate::stock::StockData) -> crate::api::ApiResult<(String, ())> {
     use crate::stock::{add_units, save_consist, save_type, AddUnitsInput, ConsistInput};
     let mut ids = Vec::new();
@@ -219,5 +220,7 @@ pub fn add_samples(d: &mut crate::stock::StockData) -> crate::api::ApiResult<(St
             slots,
         },
     )?;
+    // コンテナの見本（FT-302）：形式と 12ft 有蓋 10 個（未配置）
+    crate::containers::add_samples(d)?;
     Ok(("車両の見本の追加".into(), ()))
 }

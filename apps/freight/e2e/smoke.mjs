@@ -292,6 +292,33 @@ try {
   await browser.execute((el) => el.click(), await browser.$("button=検修から出す"));
   await sleep(800);
 
+  // コンテナ（FT-302）：見本の 12ft コンテナをコンテナ車に積付ける。6 個目はデッキ長の違反で積めない
+  const contTab = await browser.$('button[role="tab"]=コンテナ');
+  await browser.execute((el) => el.click(), contTab);
+  const contList = await browser.$('table[aria-label="コンテナの一覧"]');
+  const contShown = await contList.waitForExist({ timeout: 15000 }).then(() => true, () => false);
+  check(contShown && (await contList.getText()).includes("CA-0010"), "見本のコンテナ（12ft 有蓋 10 個）が一覧に出る");
+  const pickC = async (nums) => {
+    for (const n of nums) {
+      await browser.execute((el) => el.click(), await browser.$(`input[aria-label="${n} を選ぶ"]`));
+    }
+  };
+  await pickC(["CA-0001", "CA-0002", "CA-0003", "CA-0004", "CA-0005"]);
+  await browser.execute((el) => el.click(), await browser.$("button=貨車に積付け"));
+  const decks = async () => (await (await browser.$('table[aria-label="コンテナ車の積付け"]')).getText().catch(() => ""));
+  const stowed = await browser
+    .waitUntil(async () => (await decks()).includes("19.4 / 20 m"), { timeout: 10000 })
+    .then(() => true, () => false);
+  check(stowed, `12ft を 5 個積付けるとデッキ 20 m がほぼ埋まる（${(await decks()).split("\n").slice(0, 2).join(" ")}）`);
+  // 選んだ 5 個を外して、6 個目を同じ貨車へ
+  await pickC(["CA-0001", "CA-0002", "CA-0003", "CA-0004", "CA-0005", "CA-0006"]);
+  await browser.execute((el) => el.click(), await browser.$("button=貨車に積付け"));
+  const tooLong = await browser
+    .waitUntil(async () => (await (await browser.$("body")).getText()).includes("デッキ長を超えます"), { timeout: 10000 })
+    .then(() => true, () => false);
+  check(tooLong, "6 個目はデッキ長の違反で積めない");
+  await browser.saveScreenshot(resolve(shots, "13d-containers.png"));
+
   // ダイヤ（T-405・T-502・T-401・T-402）：A駅→B駅の列車を作ると運行図表にスジが出る。同じ時刻に
   // もう1本作ると続行競合が一覧に出て、1本を消すと競合がなくなる
   await browser.execute(() => {

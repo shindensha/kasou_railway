@@ -190,6 +190,8 @@ pub fn run() {
             commands::train_save,
             commands::trains_delete,
             commands::trains_shift,
+            commands::container_view,
+            commands::container_edit,
             commands::wagon_view,
             commands::wagon_spec_save,
             commands::wagon_act,

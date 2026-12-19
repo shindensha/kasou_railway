@@ -13,8 +13,10 @@
 //! - E-TT-502 列車・種別・路線・駅がない
 //! - E-TT-503 時刻を計算できない（編成がない・走行計算の誤り）
 //! - E-TT-504 経路に駅が見つからない（番線の指定・路線の向きを確かめる）
+//! - E-TT-505 編成が入れない区間がある（非電化区間・交直の境界など。付け替える駅と、全区間を走れる
+//!   機関車の形式を案内する、FT-306）
 //!
-//! trace: T-401, T-402, T-405, T-502
+//! trace: T-401, T-402, T-405, T-502, FT-306
 
 use crate::api::{ApiError, ApiResult};
 use crate::netmodel::{diff_tables, Rows, TableList};
@@ -467,8 +469,12 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
         stops,
         options: rail_runcalc::RunOptions::default(),
     };
-    let r =
-        rail_runcalc::compute_run(&dynm, &req).map_err(|e| err(503, format!("列車 {}：{e}", t.number)))?;
+    let r = rail_runcalc::compute_run(&dynm, &req).map_err(|e| match e {
+        rail_runcalc::RunError::Incompatible { at_m, reason } => {
+            loco_change_error(net, stock, t, &p, at_m, reason)
+        }
+        e => err(503, format!("列車 {}：{e}", t.number)),
+    })?;
     if r.total_ms.is_none() {
         return Err(err(
             503,
@@ -499,6 +505,65 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
         .map_err(|e| err(501, format!("列車 {}：{e}", t.number)))?;
     t.stops = tr.stops;
     Ok(())
+}
+
+// ---- 機関車の付替え（FT-306） ----
+
+/// 経路の全区間を走れる機関車の形式（名前）。
+pub fn locos_for_path(net: &Network, stock: &StockData, steps: &[Travel]) -> Vec<String> {
+    let vt = stock.vehicle_types();
+    stock
+        .types
+        .iter()
+        .filter(|(_, d)| d.category == "loco")
+        .filter_map(|(id, d)| {
+            let c = vt.get(id)?.compat();
+            steps
+                .iter()
+                .all(|x| net.effective_attrs(x.seg).is_some_and(|a| a.check(&c).is_ok()))
+                .then(|| d.name.clone())
+        })
+        .collect()
+}
+
+/// 編成が入れない区間に当たったときのエラー：手前の駅で機関車を付け替える案内（E-TT-505）。
+fn loco_change_error(
+    net: &Network,
+    stock: &StockData,
+    t: &TrainRec,
+    p: &TrainPath,
+    at_m: f64,
+    reason: rail_track::Incompat,
+) -> ApiError {
+    let before = t
+        .stops
+        .iter()
+        .zip(&p.station_s)
+        .rfind(|(_, s)| **s <= at_m)
+        .map(|(st, _)| station_name(net, st.station));
+    let mut msg = format!(
+        "列車 {}：始発から {:.1} km の所に入れません（{}）。",
+        t.number,
+        at_m / 1000.0,
+        reason.message_ja()
+    );
+    if matches!(
+        reason,
+        rail_track::Incompat::Power | rail_track::Incompat::DeadSection
+    ) {
+        if let Some(b) = &before {
+            msg.push_str(&format!("手前の{b}で機関車を付け替えてください。"));
+        }
+        let ok = locos_for_path(net, stock, &p.steps);
+        if ok.is_empty() {
+            msg.push_str("全区間を走れる機関車の形式はありません。");
+        } else {
+            msg.push_str(&format!("全区間を走れる機関車：{}", ok.join("・")));
+        }
+    }
+    let mut e = err(505, msg);
+    e.entity_ids = before.into_iter().collect();
+    e
 }
 
 // ---- 列車の作成・編集 ----
@@ -1447,6 +1512,59 @@ pub(crate) mod tests {
             mk(2, false, Some(200), Some(300), "stop"),
         ]);
         assert_eq!(m[0].kind, "cross");
+    }
+
+    /// 非電化区間に直流電気機関車の列車は入れない。手前の駅での付替えと、走れる形式を案内する（FT-306）
+    #[test]
+    fn electric_loco_cannot_enter_non_electrified() {
+        let (mut n, [a, b, c], s, mut d, cid, line) = setup();
+        let steps = line_steps(&n, line, false).unwrap();
+        let mut off = 0.0;
+        for st in &steps {
+            let len = seg_len(&n, st.seg);
+            if off > 6000.0 {
+                let mut at = n.graph.segment(st.seg).unwrap().attrs.clone();
+                at.electrification = rail_track::Electrification::None;
+                n.graph.set_attrs(st.seg, at).unwrap();
+            }
+            off += len;
+        }
+        // A→B は走れる
+        save_train(&mut d, &n, &s, &input("1", line, false, a, b, "10:00:00", cid)).unwrap();
+        // A→C は非電化区間で止まる
+        let e = save_train(&mut d, &n, &s, &input("2", line, false, a, c, "11:00:00", cid)).unwrap_err();
+        assert_eq!(e.code, "E-TT-505");
+        assert!(
+            e.message_ja.contains("B駅で機関車を付け替えて"),
+            "{}",
+            e.message_ja
+        );
+        assert!(e.message_ja.contains("DD-A形"), "{}", e.message_ja);
+        assert!(!e.message_ja.contains("EF-A形"), "{}", e.message_ja);
+        assert_eq!(e.entity_ids, vec!["B駅"]);
+        // 狭小トンネル（実効建築限界）に入れない背高機関車は全区間候補から外れる
+        let mut s2 = s.clone();
+        s2.types
+            .values_mut()
+            .find(|t| t.name.starts_with("DD-A"))
+            .unwrap()
+            .height_m = 4.0;
+        let first_seg = steps[0].seg;
+        n.structures.insert(
+            first_seg,
+            vec![(
+                1,
+                rail_geo::structure::StructureSpan {
+                    kind: rail_geo::structure::StructureKind::Tunnel,
+                    from_m: 0.0,
+                    to_m: 50.0,
+                    manual: true,
+                },
+            )],
+        );
+        assert!(!locos_for_path(&n, &s2, &steps)
+            .iter()
+            .any(|x| x.starts_with("DD-A")));
     }
 
     #[test]

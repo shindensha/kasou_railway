@@ -11,6 +11,7 @@ import {
   type RunView,
   type StockView,
   type WagonsView,
+  type ContainersView,
 } from "../ipc";
 import { loadRunOptions } from "../station/runOptions";
 import { ConsistEditor } from "./ConsistEditor";
@@ -19,21 +20,32 @@ import { RunPanel, type PlatformOption, type StationTrackOption } from "./RunPan
 import { TypeEditor } from "./TypeEditor";
 import { UnitsPanel } from "./UnitsPanel";
 import { WagonsPanel } from "./WagonsPanel";
+import { ContainersPanel } from "./ContainersPanel";
 
-type Tab = "consist" | "unit" | "wagon" | "type";
+type Tab = "consist" | "unit" | "wagon" | "container" | "type";
 const TABS: [Tab, string][] = [
   ["consist", "編成"],
   ["unit", "個体"],
   ["wagon", "貨車"],
+  ["container", "コンテナ"],
   ["type", "形式"],
 ];
 
 const EMPTY: StockView = { types: [], units: [], consists: [] };
 const EMPTY_WAGONS: WagonsView = { categories: [], types: [], wagons: [], products: [] };
+const EMPTY_CONTAINERS: ContainersView = {
+  types: [],
+  containers: [],
+  decks: [],
+  sizes: [],
+  kinds: [],
+  products: [],
+};
 
 export function useStockWorkspace(active: boolean, hasProject: boolean) {
   const [view, setView] = useState<StockView>(EMPTY);
   const [wagons, setWagons] = useState<WagonsView>(EMPTY_WAGONS);
+  const [containers, setContainers] = useState<ContainersView>(EMPTY_CONTAINERS);
   const [lines, setLines] = useState<NetView["lines"]>([]);
   const [stTracks, setStTracks] = useState<StationTrackOption[]>([]);
   const [stPlatforms, setStPlatforms] = useState<PlatformOption[]>([]);
@@ -50,6 +62,7 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     if (!hasProject) {
       setView(EMPTY);
       setWagons(EMPTY_WAGONS);
+      setContainers(EMPTY_CONTAINERS);
       setLines([]);
       setStTracks([]);
       setStPlatforms([]);
@@ -60,11 +73,18 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
     }
     if (!active) return;
     let alive = true;
-    Promise.all([api.stockView(), api.networkView(), loadRunOptions(), api.wagonView()]).then(
-      ([v, n, o, w]) => {
+    Promise.all([
+      api.stockView(),
+      api.networkView(),
+      loadRunOptions(),
+      api.wagonView(),
+      api.containerView(),
+    ]).then(
+      ([v, n, o, w, cv]) => {
         if (!alive) return;
         setView(v);
         setWagons(w);
+        setContainers(cv);
         setLines(n.lines);
         setStTracks(o.tracks);
         setStPlatforms(o.platforms);
@@ -184,6 +204,12 @@ export function useStockWorkspace(active: boolean, hasProject: boolean) {
             )
           }
           onAct={(ids, action) => fire(() => api.wagonAct({ ids, action }))}
+        />
+      ) : tab === "container" ? (
+        <ContainersPanel
+          view={containers}
+          busy={busy}
+          onEdit={(e, ok) => fire(() => api.containerEdit(e), ok)}
         />
       ) : tab === "unit" ? (
         <UnitsPanel
