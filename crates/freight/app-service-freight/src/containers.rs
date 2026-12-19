@@ -422,9 +422,7 @@ pub fn add_containers(
         .checked_add(count)
         .ok_or_else(|| err(309, "開始番号が大きすぎます"))?;
     let width = 4;
-    let numbers: Vec<String> = (start..end)
-        .map(|n| format!("{prefix}{n:0width$}"))
-        .collect();
+    let numbers: Vec<String> = (start..end).map(|n| format!("{prefix}{n:0width$}")).collect();
     if let Some(n) = numbers
         .iter()
         .find(|n| d.containers.values().any(|c| &c.number == *n))
@@ -1077,7 +1075,9 @@ mod tests {
         // コンテナ搭載中の貨車形式は設定解除・deck_m 縮小・貨車以外変更・max_payload_t 縮小が E-VEH-307
         let snap = d.clone();
         assert_eq!(
-            crate::wagons::save_spec(&mut d, &c, koki_tid, None).unwrap_err().code,
+            crate::wagons::save_spec(&mut d, &c, koki_tid, None)
+                .unwrap_err()
+                .code,
             "E-VEH-307"
         );
         let mut short_deck = d.wagon_specs[&koki_tid].clone();

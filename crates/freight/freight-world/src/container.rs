@@ -382,9 +382,7 @@ pub fn stow(
     {
         return Err(StowError::Overlap);
     }
-    if items
-        .iter()
-        .any(|i| !(i.gross_t.is_finite() && i.gross_t >= 0.0))
+    if items.iter().any(|i| !(i.gross_t.is_finite() && i.gross_t >= 0.0))
         || !(max_payload_t.is_finite() && max_payload_t >= 0.0)
     {
         return Err(StowError::Overweight {

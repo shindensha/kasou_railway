@@ -240,10 +240,7 @@ pub fn save_spec(
             if let Some(u) = carrying {
                 return Err(err(
                     307,
-                    format!(
-                        "個体「{}」にコンテナが載っているので、設定を外せません",
-                        u.code
-                    ),
+                    format!("個体「{}」にコンテナが載っているので、設定を外せません", u.code),
                 ));
             }
             d.wagon_specs.remove(&id);

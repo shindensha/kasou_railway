@@ -1562,7 +1562,9 @@ pub(crate) mod tests {
                 },
             )],
         );
-        assert!(!locos_for_path(&n, &s2, &steps).iter().any(|x| x.starts_with("DD-A")));
+        assert!(!locos_for_path(&n, &s2, &steps)
+            .iter()
+            .any(|x| x.starts_with("DD-A")));
     }
 
     #[test]
