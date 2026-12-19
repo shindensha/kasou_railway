@@ -629,6 +629,9 @@ export const api = {
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
     call<DiagramView>(inv, "trains_shift", { input }),
+  // コンテナ（M5、FT-302）
+  containerView: () => call<ContainersView>(inv, "container_view"),
+  containerEdit: (input: ContainerEdit) => call<ContainersView>(inv, "container_edit", { input }),
   // 貨車（M5、FT-301）
   wagonView: () => call<WagonsView>(inv, "wagon_view"),
   wagonSpecSave: (input: { type_id: number; spec: WagonSpec | null }) =>
@@ -902,6 +905,92 @@ export interface TrainInput {
   margin_rate?: number | null;
   stops?: StopEdit[];
 }
+
+// ---- コンテナ（FT-302） ----
+
+export type ContainerSize = "ft12" | "ft20" | "ft31" | "ft40";
+export type ContainerKind = "dry" | "reefer" | "ventilated" | "tank" | "bulk" | "special";
+
+export interface ContainerSpec {
+  size: ContainerSize;
+  kind: ContainerKind;
+  tare_t: number;
+  max_load_t: number;
+  volume_m3: number;
+  products: string[];
+  owner: "railway" | "private";
+  hazmat_ok: boolean;
+  high_cube: boolean;
+}
+
+export type ContainerLocation =
+  | { kind: "unplaced" }
+  | { kind: "on_wagon"; wagon: number; slot: number; start_m: number }
+  | { kind: "at_station"; station: number }
+  | { kind: "at_site"; site: number };
+
+export interface ContainerTypeView {
+  id: number;
+  name: string;
+  spec: ContainerSpec;
+  size_label: string;
+  kind_label: string;
+  length_m: number;
+  count: number;
+  carries: [string, string][];
+}
+
+export interface ContainerView {
+  id: number;
+  number: string;
+  type_id: number;
+  type_name: string;
+  size_label: string;
+  kind_label: string;
+  status: "empty" | "loaded";
+  status_label: string;
+  location: ContainerLocation;
+  location_label: string;
+  load: { product: string; tonnes: number } | null;
+  product_name: string | null;
+  gross_t: number;
+}
+
+export interface DeckView {
+  wagon: number;
+  code: string;
+  deck_m: number;
+  max_payload_t: number;
+  used_m: number;
+  gross_t: number;
+  offset_m: number;
+  items: [number, string, number, number][];
+  consist_label: string | null;
+}
+
+export interface ContainersView {
+  types: ContainerTypeView[];
+  containers: ContainerView[];
+  decks: DeckView[];
+  sizes: [ContainerSize, string, number][];
+  kinds: [ContainerKind, string][];
+  products: [string, string][];
+}
+
+export type ContainerAction =
+  | { kind: "load"; product: string; tonnes: number }
+  | { kind: "unload" }
+  | { kind: "stow"; wagon: number }
+  | { kind: "unstow" }
+  | { kind: "place"; location: ContainerLocation };
+
+export type ContainerEdit =
+  | { op: "save_type"; id: number | null; name: string; spec: ContainerSpec }
+  | { op: "delete_type"; id: number }
+  | { op: "add_samples" }
+  | { op: "add"; type_id: number; prefix: string; start: number; count: number }
+  | { op: "delete"; ids: number[] }
+  | { op: "act"; ids: number[]; action: ContainerAction };
 
 // ---- 貨車（FT-301） ----
 

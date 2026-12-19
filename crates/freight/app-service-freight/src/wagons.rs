@@ -250,6 +250,23 @@ pub fn save_spec(
                 e.entity_ids.dedup();
                 return Err(e);
             }
+            // コンテナを載せている個体があれば、コンテナ車から区分を変えられない（FT-302）
+            if s.category != WagonCategory::Container {
+                let carrying = d.units.values().filter(|u| u.type_id == id).find(|u| {
+                    d.containers.values().any(|x| {
+                        matches!(x.state.location, freight_world::container::ContainerLocation::OnWagon { wagon, .. } if wagon == u.id)
+                    })
+                });
+                if let Some(u) = carrying {
+                    return Err(err(
+                        307,
+                        format!(
+                            "個体「{}」にコンテナが載っているので、区分を変えられません",
+                            u.code
+                        ),
+                    ));
+                }
+            }
             // 積荷のある個体の区分・専用品目・容積を変えると積荷と合わなくなるので禁止
             let loaded = d.units.values().filter(|u| u.type_id == id).find_map(|u| {
                 let l = d.wagons.get(&u.id)?.load.as_ref()?;

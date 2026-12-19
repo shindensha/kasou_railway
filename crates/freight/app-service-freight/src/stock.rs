@@ -16,6 +16,7 @@
 use crate::api::{ApiError, ApiResult};
 use crate::netmodel::{diff_tables, Rows, TableList};
 use crate::network::{dead_from_str, elec_from_str, gauges_from_str};
+use freight_world::container::{ContainerLocation, ContainerSpec, ContainerState};
 use freight_world::wagon::{WagonSpec, WagonState, WagonStatus};
 use rail_core::ErrorCode;
 use rail_runcalc::dynamics::TrainSummary;
@@ -228,9 +229,30 @@ pub struct StockData {
     pub wagon_specs: BTreeMap<TypeId, WagonSpec>,
     /// 貨車個体の状態（行がなければ空車・置き場所なし）
     pub wagons: BTreeMap<InstanceId, WagonState>,
+    /// コンテナ形式（FT-302、貨物拡張スキーマ v6）
+    pub container_types: BTreeMap<i64, ContainerTypeRec>,
+    /// コンテナ個体
+    pub containers: BTreeMap<i64, ContainerRec>,
 }
 
-const STOCK_TABLES: [(&str, &[&str]); 8] = [
+/// コンテナ形式（名前と貨物の項目）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ContainerTypeRec {
+    pub id: i64,
+    pub name: String,
+    pub spec: ContainerSpec,
+}
+
+/// コンテナ個体。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ContainerRec {
+    pub id: i64,
+    pub type_id: i64,
+    pub number: String,
+    pub state: ContainerState,
+}
+
+const STOCK_TABLES: [(&str, &[&str]); 10] = [
     ("vehicle_type", &["id"]),
     ("perf_curve", &["vehicle_type_id", "seq"]),
     ("tonnage_rating", &["vehicle_type_id", "seq"]),
@@ -239,6 +261,8 @@ const STOCK_TABLES: [(&str, &[&str]); 8] = [
     ("consist_slot", &["consist_id", "position"]),
     ("f_wagon_type", &["vehicle_type_id"]),
     ("f_wagon", &["unit_id"]),
+    ("f_container_type", &["id"]),
+    ("f_container", &["id"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
@@ -362,6 +386,28 @@ impl StockData {
                 obj(json!({
                     "vehicle_type_id": id, "category": w.category.code(),
                     "spec_json": serde_json::to_string(w).unwrap_or_default(),
+                })),
+            );
+        }
+        for (&id, t) in &self.container_types {
+            out.insert(
+                ("f_container_type", vec![id]),
+                obj(json!({
+                    "id": id, "name": t.name,
+                    "spec_json": serde_json::to_string(&t.spec).unwrap_or_default(),
+                })),
+            );
+        }
+        for (&id, c) in &self.containers {
+            let wagon = match &c.state.location {
+                ContainerLocation::OnWagon { wagon, .. } => Some(*wagon),
+                _ => None,
+            };
+            out.insert(
+                ("f_container", vec![id]),
+                obj(json!({
+                    "id": id, "type_id": c.type_id, "number": c.number, "wagon_id": wagon,
+                    "state_json": serde_json::to_string(&c.state).unwrap_or_default(),
                 })),
             );
         }
@@ -548,6 +594,54 @@ pub fn load(conn: &Connection) -> ApiResult<StockData> {
             if d.types.contains_key(&id) {
                 d.wagon_specs.insert(id, serde_json::from_str(&j).map_err(db)?);
             }
+        }
+        let mut st = conn
+            .prepare("SELECT id, name, spec_json FROM f_container_type ORDER BY id")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (id, name, j) = x.map_err(db)?;
+            d.container_types.insert(
+                id,
+                ContainerTypeRec {
+                    id,
+                    name,
+                    spec: serde_json::from_str(&j).map_err(db)?,
+                },
+            );
+        }
+        let mut st = conn
+            .prepare("SELECT id, type_id, number, state_json FROM f_container ORDER BY id")
+            .map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(db)?;
+        for x in rows {
+            let (id, type_id, number, j) = x.map_err(db)?;
+            d.containers.insert(
+                id,
+                ContainerRec {
+                    id,
+                    type_id,
+                    number,
+                    state: serde_json::from_str(&j).map_err(db)?,
+                },
+            );
         }
         let mut st = conn
             .prepare("SELECT unit_id, state_json FROM f_wagon ORDER BY unit_id")
@@ -874,6 +968,12 @@ pub fn delete_units(d: &mut StockData, ids: Vec<InstanceId>) -> ApiResult<(Strin
     for id in &ids {
         d.units.remove(id);
         d.wagons.remove(id);
+    }
+    // 消した貨車に載っていたコンテナは降ろす（置き場所なし）
+    for c in d.containers.values_mut() {
+        if matches!(c.state.location, ContainerLocation::OnWagon { wagon, .. } if ids.contains(&wagon)) {
+            c.state.location = ContainerLocation::Unplaced;
+        }
     }
     Ok((format!("個体 {} 個の削除", ids.len()), ()))
 }

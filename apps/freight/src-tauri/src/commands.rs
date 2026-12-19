@@ -548,6 +548,23 @@ pub async fn trains_shift(
     on_writer(&st, move |w| app_service_freight::timetable::run_shift(w, input)).await
 }
 
+/// コンテナ形式・個体・コンテナ車の積付けの一覧（FT-302）。
+#[tauri::command]
+pub async fn container_view(
+    st: State<'_, AppState>,
+) -> ApiResult<app_service_freight::containers::ContainersView> {
+    on_writer(&st, app_service_freight::containers::view).await
+}
+
+/// コンテナ形式・個体の編集と、積込・積付けなどの操作（FT-302、元に戻せる）。
+#[tauri::command]
+pub async fn container_edit(
+    st: State<'_, AppState>,
+    input: app_service_freight::containers::ContainerEdit,
+) -> ApiResult<app_service_freight::containers::ContainersView> {
+    on_writer(&st, move |w| app_service_freight::containers::run_edit(w, input)).await
+}
+
 /// 貨車形式・貨車個体の一覧（FT-301）。
 #[tauri::command]
 pub async fn wagon_view(st: State<'_, AppState>) -> ApiResult<app_service_freight::wagons::WagonsView> {
