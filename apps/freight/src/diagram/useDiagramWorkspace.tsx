@@ -3,7 +3,13 @@
 // trace: T-405, T-502, T-401, T-402
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
-import { api, type DiagramView, type TrainInput } from "../ipc";
+import {
+  api,
+  type AdjustPolicy,
+  type AdjustReport,
+  type DiagramView,
+  type TrainInput,
+} from "../ipc";
 import { DiagramCanvas } from "./DiagramCanvas";
 import { fitWindow, fmtTime, MINUTE } from "./draw";
 import { TrainForm } from "./TrainForm";
@@ -113,6 +119,33 @@ export function ConflictList(p: {
   );
 }
 
+/** 自動調整の結果（採った案と比べた J） */
+export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) {
+  const r = p.report;
+  return (
+    <section aria-label="自動調整の結果" className="kr-track">
+      <h2>
+        自動調整：{r.solved ? `列車 ${r.changed} 本を変更` : "解けませんでした"}
+        {r.j != null ? `（J = ${r.j.toFixed(1)}）` : ""}
+      </h2>
+      {r.reason ? <p className="kr-warn">{r.reason}</p> : null}
+      {r.steps.length > 0 ? (
+        <ol>
+          {r.steps.map((s, i) => (
+            <li key={i}>{s}</li>
+          ))}
+        </ol>
+      ) : null}
+      <p className="kr-small">
+        「元に戻す」で調整の前に戻せます。駅の中の番線の競合は自動調整では直しません。
+      </p>
+      <button type="button" onClick={p.onClose}>
+        閉じる
+      </button>
+    </section>
+  );
+}
+
 export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [view, setView] = useState<DiagramView>(EMPTY);
   const [lineId, setLineId] = useState<number | null>(null);
@@ -121,6 +154,8 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [busy, setBusy] = useState(false);
   const [win, setWin] = useState<[number, number] | null>(null);
   const [tick, setTick] = useState(0);
+  const [policy, setPolicy] = useState<AdjustPolicy>("express_first");
+  const [report, setReport] = useState<AdjustReport | null>(null);
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
   useEffect(() => {
@@ -131,6 +166,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         setSelected(null);
         setCreating(false);
         setWin(null);
+        setReport(null);
       }
       return;
     }
@@ -169,13 +205,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     setSelected(id);
     setCreating(false);
     const target = view.trains.find((t) => t.id === id);
-    if (
-      target &&
-      target.line_id !== vl &&
-      view.lines.some((l) => l.id === target.line_id)
-    ) {
+    if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
       setWin(null);
+      setReport(null);
     }
   };
   const save = (t: TrainInput) =>
@@ -205,6 +238,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onChange={(e) => {
             setLineId(Number(e.target.value));
             setWin(null);
+            setReport(null);
           }}
         >
           {view.lines.map((l) => (
@@ -238,6 +272,48 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onClick={() => setWin(fitWindow(view))}
         >
           全体を表示
+        </button>
+      </div>
+      <div className="kr-row">
+        <select
+          aria-label="調整の方針"
+          value={policy}
+          onChange={(e) => setPolicy(e.target.value as AdjustPolicy)}
+        >
+          <option value="express_first">急行列車優先</option>
+          <option value="first_come">先着列車優先</option>
+          <option value="min_delay">遅れの合計を最小に</option>
+        </select>
+        <button
+          type="button"
+          disabled={
+            busy ||
+            vl == null ||
+            view.conflicts.length === 0 ||
+            view.trains.filter((t) => t.on_line).length < 2
+          }
+          onClick={() => {
+            if (vl == null) return;
+            setBusy(true);
+            api.trainsAdjust({ line_id: vl, policy }).then(
+              (r) => {
+                setBusy(false);
+                setView(r.diagram);
+                setReport(r.report);
+                if (r.report.solved) {
+                  toast.success(`自動調整：列車 ${r.report.changed} 本を変えました`);
+                } else {
+                  toast.error(`自動調整できません：${r.report.reason ?? ""}`);
+                }
+              },
+              (e: ApiError) => {
+                setBusy(false);
+                toast.error(formatApiError(e));
+              },
+            );
+          }}
+        >
+          自動調整
         </button>
       </div>
       {creating ? (
@@ -353,23 +429,22 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     );
 
   const dock = hasProject ? (
-    <ConflictList
-      view={view}
-      onPick={(id, t) => {
-        setSelected(id);
-        setCreating(false);
-        const target = view.trains.find((x) => x.id === id);
-        if (
-          target &&
-          target.line_id !== vl &&
-          view.lines.some((l) => l.id === target.line_id)
-        ) {
-          setLineId(target.line_id);
-        }
-        const span = win ? win[1] - win[0] : 60 * MINUTE;
-        setWin([t - span / 2, t + span / 2]);
-      }}
-    />
+    <>
+      {report ? <AdjustSummary report={report} onClose={() => setReport(null)} /> : null}
+      <ConflictList
+        view={view}
+        onPick={(id, t) => {
+          setSelected(id);
+          setCreating(false);
+          const target = view.trains.find((x) => x.id === id);
+          if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
+            setLineId(target.line_id);
+          }
+          const span = win ? win[1] - win[0] : 60 * MINUTE;
+          setWin([t - span / 2, t + span / 2]);
+        }}
+      />
+    </>
   ) : null;
 
   return { right, center, dock, refresh };

@@ -18,7 +18,7 @@ import {
   type Viewport,
 } from "./draw";
 import { TrainForm } from "./TrainForm";
-import { ConflictList } from "./useDiagramWorkspace";
+import { AdjustSummary, ConflictList } from "./useDiagramWorkspace";
 
 afterEach(cleanup);
 
@@ -345,5 +345,38 @@ describe("競合の一覧（T-502 の警告表示）", () => {
     cleanup();
     render(<ConflictList view={{ ...base, conflicts: [] }} onPick={onPick} />);
     expect(screen.getByText("競合はありません。")).toBeTruthy();
+  });
+});
+
+describe("自動調整の結果（T-503・T-504）", () => {
+  it("採った案と比べた J、解けないときは理由を出す", () => {
+    const onClose = vi.fn();
+    render(
+      <AdjustSummary
+        report={{
+          solved: true,
+          steps: ["B駅–C駅：8092 を先に通し、8091 が待つ（8092 先 J=213.0、8091 先 J=450.0）"],
+          j: 213,
+          changed: 1,
+          reason: null,
+        }}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByText(/列車 1 本を変更/)).toBeTruthy();
+    expect(screen.getByText(/J = 213.0/)).toBeTruthy();
+    expect(screen.getByText(/8091 が待つ/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+    expect(onClose).toHaveBeenCalled();
+    cleanup();
+    render(
+      <AdjustSummary
+        report={{ solved: false, steps: [], j: null, changed: 0, reason: "反復の上限に達しました" }}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByText(/解けませんでした/)).toBeTruthy();
+    expect(screen.getByText("反復の上限に達しました")).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
   });
 });
