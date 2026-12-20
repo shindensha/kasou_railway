@@ -1,17 +1,21 @@
-// ダイヤモード（M5）：運行図表（中央）、列車の一覧と作成・変更（右）、競合の一覧（下ドック）。
+// ダイヤモード（M5）：運行図表（中央）、列車の一覧と作成・変更（右）、下ドックに競合の一覧と時刻表。
 // 競合は保存のたびに検出し、図表に赤い帯と×、一覧に種類・場所・時刻を出す（T-502 の警告表示）。
-// trace: T-405, T-502, T-401, T-402
+// 時刻表（T-404）はキーボードだけで時刻・扱い・列車番号・種別・列車名を直せる。図表とは同じ
+// データを見るので、セルを直すと図表も描き直す。
+// trace: T-405, T-502, T-401, T-402, T-404
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
   type AdjustPolicy,
   type AdjustReport,
+  type CellEdit,
   type DiagramView,
   type TrainInput,
 } from "../ipc";
 import { DiagramCanvas } from "./DiagramCanvas";
 import { fitWindow, fmtTime, MINUTE } from "./draw";
+import { TimetableGrid } from "./TimetableGrid";
 import { TrainForm } from "./TrainForm";
 
 const EMPTY: DiagramView = {
@@ -156,6 +160,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [tick, setTick] = useState(0);
   const [policy, setPolicy] = useState<AdjustPolicy>("express_first");
   const [report, setReport] = useState<AdjustReport | null>(null);
+  const [dockTab, setDockTab] = useState<"conflicts" | "grid">("conflicts");
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
   useEffect(() => {
@@ -201,6 +206,21 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
 
   const train = view.trains.find((t) => t.id === selected) ?? null;
   const vl = view.line_id;
+  const editCell = (e: CellEdit): Promise<boolean> => {
+    setBusy(true);
+    return api.trainCellEdit({ view_line: vl, edit: e }).then(
+      (v) => {
+        setView(v);
+        setBusy(false);
+        return true;
+      },
+      (err: ApiError) => {
+        setBusy(false);
+        toast.error(formatApiError(err));
+        return false;
+      },
+    );
+  };
   const selectTrain = (id: number) => {
     setSelected(id);
     setCreating(false);
@@ -431,19 +451,55 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const dock = hasProject ? (
     <>
       {report ? <AdjustSummary report={report} onClose={() => setReport(null)} /> : null}
-      <ConflictList
-        view={view}
-        onPick={(id, t) => {
-          setSelected(id);
-          setCreating(false);
-          const target = view.trains.find((x) => x.id === id);
-          if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
-            setLineId(target.line_id);
-          }
-          const span = win ? win[1] - win[0] : 60 * MINUTE;
-          setWin([t - span / 2, t + span / 2]);
-        }}
-      />
+      <div className="kr-seg" role="tablist" aria-label="下ドックの表示">
+        {(
+          [
+            ["conflicts", `競合（${view.conflicts.length}）`],
+            ["grid", "時刻表"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={dockTab === id}
+            className={dockTab === id ? "is-active" : ""}
+            onClick={() => setDockTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {dockTab === "grid" ? (
+        <TimetableGrid
+          view={view}
+          selected={selected}
+          busy={busy}
+          onSelect={(id) => {
+            setSelected(id);
+            setCreating(false);
+          }}
+          onEdit={editCell}
+        />
+      ) : (
+        <ConflictList
+          view={view}
+          onPick={(id, t) => {
+            setSelected(id);
+            setCreating(false);
+            const target = view.trains.find((x) => x.id === id);
+            if (
+              target &&
+              target.line_id !== vl &&
+              view.lines.some((l) => l.id === target.line_id)
+            ) {
+              setLineId(target.line_id);
+            }
+            const span = win ? win[1] - win[0] : 60 * MINUTE;
+            setWin([t - span / 2, t + span / 2]);
+          }}
+        />
+      )}
     </>
   ) : null;
 

@@ -674,3 +674,60 @@ input[type="text"] {
   color: #c62828;
   font-weight: 600;
 }
+
+/* 時刻表グリッド（T-404） */
+.kr-ttgrid-scroll {
+  overflow: auto;
+  max-height: 260px;
+}
+.kr-ttgrid table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.kr-ttgrid th,
+.kr-ttgrid td {
+  border: 1px solid #d0d4da;
+  padding: 1px 6px;
+  min-width: 64px;
+  text-align: right;
+  white-space: nowrap;
+}
+.kr-ttgrid tbody th {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: #f5f6f8;
+}
+.kr-ttgrid thead th {
+  position: sticky;
+  top: 0;
+  background: #f5f6f8;
+}
+.kr-ttgrid tr.is-headend td,
+.kr-ttgrid tr.is-headend th {
+  border-bottom: 2px solid #8a929c;
+}
+.kr-ttgrid td.is-selected {
+  background: #eef4fb;
+}
+.kr-ttgrid td.is-active {
+  outline: 2px solid #1f4e79;
+  outline-offset: -2px;
+}
+.kr-ttgrid td.is-pinned {
+  font-weight: 700;
+}
+.kr-ttgrid td.is-off {
+  background: #f3f3f3;
+}
+.kr-ttgrid td input {
+  width: 72px;
+  font: inherit;
+  text-align: right;
+}
+.kr-tt-arr {
+  display: block;
+  font-size: 10px;
+  color: #666;
+}

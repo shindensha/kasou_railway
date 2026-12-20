@@ -86,3 +86,4 @@ T-504,実装済み,2026-12-20,crates/shared/rail-timetable/src/repair.rs（複�
 FT-304,実装済み,2026-12-20,app-service-freight/src/timetable.rs（check_limits・conversion_of）,列車の時刻の計算で編成の上限を調べ E-TT-506：被牽引重量 ≤ 牽引定数（機関車の表を経路の最急勾配で補間、重連は和×0.95）、換算両数（貨車ごとの空車・積車の値の和）≤ 牽引定数÷10 t、停車する駅の番線の有効長 ≥ 編成長＋停止余裕。テストで換算両数・重量・有効長のそれぞれの超過がエラー
 FT-303,実装済み,2026-12-20,apps/freight/src/stock/ConsistEditor.tsx; e2e/smoke.mjs,ドラッグ＆ドロップの並べ替え・規則の検査表示・換算両数（PR #26）
 FT-305,実装済み,2026-12-20,crates/freight/freight-world/src/consist_rules.rs; app-service-freight/src/timetable.rs,危険物の隔離・控車・重量配分の注意、E-TT-507、限界・軸重の経路検査（PR #26）
+T-404,実装済み,2026-12-20,apps/freight/src/diagram/TimetableGrid.tsx; app-service-freight/src/timetable.rs（edit_cell）,時刻表グリッド：キーボードだけで時刻・扱い・列車番号・種別・列車名を入力・修正、途中駅・終着の時刻固定（PR #27）

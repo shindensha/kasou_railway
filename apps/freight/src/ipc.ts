@@ -625,6 +625,8 @@ export const api = {
   diagramView: (lineId: number | null) => call<DiagramView>(inv, "diagram_view", { lineId }),
   trainSave: (input: { view_line: number | null; train: TrainInput }) =>
     call<DiagramView>(inv, "train_save", { input }),
+  trainCellEdit: (input: { view_line: number | null; edit: CellEdit }) =>
+    call<DiagramView>(inv, "train_cell_edit", { input }),
   trainsDelete: (input: { view_line: number | null; ids: number[] }) =>
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
@@ -839,6 +841,9 @@ export interface StopView {
   dep: number | null;
   track: number | null;
   min_dwell_s: number | null;
+  /** 時刻を固定している（T-404） */
+  pinned?: boolean;
+  track_pinned?: boolean;
   km: number | null;
 }
 
@@ -923,7 +928,16 @@ export interface StopEdit {
   kind?: "stop" | "pass" | "opstop";
   track?: number | null;
   min_dwell_s?: number | null;
+  /** 時刻の固定（途中駅は発車、終着駅は到着）[ms]（T-404） */
+  pinned_ms?: number | null;
 }
+
+/** 時刻表のセルの編集（T-404） */
+export type CellEdit =
+  | { field: "number"; train: number; value: string }
+  | { field: "name"; train: number; value: string }
+  | { field: "kind"; train: number; value: string }
+  | { field: "stop"; train: number; station: number; value: string };
 
 export interface TrainInput {
   id?: number | null;
