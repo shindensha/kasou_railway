@@ -292,6 +292,43 @@ try {
   await browser.execute((el) => el.click(), await browser.$("button=検修から出す"));
   await sleep(800);
 
+  // 編成エディタ（FT-303）：2・3 両目を入れ替えて保存すると、読み直しても並びが残る。連結の検査結果が出る
+  await browser.execute((el) => el.click(), await browser.$('button[role="tab"]=編成'));
+  const car = (i) => browser.$(`[data-testid="car-${i}"] strong`);
+  const strip = await browser.$('[data-testid="car-2"]');
+  const stripShown = await strip.waitForExist({ timeout: 15000 }).then(() => true, () => false);
+  const c1 = stripShown ? await (await car(1)).getText() : "";
+  const c2 = stripShown ? await (await car(2)).getText() : "";
+  const swapAndSave = async (code) => {
+    await browser.execute((el) => el.click(), await browser.$(`button[aria-label="${code} を後ろへ"]`));
+    const editor = await browser.$('section[aria-label^="編成 "]');
+    await browser.execute((el) => el.click(), await editor.$("button=保存"));
+    await sleep(800);
+  };
+  await swapAndSave(c1);
+  // 別のタブへ移って戻る（保存した並びを読み直す）
+  await browser.execute((el) => el.click(), await browser.$('button[role="tab"]=貨車'));
+  await sleep(500);
+  await browser.execute((el) => el.click(), await browser.$('button[role="tab"]=編成'));
+  await (await browser.$('[data-testid="car-2"]')).waitForExist({ timeout: 10000 }).catch(() => undefined);
+  const after1 = await (await car(1)).getText().catch(() => "");
+  const after2 = await (await car(2)).getText().catch(() => "");
+  check(
+    stripShown && c1 !== "" && after1 === c2 && after2 === c1,
+    `編成の並べ替えが保存される（${c1}・${c2} → ${after1}・${after2}）`,
+  );
+  const rulesBox = await browser.$('[aria-label="連結の検査"]');
+  check(
+    (await rulesBox.isExisting()) && (await rulesBox.getText()).includes("連結の規則"),
+    "編成エディタに連結の規則の検査結果が出る",
+  );
+  const perf = await browser.$('[aria-label="編成の性能"]');
+  check((await perf.isExisting()) && (await perf.getText()).includes("換算両数"), "編成の性能に換算両数が出る");
+  await (await browser.$('[data-testid="car-0"]')).scrollIntoView().catch(() => undefined);
+  await browser.saveScreenshot(resolve(shots, "13b2-consist-editor.png"));
+  // 元の並びに戻す（後のダイヤの試験で使う）
+  await swapAndSave(after1);
+
   // コンテナ（FT-302）：見本の 12ft コンテナをコンテナ車に積付ける。6 個目はデッキ長の違反で積めない
   const contTab = await browser.$('button[role="tab"]=コンテナ');
   await browser.execute((el) => el.click(), contTab);

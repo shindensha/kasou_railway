@@ -1,7 +1,9 @@
 // 編成の編集（CR-01・FT-002・T-307）：車両個体の並びを左（先頭）から右へ表示し、
 // 並べ替え・向き・積載・車両の出し入れは手元で変えてから「保存」で1つの操作として保存する。
 // 連結・解結・反転・解散は保存済みの編成に対して行う（変更中は押せない）。
-// trace: T-307, FT-002, T-301
+// 並べ替えはドラッグ＆ドロップか ←・→ のボタン（FT-303）。保存済みの並びについて、換算両数・
+// 連結の規則（危険物の隔離・大物車の控車・重量配分、FT-305）の検査結果を出し、違反の両を赤枠にする。
+// trace: T-307, FT-002, T-301, FT-303, FT-305
 import { useEffect, useMemo, useState } from "react";
 import type { ConsistInput, ConsistView, Slot, SlotView, TypeView, UnitView } from "../ipc";
 import { CATEGORY_LABEL, fmt1 } from "./format";
@@ -38,19 +40,23 @@ export function ConsistEditor(p: Props) {
   useEffect(() => {
     setName(consist.name);
     setRows(consist.slots);
+    setDrag(null);
+    setOver(null);
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = useMemo(() => JSON.stringify([name, rows]) !== savedKey, [name, rows, savedKey]);
   const set = (i: number, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const move = (i: number, d: -1 | 1) =>
+  const moveTo = (i: number, j: number) =>
     setRows((rs) => {
-      const j = i + d;
-      if (j < 0 || j >= rs.length) return rs;
+      if (i === j || j < 0 || j >= rs.length || i < 0 || i >= rs.length) return rs;
       const out = rs.slice();
       const [x] = out.splice(i, 1);
       out.splice(j, 0, x!);
       return out;
     });
+  const move = (i: number, d: -1 | 1) => moveTo(i, i + d);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
   const add = (front: boolean) => {
     const u = p.freeUnits.find((x) => String(x.id) === addUnit);
     if (!u) return;
@@ -65,6 +71,9 @@ export function ConsistEditor(p: Props) {
       category: u.category,
       length_m: t?.length_m ?? 0,
       payload_limit_t: t?.payload_limit_t ?? 0,
+      symbol: null,
+      hazmat: null,
+      violation: false,
     };
     setRows((rs) => (front ? [r, ...rs] : [...rs, r]));
     setAddUnit("");
@@ -73,6 +82,9 @@ export function ConsistEditor(p: Props) {
   const invalid = rows.length === 0 || name.trim() === "" || rows.some(loadBad);
   const s = consist.summary;
   const length = rows.reduce((a, r) => a + r.length_m, 0);
+  const rules = consist.rules ?? [];
+  const errors = rules.filter((x) => x.severity === "error").length;
+  const warned = new Set(rules.filter((x) => x.severity === "warning").flatMap((x) => x.positions));
 
   return (
     <section className="kr-track" aria-label={`編成 ${consist.name}`}>
@@ -90,12 +102,49 @@ export function ConsistEditor(p: Props) {
         {rows.map((r, i) => (
           <li
             key={`${r.unit}`}
-            className={`kr-car is-${r.category}${r.reversed ? " is-reversed" : ""}`}
+            className={
+              `kr-car is-${r.category}${r.reversed ? " is-reversed" : ""}` +
+              (!dirty && r.violation ? " is-violation" : "") +
+              (!dirty && !r.violation && warned.has(i) ? " is-warning" : "") +
+              (over === i && drag !== null && drag !== i ? " is-drop" : "")
+            }
             data-testid={`car-${i}`}
+            draggable
+            aria-invalid={!dirty && r.violation ? true : undefined}
+            onDragStart={(e) => {
+              setDrag(i);
+              e.dataTransfer?.setData("text/plain", String(i));
+            }}
+            onDragOver={(e) => {
+              if (drag === null) return;
+              e.preventDefault();
+              setOver(i);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setOver((o) => (o === i ? null : o));
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (drag !== null) moveTo(drag, i);
+              setDrag(null);
+              setOver(null);
+            }}
+            onDragEnd={() => {
+              setDrag(null);
+              setOver(null);
+            }}
           >
             <div className="kr-car-head">
               <span className="kr-car-no">{i + 1}</span>
               <strong>{r.code}</strong>
+              {r.symbol ? <span className="kr-badge">{r.symbol}</span> : null}
+              {r.hazmat ? (
+                <span className="kr-badge is-hazmat" title={`危険物 区分 ${r.hazmat}`}>
+                  危{r.hazmat}
+                </span>
+              ) : null}
             </div>
             <div className="kr-small">{r.type_name}</div>
             <div className="kr-small">
@@ -247,6 +296,25 @@ export function ConsistEditor(p: Props) {
           ))}
         </ul>
       ) : null}
+      <div aria-label="連結の検査" className="kr-rules">
+        {dirty ? (
+          <p className="kr-muted">保存すると連結の規則を検査し直します。</p>
+        ) : rules.length === 0 ? (
+          <p className="kr-small">連結の規則：問題ありません</p>
+        ) : (
+          <ul className="kr-issues">
+            {rules.map((x, i) => (
+              <li key={i} className={x.severity === "error" ? "ng" : "warn"}>
+                {x.severity === "error" ? "規則違反：" : "注意："}
+                {x.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        {!dirty && errors > 0 ? (
+          <p className="kr-small">規則違反のある編成は列車に使えません（E-TT-507）。</p>
+        ) : null}
+      </div>
       {s ? (
         <dl className="kv" aria-label="編成の性能">
           <dt>長さ・両数</dt>
@@ -263,6 +331,12 @@ export function ConsistEditor(p: Props) {
           <dd>
             {s.start_accel_kmhps.toFixed(2)} km/h/s（引張力 {fmt1(s.start_force_kn)} kN）
           </dd>
+          {consist.conversion !== undefined ? (
+            <>
+              <dt>換算両数</dt>
+              <dd>{fmt1(consist.conversion)} 両</dd>
+            </>
+          ) : null}
           <dt>減速度</dt>
           <dd>{s.brake_decel_kmhps.toFixed(2)} km/h/s</dd>
           <dt>軌間</dt>
