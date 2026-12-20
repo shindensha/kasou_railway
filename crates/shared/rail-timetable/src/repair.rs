@@ -172,7 +172,22 @@ pub fn schedule(
     ds: &[Decision],
     p: &RepairParams,
 ) -> Option<Schedule> {
-    let by_id: BTreeMap<i64, &RTrain> = trains.iter().map(|t| (t.id, t)).collect();
+    let mut by_id: BTreeMap<i64, &RTrain> = BTreeMap::new();
+    for t in trains {
+        let n = t.stations.len();
+        if n < 2 || t.run_ms.len() + 1 != n || t.dwell_ms.len() != n {
+            return None;
+        }
+        if t.stations.iter().any(|&st| st >= stations.len()) {
+            return None;
+        }
+        if t.secs().iter().any(|&sec| sec >= sections.len()) {
+            return None;
+        }
+        if by_id.insert(t.id, t).is_some() {
+            return None;
+        }
+    }
     let mut enter: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
     let mut exit: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
     let mut result: BTreeMap<i64, RTimes> = BTreeMap::new();
@@ -213,8 +228,9 @@ pub fn schedule(
                     if same {
                         // 計画では自分が先だった同じ向きの列車に先を譲る＝追越される
                         let (pe_l, _) = planned(lead);
-                        let ks = lead.secs().iter().position(|x| *x == s).unwrap_or(0);
-                        overtaken |= pe_l[ks] > plan_enter[k];
+                        if let Some(ks) = lead.secs().iter().position(|x| *x == s) {
+                            overtaken |= pe_l[ks] > plan_enter[k];
+                        }
                     }
                 }
                 if !ok {
@@ -224,13 +240,19 @@ pub fn schedule(
                 let mut accel = false;
                 if k == 0 {
                     dep = req_enter.map_or(t.dep_ms, |r| r.max(t.dep_ms));
+                    if dep - t.dep_ms > p.max_wait_ms {
+                        return None;
+                    }
+                    if t.pinned && dep > t.dep_ms {
+                        return None;
+                    }
                 } else {
                     let planned_dwell = t.dwell_ms[k];
                     let base = prev_exit + planned_dwell.unwrap_or(0);
                     match req_enter {
                         Some(r) if r > base => {
                             // 駅で待つ
-                            if stations[t.stations[k]].tracks < 2 {
+                            if t.pinned || stations[t.stations[k]].tracks < 2 {
                                 return None;
                             }
                             let arr = if planned_dwell.is_none() {
@@ -299,7 +321,13 @@ pub fn schedule(
 
 fn weight(t: &RTrain, p: &RepairParams) -> f64 {
     match p.policy {
-        Policy::ExpressFirst => t.weight,
+        Policy::ExpressFirst => {
+            if t.weight.is_finite() {
+                t.weight.max(0.0)
+            } else {
+                1.0
+            }
+        }
         Policy::FirstCome | Policy::MinDelay => 1.0,
     }
 }
@@ -420,7 +448,7 @@ pub fn auto_adjust(
             return Outcome::Solved { schedule: cur, steps };
         };
         let by_id = |id: i64| trains.iter().find(|t| t.id == id);
-        let mut opts: Vec<(f64, Decision)> = Vec::new();
+        let mut opts: Vec<(f64, TimeMs, Decision)> = Vec::new();
         for (first, second) in [(a, b), (b, a)] {
             let (Some(tf), Some(ts)) = (by_id(first), by_id(second)) else {
                 continue;
@@ -429,15 +457,17 @@ pub fn auto_adjust(
             if ts.pinned {
                 continue;
             }
+            let (pf, _) = planned(tf);
+            let (ps, _) = planned(ts);
+            let (Some(kf), Some(ks)) = (
+                tf.secs().iter().position(|x| *x == sec),
+                ts.secs().iter().position(|x| *x == sec),
+            ) else {
+                continue;
+            };
             // 先着優先では、同じ向きの追越し（計画で後の列車を先に通す）を作らない
-            if p.policy == Policy::FirstCome && tf.down == ts.down {
-                let (pf, _) = planned(tf);
-                let (ps, _) = planned(ts);
-                let kf = tf.secs().iter().position(|x| *x == sec).unwrap_or(0);
-                let ks = ts.secs().iter().position(|x| *x == sec).unwrap_or(0);
-                if pf[kf] > ps[ks] {
-                    continue;
-                }
+            if p.policy == Policy::FirstCome && tf.down == ts.down && pf[kf] > ps[ks] {
+                continue;
             }
             let d = Decision {
                 section: sec,
@@ -447,14 +477,23 @@ pub fn auto_adjust(
             let mut trial = fixed.clone();
             trial.push(d);
             if let Some(s2) = schedule(stations, sections, trains, &trial, p) {
-                opts.push((s2.j, d));
+                opts.push((s2.j, pf[kf], d));
             }
         }
-        opts.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.first.cmp(&y.1.first)));
-        let Some(&(_, chosen)) = opts.first() else {
+        if p.policy == Policy::FirstCome {
+            // 先着優先：競合駅間に計画上早く到達する列車を先に通す（同着なら J の小さい方）
+            opts.sort_by(|x, y| {
+                x.1.cmp(&y.1)
+                    .then_with(|| x.0.total_cmp(&y.0))
+                    .then(x.2.first.cmp(&y.2.first))
+            });
+        } else {
+            opts.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.2.first.cmp(&y.2.first)));
+        }
+        let Some(&(_, _, chosen)) = opts.first() else {
             return Outcome::Partial {
                 reason: format!(
-                    "列車 {a} と {b} の競合を局所の案で解けません（固定・待機の上限・待てる駅がない）"
+                    "列車 #{a} と #{b} の競合を局所の案で解けません（固定・待機の上限・待てる駅がない）"
                 ),
                 steps,
             };
@@ -463,7 +502,7 @@ pub fn auto_adjust(
             section: sec,
             trains: [a, b],
             chosen,
-            options: opts.iter().map(|(j, d)| (d.first, *j)).collect(),
+            options: opts.iter().map(|(j, _, d)| (d.first, *j)).collect(),
         });
         fixed.push(chosen);
     }
@@ -526,8 +565,18 @@ pub fn station_proposals(c: &StationCase, p: &RepairParams) -> Vec<(f64, Station
     if !c.delayer_time_pinned {
         let by = round_up(c.overlap_ms.max(1), 15 * SECOND);
         let s = by as f64 / 1000.0;
+        let w = match p.policy {
+            Policy::ExpressFirst => {
+                if c.delayer_weight.is_finite() {
+                    c.delayer_weight.max(0.0)
+                } else {
+                    1.0
+                }
+            }
+            Policy::FirstCome | Policy::MinDelay => 1.0,
+        };
         out.push((
-            c.delayer_weight * s + p.mu * s,
+            w * s + p.mu * s,
             StationFix::Delay {
                 train: c.delayer,
                 by_ms: by,
@@ -820,5 +869,61 @@ mod tests {
         let (s, steps) = solved(auto_adjust(&st3, &sec, &far, &RepairParams::default()));
         assert!(steps.is_empty());
         assert!(s.j.abs() < 1e-9);
+        // pinned=false でも始発の待機（450 s）が max_wait_ms（120 s）を超えると解けない
+        assert!(matches!(
+            auto_adjust(&st2, &sec, &trains, &p),
+            Outcome::Partial { .. }
+        ));
+        // 対向競合での先着優先：先に駅間へ入る遅い列車（10:00、10分）と後の速い列車（10:01、3分）
+        let (st1, sec1) = line(2);
+        let slow_first = RTrain {
+            id: 1,
+            weight: 1.0,
+            down: true,
+            stations: vec![0, 1],
+            dep_ms: t("10:00:00"),
+            run_ms: vec![600_000],
+            dwell_ms: vec![None, None],
+            pinned: false,
+        };
+        let fast_second = RTrain {
+            id: 2,
+            weight: 1.0,
+            down: false,
+            stations: vec![1, 0],
+            dep_ms: t("10:01:00"),
+            run_ms: vec![180_000],
+            dwell_ms: vec![None, None],
+            pinned: false,
+        };
+        let p_min = RepairParams {
+            policy: Policy::MinDelay,
+            ..RepairParams::default()
+        };
+        let (_, steps_min) = solved(auto_adjust(
+            &st1,
+            &sec1,
+            &[slow_first.clone(), fast_second.clone()],
+            &p_min,
+        ));
+        assert_eq!(steps_min[0].chosen.first, 2);
+        let p_fc = RepairParams {
+            policy: Policy::FirstCome,
+            ..RepairParams::default()
+        };
+        let (_, steps_fc) = solved(auto_adjust(&st1, &sec1, &[slow_first, fast_second], &p_fc));
+        assert_eq!(steps_fc[0].chosen.first, 1);
+        // 不正入力（駅数不足・範囲外添字）でもパニックせず None
+        let bad = RTrain {
+            id: 9,
+            weight: 1.0,
+            down: true,
+            stations: vec![0],
+            dep_ms: 0,
+            run_ms: vec![],
+            dwell_ms: vec![None],
+            pinned: false,
+        };
+        assert!(schedule(&st1, &sec1, &[bad], &[], &RepairParams::default()).is_none());
     }
 }

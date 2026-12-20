@@ -129,11 +129,13 @@ export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) 
         {r.j != null ? `（J = ${r.j.toFixed(1)}）` : ""}
       </h2>
       {r.reason ? <p className="kr-warn">{r.reason}</p> : null}
-      <ol>
-        {r.steps.map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-      </ol>
+      {r.steps.length > 0 ? (
+        <ol>
+          {r.steps.map((s, i) => (
+            <li key={i}>{s}</li>
+          ))}
+        </ol>
+      ) : null}
       <p className="kr-small">
         「元に戻す」で調整の前に戻せます。駅の中の番線の競合は自動調整では直しません。
       </p>
@@ -164,6 +166,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         setSelected(null);
         setCreating(false);
         setWin(null);
+        setReport(null);
       }
       return;
     }
@@ -205,6 +208,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
       setWin(null);
+      setReport(null);
     }
   };
   const save = (t: TrainInput) =>
@@ -234,6 +238,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onChange={(e) => {
             setLineId(Number(e.target.value));
             setWin(null);
+            setReport(null);
           }}
         >
           {view.lines.map((l) => (
@@ -281,7 +286,12 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         </select>
         <button
           type="button"
-          disabled={busy || vl == null || view.conflicts.length === 0}
+          disabled={
+            busy ||
+            vl == null ||
+            view.conflicts.length === 0 ||
+            view.trains.filter((t) => t.on_line).length < 2
+          }
           onClick={() => {
             if (vl == null) return;
             setBusy(true);

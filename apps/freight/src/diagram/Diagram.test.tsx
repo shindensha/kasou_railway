@@ -377,5 +377,6 @@ describe("自動調整の結果（T-503・T-504）", () => {
     );
     expect(screen.getByText(/解けませんでした/)).toBeTruthy();
     expect(screen.getByText("反復の上限に達しました")).toBeTruthy();
+    expect(screen.queryByRole("list")).toBeNull();
   });
 });

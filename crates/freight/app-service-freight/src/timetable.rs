@@ -534,7 +534,7 @@ pub fn conversion_of(stock: &StockData, consist_id: i64) -> f64 {
                 || stock.wagons.get(&u.id).is_some_and(|w| w.load.is_some());
             Some(match stock.wagon_specs.get(&u.type_id) {
                 Some(w) => if loaded { w.conv_loaded } else { w.conv_empty },
-                None => (ty.empty_mass_t + s.load_t) / 10.0,
+                None => (ty.empty_mass_t + s.load_t.max(0.0)) / 10.0,
             })
         })
         .sum()
@@ -916,6 +916,16 @@ pub fn adjust_line(
     line_id: i64,
     policy: rail_timetable::repair::Policy,
 ) -> ApiResult<(String, AdjustReport)> {
+    adjust_line_inner(d, net, None, line_id, policy)
+}
+
+fn adjust_line_inner(
+    d: &mut TimetableData,
+    net: &Network,
+    stock: Option<&StockData>,
+    line_id: i64,
+    policy: rail_timetable::repair::Policy,
+) -> ApiResult<(String, AdjustReport)> {
     use rail_timetable::repair::{auto_adjust, Outcome, RSection, RStation, RTrain, RepairParams};
     let ls = line_stations(net, line_id)?;
     if ls.len() < 2 {
@@ -946,7 +956,7 @@ pub fn adjust_line(
         let mut ok = true;
         for k in 0..st.len() - 1 {
             match (time(k).1, time(k + 1).0) {
-                (Some(a), Some(b)) => run.push(b - a),
+                (Some(a), Some(b)) if b >= a => run.push(b - a),
                 _ => ok = false,
             }
         }
@@ -960,7 +970,7 @@ pub fn adjust_line(
             .map(|(k, s)| match (k, s.kind, s.arr, s.dep) {
                 (0, ..) => None,
                 (_, StopKind::Pass, ..) => None,
-                (_, _, Some(a), Some(dp)) => Some(dp - a),
+                (_, _, Some(a), Some(dp)) if dp >= a => Some(dp - a),
                 _ => None,
             })
             .collect();
@@ -992,27 +1002,52 @@ pub fn adjust_line(
     let name = |id: i64| numbers.get(&id).cloned().unwrap_or_default();
     let st_name = |i: usize| ls.get(i).map(|s| s.name.clone()).unwrap_or_default();
     match auto_adjust(&stations, &sections, &trains, &p) {
-        Outcome::Partial { reason, steps } => Ok((
-            "自動調整（変更なし）".into(),
-            AdjustReport {
-                solved: false,
-                steps: steps
-                    .iter()
-                    .map(|x| {
-                        format!(
-                            "{}–{}：{} を先に",
-                            st_name(x.section),
-                            st_name(x.section + 1),
-                            name(x.chosen.first)
-                        )
-                    })
-                    .collect(),
-                j: None,
-                changed: 0,
-                reason: Some(reason),
-            },
-        )),
+        Outcome::Partial { mut reason, steps } => {
+            for (id, num) in numbers.iter().rev() {
+                reason = reason.replace(&format!("#{id}"), num);
+            }
+            Ok((
+                "自動調整（変更なし）".into(),
+                AdjustReport {
+                    solved: false,
+                    steps: steps
+                        .iter()
+                        .map(|x| {
+                            format!(
+                                "{}–{}：{} を先に",
+                                st_name(x.section),
+                                st_name(x.section + 1),
+                                name(x.chosen.first)
+                            )
+                        })
+                        .collect(),
+                    j: None,
+                    changed: 0,
+                    reason: Some(reason),
+                },
+            ))
+        }
         Outcome::Solved { schedule, steps } => {
+            let max_t = 48 * rail_timetable::time::HOUR;
+            for rt in &trains {
+                let dep0 = schedule
+                    .times
+                    .get(&rt.id)
+                    .and_then(|tm| tm.dep.first().copied().flatten())
+                    .unwrap_or(0);
+                if !(0..max_t).contains(&dep0) {
+                    return Ok((
+                        "自動調整（変更なし）".into(),
+                        AdjustReport {
+                            solved: false,
+                            steps: Vec::new(),
+                            j: None,
+                            changed: 0,
+                            reason: Some(format!("列車 {} の発車時刻が 0:00〜47:59 を外れます", name(rt.id))),
+                        },
+                    ));
+                }
+            }
             let mut changed = 0;
             for rt in &trains {
                 let Some(tm) = schedule.times.get(&rt.id) else {
@@ -1021,6 +1056,7 @@ pub fn adjust_line(
                 let Some(rec) = d.trains.get_mut(&rt.id) else {
                     continue;
                 };
+                let compat = stock.map(|st| train_dyn(st, rec).0);
                 let before = rec.stops.clone();
                 for (k, s) in rec.stops.iter_mut().enumerate() {
                     let station = &ls[rt.stations[k]];
@@ -1028,11 +1064,27 @@ pub fn adjust_line(
                         .tracks
                         .iter()
                         .map(|x| x.0)
-                        .find(|x| !main.contains(&SegmentId::new(*x)));
+                        .filter(|x| !main.contains(&SegmentId::new(*x)))
+                        .find(|x| {
+                            compat.as_ref().is_none_or(|c| {
+                                net.effective_attrs(SegmentId::new(*x))
+                                    .is_some_and(|a| a.check(c).is_ok())
+                            })
+                        });
+                    let extended = k > 0
+                        && k + 1 < before.len()
+                        && match (tm.arr[k], tm.dep[k]) {
+                            (Some(a), Some(dp)) => dp - a > rt.dwell_ms[k].unwrap_or(0),
+                            _ => false,
+                        };
                     if tm.new_stops.contains(&k) {
                         s.kind = StopKind::OperationalStop;
                     }
-                    if (tm.new_stops.contains(&k) || tm.refuge.contains(&k)) && !s.track_pinned {
+                    if (tm.new_stops.contains(&k)
+                        || tm.refuge.contains(&k)
+                        || (extended && s.track.is_none()))
+                        && !s.track_pinned
+                    {
                         s.track = loop_track.or(s.track);
                     }
                     if k == 0 {
@@ -1558,7 +1610,7 @@ pub fn run_adjust(w: &crate::Writer, i: AdjustInput) -> ApiResult<AdjustView> {
         let stock = crate::stock::load(s.conn())?;
         let old = load(s.conn())?;
         let mut new = old.clone();
-        let (label, report) = adjust_line(&mut new, &net, i.line_id, i.policy)?;
+        let (label, report) = adjust_line_inner(&mut new, &net, Some(&stock), i.line_id, i.policy)?;
         let e = changes(label, &old, &new);
         if !e.changes.is_empty() {
             st.history.execute(s, Box::new(e))?;
@@ -1905,6 +1957,36 @@ pub(crate) mod tests {
         assert_eq!(r2.changed, 0);
         assert_eq!(d2, d);
         assert_ne!(before, d);
+        // 途中駅がもともと停車（Stop）の列車でも交換延長時に副本線へ入る
+        let mut d3 = TimetableData {
+            kinds: d.kinds.clone(),
+            trains: BTreeMap::new(),
+        };
+        let mut stop_down = input("8091", line, false, a, c, "10:00:00", cid);
+        stop_down.stops = vec![StopEdit {
+            station: b,
+            kind: Some("stop".into()),
+            track: None,
+            min_dwell_s: Some(30),
+        }];
+        save_train(&mut d3, &n, &s, &stop_down).unwrap();
+        save_train(&mut d3, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();
+        let (_, r3) = adjust_line(&mut d3, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        assert!(r3.solved, "{r3:?}");
+        let v3 = diagram(&n, &s, &d3, Some(line));
+        assert!(v3.conflicts.is_empty(), "{:?}", v3.conflicts);
+        // 両列車を時刻固定して解けない場合、理由に内部 ID でなく列車番号が出る
+        let mut d4 = before.clone();
+        for t in d4.trains.values_mut() {
+            t.stops[0].time_pinned = true;
+        }
+        let (_, r4) = adjust_line(&mut d4, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        assert!(!r4.solved);
+        let reason = r4.reason.unwrap();
+        assert!(
+            reason.contains("8091") && reason.contains("8092") && !reason.contains('#'),
+            "{reason}"
+        );
     }
 
     /// 編成の上限（FT-304）：牽引定数・換算両数・有効長を超える編成の列車はエラー
