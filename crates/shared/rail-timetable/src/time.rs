@@ -28,7 +28,11 @@ pub fn parse_hms(s: &str) -> Option<TimeMs> {
     }
     let n: Vec<i64> = parts
         .iter()
-        .map(|p| p.parse::<i64>().ok())
+        .map(|p| {
+            (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+                .then(|| p.parse::<i64>().ok())
+                .flatten()
+        })
         .collect::<Option<_>>()?;
     let (h, m, sec) = (n[0], n[1], n.get(2).copied().unwrap_or(0));
     if !(0..=47).contains(&h) || !(0..60).contains(&m) || !(0..60).contains(&sec) {
@@ -57,6 +61,8 @@ mod tests {
         assert_eq!(parse_hms("10:04:30"), Some(10 * HOUR + 4 * MINUTE + 30 * SECOND));
         assert_eq!(parse_hms("25:30"), Some(25 * HOUR + 30 * MINUTE));
         assert_eq!(parse_hms("9:60"), None);
+        assert_eq!(parse_hms("+10:05"), None);
+        assert_eq!(parse_hms("10:+5"), None);
         assert_eq!(parse_hms("abc"), None);
         assert_eq!(round_up(61_001, 15_000), 75_000);
         assert_eq!(round_up(60_000, 15_000), 60_000);

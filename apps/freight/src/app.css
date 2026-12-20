@@ -697,12 +697,18 @@ input[type="text"] {
   text-align: left;
   position: sticky;
   left: 0;
+  z-index: 1;
   background: #f5f6f8;
 }
 .kr-ttgrid thead th {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: #f5f6f8;
+}
+.kr-ttgrid thead th:first-child {
+  left: 0;
+  z-index: 2;
 }
 .kr-ttgrid tr.is-headend td,
 .kr-ttgrid tr.is-headend th {

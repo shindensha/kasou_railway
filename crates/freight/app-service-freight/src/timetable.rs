@@ -933,19 +933,30 @@ pub fn input_of(t: &TrainRec) -> TrainInput {
             .stops
             .iter()
             .enumerate()
-            .skip(1)
-            .map(|(i, s)| StopEdit {
-                station: s.station,
-                kind: (i + 1 < n).then(|| kind_code(s.kind).to_string()),
-                track: s.track.filter(|_| s.track_pinned),
-                min_dwell_s: s.min_dwell_s,
-                pinned_ms: if !s.time_pinned {
-                    None
-                } else if s.kind == StopKind::Terminus {
-                    s.arr
-                } else {
-                    s.dep
-                },
+            .filter_map(|(i, s)| {
+                let track = s.track.filter(|_| s.track_pinned);
+                if i == 0 {
+                    return track.map(|seg| StopEdit {
+                        station: s.station,
+                        kind: None,
+                        track: Some(seg),
+                        min_dwell_s: None,
+                        pinned_ms: None,
+                    });
+                }
+                Some(StopEdit {
+                    station: s.station,
+                    kind: (i + 1 < n).then(|| kind_code(s.kind).to_string()),
+                    track,
+                    min_dwell_s: s.min_dwell_s,
+                    pinned_ms: if !s.time_pinned {
+                        None
+                    } else if s.kind == StopKind::Terminus {
+                        s.arr
+                    } else {
+                        s.dep
+                    },
+                })
             })
             .collect(),
     }
@@ -991,6 +1002,9 @@ pub fn parse_cell(text: &str) -> Option<CellValue> {
         _ => {}
     }
     if let Some(rest) = t.strip_prefix('+').or_else(|| t.strip_prefix('-')) {
+        if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
         let m: i64 = rest.parse().ok().filter(|m| (1..=600).contains(m))?;
         return Some(CellValue::Shift(if t.starts_with('-') { -m } else { m } * MINUTE));
     }
@@ -1123,7 +1137,11 @@ pub fn edit_cell(
                 }
             } else {
                 let terminus = pos + 1 == t.stops.len();
-                let se = &mut i.stops[pos - 1];
+                let se = i
+                    .stops
+                    .iter_mut()
+                    .find(|x| x.station == *station)
+                    .ok_or_else(|| err(501, format!("駅 {station} はこの列車の駅ではありません")))?;
                 match v {
                     CellValue::Time(ms) => {
                         if !terminus && se.kind.as_deref() == Some("pass") {
@@ -2064,7 +2082,9 @@ pub(crate) mod tests {
         ] {
             assert_eq!(parse_cell(t), Some(v), "{t}");
         }
-        for bad in ["1060", "4800", "12", "10:5x", "abc", "+0", "1234567"] {
+        for bad in [
+            "1060", "4800", "12", "10:5x", "abc", "+0", "++2", "-+2", "+10:05", "10:+05", "1234567",
+        ] {
             assert_eq!(parse_cell(bad), None, "{bad}");
         }
     }
@@ -2204,6 +2224,23 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert!(e.message_ja.contains("種別「特急」はありません"));
+        // 始発駅の番線固定があっても、セル編集で消えない
+        let a_track = line_stations(&n, line).unwrap()[0].tracks[0].0;
+        let mut with_origin_track = input_of(&d.trains[&id]);
+        with_origin_track.stops.insert(
+            0,
+            StopEdit {
+                station: a,
+                kind: None,
+                track: Some(a_track),
+                min_dwell_s: None,
+                pinned_ms: None,
+            },
+        );
+        save_train(&mut d, &n, &s, &with_origin_track).unwrap();
+        assert_eq!((at(&d, a).track, at(&d, a).track_pinned), (Some(a_track), true));
+        cell(&mut d, b, "‖").unwrap();
+        assert_eq!((at(&d, a).track, at(&d, a).track_pinned), (Some(a_track), true));
     }
 
     #[test]

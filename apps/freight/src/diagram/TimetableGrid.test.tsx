@@ -230,4 +230,53 @@ describe("時刻表グリッド（T-404）", () => {
     await flush();
     expect(onEdit).toHaveBeenLastCalledWith({ field: "name", train: 1, value: "" });
   });
+
+  it("始発駅・未固定駅での Delete は送らず、別セルクリックで編集がワープせず先頭列も選択同期する", async () => {
+    const { g, onEdit, onSelect } = grid();
+    // 始発駅（8091 A駅）で Delete しても送らない
+    key(g, "Delete");
+    await flush();
+    expect(onEdit).not.toHaveBeenCalled();
+    // 先頭列をクリックしても selected !== 1 なので onSelect(1) が呼ばれる
+    fireEvent.click(screen.getByTestId("tt-8091-3"));
+    expect(onSelect).toHaveBeenLastCalledWith(1);
+    // 編集中に別セルをクリックすると入力が閉じて別セルにワープしない
+    key(g, "1");
+    expect(input().value).toBe("1");
+    fireEvent.click(screen.getByTestId("tt-8093-5"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(active().getAttribute("aria-label")).toBe("8093 C駅");
+    expect(onSelect).toHaveBeenLastCalledWith(2);
+    // 未固定の終着駅（8093 C駅）で Delete しても送らない
+    key(g, "Delete");
+    await flush();
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("IME 変換中の Enter は確定せず、送信処理中の重複操作を無視する", async () => {
+    let finish!: (ok: boolean) => void;
+    const onEdit = vi.fn(
+      (_e: CellEdit) =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { g } = grid(onEdit);
+    key(g, "1");
+    fireEvent.change(input(), { target: { value: "1020" } });
+    // 日本語 IME 変換中の Enter（keyCode 229）は無視
+    key(input(), "Enter", { keyCode: 229 });
+    await flush();
+    expect(onEdit).not.toHaveBeenCalled();
+    // 変換確定後の Enter で 1 回だけ送信
+    key(input(), "Enter");
+    // 送信中に Enter や矢印を連打しても二重送信・移動しない
+    key(input(), "Enter");
+    key(g, "ArrowDown");
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    finish(true);
+    await flush();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(active().getAttribute("aria-label")).toBe("8091 A駅");
+  });
 });

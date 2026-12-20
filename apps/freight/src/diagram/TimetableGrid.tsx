@@ -59,6 +59,8 @@ export function TimetableGrid(p: {
   const [editing, setEditingState] = useState<string | null>(null);
   // 打鍵は描画より速く届くことがあるので、いまの編集中の文字は ref でも持つ
   const editRef = useRef<string | null>(null);
+  const committingRef = useRef(false);
+  const locked = () => p.busy || committingRef.current;
   const setEditing = (v: string | null | ((x: string | null) => string | null)) => {
     const nv = typeof v === "function" ? v(editRef.current) : v;
     editRef.current = nv;
@@ -77,10 +79,19 @@ export function TimetableGrid(p: {
   const [r, c] = [Math.min(cur[0], rows - 1), Math.min(cur[1], Math.max(trains.length - 1, 0))];
   const train: TrainView | undefined = trains[c];
 
+  // 路線が変わったら編集状態を閉じる
+  useEffect(() => {
+    setEditing(null);
+    setCur([HEAD.length, 0]);
+  }, [v.line_id]);
+
   // 図表・一覧で選んだ列車の列へ
   useEffect(() => {
     const i = trains.findIndex((t) => t.id === p.selected);
-    if (i >= 0 && i !== c) setCur(([rr]) => [rr, i]);
+    if (i >= 0 && i !== c) {
+      setEditing(null);
+      setCur(([rr]) => [rr, i]);
+    }
   }, [p.selected, trains]);
 
   // 編集を終えたら、選んでいるセルにフォーカスを戻す（描画のあとで）
@@ -125,30 +136,51 @@ export function TimetableGrid(p: {
   };
 
   const move = (dr: number, dc: number) => {
+    if (dc === 0) {
+      setCur(([rr, cc]) => [Math.max(0, Math.min(rows - 1, rr + dr)), cc]);
+      return;
+    }
     const nr = Math.max(0, Math.min(rows - 1, r + dr));
     const nc = Math.max(0, Math.min(trains.length - 1, c + dc));
     setCur([nr, nc]);
-    if (nc !== c && trains[nc]) p.onSelect(trains[nc]!.id);
+    if (trains[nc] && (nc !== c || trains[nc]!.id !== p.selected)) p.onSelect(trains[nc]!.id);
   };
 
   const commit = async (value: string, then: number) => {
-    setEditing(null);
-    focusCell();
-    if (!train) return;
+    if (locked()) return;
+    if (!train) {
+      setEditing(null);
+      focusCell();
+      return;
+    }
     const e = makeEdit(r, train, value);
     if (e && value !== startText(r, train)) {
-      const ok = await p.onEdit(e);
+      if (train.id !== p.selected) p.onSelect(train.id);
+      committingRef.current = true;
+      let ok = false;
+      try {
+        ok = await p.onEdit(e);
+      } finally {
+        committingRef.current = false;
+      }
       if (!ok) {
         // 誤りなら打った値のまま編集を続ける
-        setEditing(value);
+        if (editRef.current == null) beginEdit(value);
+        else setEditing(value);
         return;
       }
     }
+    setEditing(null);
     if (then) move(then, 0);
     focusCell();
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (locked()) {
+      e.preventDefault();
+      return;
+    }
     const k = e.key;
     const cur = editRef.current;
     if (cur != null) {
@@ -176,7 +208,9 @@ export function TimetableGrid(p: {
       const t = startText(r, train);
       if (t != null) beginEdit(t);
     } else if (k === "Delete" || k === "Backspace") {
-      if (r >= HEAD.length || r === 2) void commit("", 0);
+      // 列車名のクリア、または時刻固定されている途中駅・終着駅の固定解除のみ行う
+      const canClear = r === 2 || (r >= HEAD.length && Boolean(cellOf(r, train).stop?.pinned));
+      if (canClear) void commit("", 0);
     } else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (startText(r, train) != null) beginEdit(k);
     } else return;
@@ -201,6 +235,7 @@ export function TimetableGrid(p: {
               aria-selected={dir === id}
               className={dir === id ? "is-active" : ""}
               onClick={() => {
+                if (locked()) return;
                 setDir(id);
                 setEditing(null);
                 setCur([HEAD.length, 0]);
@@ -280,12 +315,15 @@ export function TimetableGrid(p: {
                             (st && !x.stop ? "is-off" : "")
                           }
                           onClick={() => {
+                            if (locked()) return;
+                            if (row !== r || j !== c) setEditing(null);
                             setCur([row, j]);
-                            if (j !== c) p.onSelect(t.id);
+                            if (t.id !== p.selected) p.onSelect(t.id);
                           }}
                           onDoubleClick={() => {
+                            if (locked()) return;
                             const s = startText(row, t);
-                            if (s != null) setEditing(s);
+                            if (s != null) beginEdit(s);
                           }}
                         >
                           {active && editing != null ? (
@@ -293,9 +331,17 @@ export function TimetableGrid(p: {
                               autoFocus
                               aria-label={`${label} を編集`}
                               value={editing}
-                              onChange={(e) => setEditing(e.target.value)}
+                              onChange={(e) => {
+                                if (!locked()) setEditing(e.target.value);
+                              }}
                               onFocus={(e) => e.target.setSelectionRange(9999, 9999)}
                               onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (locked()) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  return;
+                                }
                                 if (e.key === "Enter") {
                                   e.preventDefault();
                                   void commit(editRef.current ?? "", 0);
