@@ -16,6 +16,7 @@
 use crate::api::{ApiError, ApiResult};
 use crate::netmodel::{diff_tables, Rows, TableList};
 use crate::network::{dead_from_str, elec_from_str, gauges_from_str};
+use freight_world::consist_rules::{self, Car, RuleIssue, RuleParams, Severity};
 use freight_world::container::{ContainerLocation, ContainerSpec, ContainerState};
 use freight_world::wagon::{WagonSpec, WagonState, WagonStatus};
 use rail_core::ErrorCode;
@@ -721,6 +722,12 @@ pub struct SlotView {
     pub load_t: f64,
     pub length_m: f64,
     pub payload_limit_t: f64,
+    /// 貨車の区分の記号（タキ・コキ など。貨車でなければ None）
+    pub symbol: Option<&'static str>,
+    /// 積んでいる危険物の区分（FT-305）
+    pub hazmat: Option<String>,
+    /// 規則の違反がある（エラー）
+    pub violation: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -731,6 +738,49 @@ pub struct ConsistView {
     /// 走れる編成の概要（動力車がない・誤りがあると None）
     pub summary: Option<TrainSummary>,
     pub issues: Vec<String>,
+    /// 連結順序の規則の違反（FT-303・FT-305）
+    pub rules: Vec<RuleIssue>,
+    /// 換算両数（FT-304）
+    pub conversion: f64,
+}
+
+/// 品目の既定のカタログ（危険物の区分を引く。上書きは危険物の区分を変えない）。
+pub fn builtin_catalog() -> Option<&'static freight_world::catalog::Catalog> {
+    static C: std::sync::OnceLock<Option<freight_world::catalog::Catalog>> = std::sync::OnceLock::new();
+    C.get_or_init(|| freight_world::catalog::Catalog::builtin().ok())
+        .as_ref()
+}
+
+/// 編成の並びを連結順序の規則の入力にする。
+pub fn cars_of(d: &StockData, c: &Consist) -> Vec<Car> {
+    let cat = builtin_catalog();
+    let hazmat_of = |product: &str| {
+        cat.and_then(|c| c.products.get(product))
+            .and_then(|p| p.hazmat.clone())
+    };
+    c.slots
+        .iter()
+        .map(|s| {
+            let u = d.units.get(&s.unit);
+            let ty = u.and_then(|u| d.types.get(&u.type_id));
+            let loco = ty.is_some_and(|t| t.category != "wagon");
+            let category = u.and_then(|u| d.wagon_specs.get(&u.type_id)).map(|w| w.category);
+            let mut hazmat = d
+                .wagons
+                .get(&s.unit)
+                .and_then(|w| w.load.as_ref())
+                .and_then(|l| hazmat_of(&l.product));
+            if hazmat.is_none() {
+                hazmat = d
+                    .containers
+                    .values()
+                    .filter(|x| matches!(x.state.location, ContainerLocation::OnWagon { wagon, .. } if wagon == s.unit))
+                    .filter_map(|x| x.state.load.as_ref().and_then(|l| hazmat_of(&l.product)))
+                    .min();
+            }
+            Car { loco, category, hazmat, gross_t: ty.map_or(0.0, |t| t.empty_mass_t) + s.load_t }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -806,19 +856,37 @@ pub fn view_of(d: &StockData) -> StockView {
                         load_t: s.load_t,
                         length_m: v.map_or(0.0, VehicleType::length_m),
                         payload_limit_t: v.map_or(0.0, VehicleType::payload_limit_t),
+                        symbol: d.wagon_specs.get(&type_id).map(|w| w.category.symbol()),
+                        hazmat: None,
+                        violation: false,
                     }
                 })
-                .collect();
+                .collect::<Vec<SlotView>>();
             let (summary, issues) = match TrainDyn::new(&c.consist, &stock) {
                 Ok(t) => (Some(t.summary()), vec![]),
                 Err(is) => (None, is.iter().map(ToString::to_string).collect()),
             };
+            let rules = consist_rules::check(&cars_of(d, &c.consist), &RuleParams::default());
+            let cars = cars_of(d, &c.consist);
+            let slots: Vec<SlotView> = slots
+                .into_iter()
+                .enumerate()
+                .map(|(i, mut sv): (usize, SlotView)| {
+                    sv.hazmat = cars.get(i).and_then(|x| x.hazmat.clone());
+                    sv.violation = rules
+                        .iter()
+                        .any(|r| r.severity == Severity::Error && r.positions.contains(&i));
+                    sv
+                })
+                .collect();
             ConsistView {
                 id,
                 name: c.name.clone(),
                 slots,
                 summary,
                 issues,
+                conversion: crate::timetable::conversion_of(d, id),
+                rules,
             }
         })
         .collect();

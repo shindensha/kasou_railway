@@ -772,6 +772,12 @@ export interface SlotView extends Slot {
   category: Category;
   length_m: number;
   payload_limit_t: number;
+  /** 貨車の区分の記号（タキ・コキ など） */
+  symbol?: string | null;
+  /** 積んでいる危険物の区分（国連の分類番号、FT-305） */
+  hazmat?: string | null;
+  /** 連結の規則に反している（保存済みの並びでの検査） */
+  violation?: boolean;
 }
 
 export interface TrainSummary {
@@ -792,6 +798,17 @@ export interface ConsistView {
   slots: SlotView[];
   summary: TrainSummary | null;
   issues: string[];
+  /** 連結順序の規則の違反（FT-303・FT-305） */
+  rules?: RuleIssue[];
+  /** 換算両数 */
+  conversion?: number;
+}
+
+export interface RuleIssue {
+  severity: "error" | "warning";
+  rule: string;
+  positions: number[];
+  message: string;
 }
 
 export interface StockView {

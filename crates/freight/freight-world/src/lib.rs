@@ -11,11 +11,13 @@
 //! - [`site`]：拠点の規模と日ごとの見通し（FT-206・FT-209・FT-211）
 //! - [`wagon`]：貨車形式の貨物の項目と貨車個体の状態（FT-301）
 //! - [`container`]：コンテナの形式・個体とコンテナ車への積付け（FT-302）
+//! - [`consist_rules`]：連結順序の規則（危険物の隔離・控車・重量配分、FT-303・FT-305）
 //!
 //! trace: FT-006
 
 pub mod calendar;
 pub mod catalog;
+pub mod consist_rules;
 pub mod container;
 pub mod geom;
 pub mod port;

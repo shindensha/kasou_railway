@@ -14,6 +14,7 @@
 //! - E-TT-503 時刻を計算できない（編成がない・走行計算の誤り）
 //! - E-TT-504 経路に駅が見つからない（番線の指定・路線の向きを確かめる）
 //! - E-TT-506 編成が上限を超える（牽引定数・換算両数・停車駅の有効長、FT-304）
+//! - E-TT-507 編成が連結の規則に反する（危険物の隔離・大物車の控車、FT-305）
 //! - E-TT-505 編成が入れない区間がある（非電化区間・交直の境界など。付け替える駅と、全区間を走れる
 //!   機関車の形式を案内する、FT-306）
 //!
@@ -455,7 +456,16 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
         )
     })?;
     let sets = station_sets(net);
-    let p = train_path(net, &sets, t, &dynm.compat())?;
+    let compat = dynm.compat();
+    let p = train_path(net, &sets, t, &compat)?;
+    // 車両限界・軸重（FT-305）：走行計算は電化・軌間だけを見るので、経路の区間ごとに確かめる
+    let mut off = 0.0;
+    for x in &p.steps {
+        if let Some(Err(reason)) = net.effective_attrs(x.seg).map(|a| a.check(&compat)) {
+            return Err(loco_change_error(net, stock, t, &p, off, reason));
+        }
+        off += seg_len(net, x.seg);
+    }
     let path = steps_path(net, &p.steps)?;
     let n = t.stops.len();
     let stops: Vec<rail_runcalc::StopSpec> = (1..n.saturating_sub(1))
@@ -485,6 +495,7 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
             ),
         ));
     }
+    check_order(stock, t)?;
     check_limits(net, stock, t, &p, &dynm, &r)?;
     let times: Vec<TimeMs> = p
         .station_s
@@ -538,6 +549,34 @@ pub fn conversion_of(stock: &StockData, consist_id: i64) -> f64 {
             })
         })
         .sum()
+}
+
+/// 編成の連結順序の規則を調べる（E-TT-507、FT-305）：危険物の隔離・大物車の控車。
+/// 重量配分の警告は保存を止めない（編成エディタに出す）。
+fn check_order(stock: &StockData, t: &TrainRec) -> ApiResult<()> {
+    use freight_world::consist_rules::{check, RuleParams, Severity};
+    let Some(c) = t.consist_id.and_then(|id| stock.consists.get(&id)) else {
+        return Ok(());
+    };
+    let errs: Vec<String> = check(&crate::stock::cars_of(stock, &c.consist), &RuleParams::default())
+        .into_iter()
+        .filter(|x| x.severity == Severity::Error)
+        .map(|x| x.message)
+        .collect();
+    if errs.is_empty() {
+        return Ok(());
+    }
+    let mut e = err(
+        507,
+        format!(
+            "列車 {} の編成「{}」が連結の規則に反しています：{}",
+            t.number,
+            c.name,
+            errs.join("。")
+        ),
+    );
+    e.entity_ids = vec![c.name.clone()];
+    Err(e)
 }
 
 /// 列車の編成の上限を調べる（E-TT-506）：
@@ -2060,6 +2099,98 @@ pub(crate) mod tests {
         // 10 両なら収まる
         let c4 = make(&mut s, "普通", ef, 10, 20.0, 1);
         save_train(&mut d, &n, &s, &input("4", line, false, a, c, "10:00", c4)).unwrap();
+    }
+
+    /// 連結順序の規則（FT-305）：機関車の隣の引火性液体・控車のない大物車の編成はエラー
+    #[test]
+    fn consist_order_rules_are_errors() {
+        use crate::stock::{add_units, save_consist, AddUnitsInput, ConsistInput};
+        let (n, [a, _b, c], mut s, mut d, _, line) = setup();
+        let ty = |s: &StockData, p: &str| *s.types.iter().find(|(_, t)| t.name.starts_with(p)).unwrap().0;
+        let (ef, koki, taki, shiki) = (ty(&s, "EF-A"), ty(&s, "コキA"), ty(&s, "タキA"), ty(&s, "シキA"));
+        let one = |s: &mut StockData, t: i64, p: &str| {
+            add_units(
+                s,
+                AddUnitsInput {
+                    type_id: t,
+                    prefix: format!("規則{p}"),
+                    start: 1,
+                    count: 1,
+                },
+            )
+            .unwrap()
+            .1[0]
+        };
+        let (l, k1, k2, tk, sk) = (
+            one(&mut s, ef, "L"),
+            one(&mut s, koki, "K1"),
+            one(&mut s, koki, "K2"),
+            one(&mut s, taki, "T"),
+            one(&mut s, shiki, "S"),
+        );
+        s.wagons.entry(tk).or_default().load = Some(freight_world::wagon::CargoLoad {
+            product: "crude_oil".into(),
+            tonnes: 30.0,
+        });
+        let consist = |s: &mut StockData, id: Option<i64>, name: &str, units: &[i64]| {
+            save_consist(
+                s,
+                ConsistInput {
+                    id,
+                    name: name.into(),
+                    slots: units.iter().map(|&u| rail_runcalc::Slot::new(u)).collect(),
+                },
+            )
+            .unwrap()
+            .1
+        };
+        let bad = consist(&mut s, None, "隔離なし", &[l, tk, k1]);
+        let e = save_train(&mut d, &n, &s, &input("1", line, false, a, c, "10:00", bad)).unwrap_err();
+        assert_eq!(e.code, "E-TT-507");
+        assert!(
+            e.message_ja.contains("2 両目の危険物（区分 3）"),
+            "{}",
+            e.message_ja
+        );
+        assert_eq!(e.entity_ids, vec!["隔離なし"]);
+        // 編成エディタにも違反の両が出る
+        let v = crate::stock::view_of(&s);
+        let cv = v.consists.iter().find(|x| x.id == bad).unwrap();
+        assert!(cv.slots[1].violation && !cv.slots[2].violation);
+        assert_eq!(cv.slots[1].hazmat.as_deref(), Some("3"));
+        // 1両はさめば走れる
+        let ok = consist(&mut s, Some(bad), "隔離あり", &[l, k1, tk]);
+        save_train(&mut d, &n, &s, &input("2", line, false, a, c, "10:00", ok)).unwrap();
+        // 大物車は前後に控車がいる
+        let bad = consist(&mut s, Some(ok), "控車なし", &[l, k2, sk]);
+        let e = save_train(&mut d, &n, &s, &input("3", line, false, a, c, "11:00", bad)).unwrap_err();
+        assert!(e.message_ja.contains("控車"), "{}", e.message_ja);
+    }
+
+    /// 許容軸重の低い区間に入れない編成はエラー（付替えの案内はしない、FT-305）
+    #[test]
+    fn axle_load_route_is_error() {
+        let (mut n, [a, b, c], s, mut d, cid, line) = setup();
+        let steps = line_steps(&n, line, false).unwrap();
+        let mut off = 0.0;
+        for st in &steps {
+            let len = seg_len(&n, st.seg);
+            if off > 6000.0 {
+                let mut at = n.graph.segment(st.seg).unwrap().attrs.clone();
+                at.max_axle_load_t = Some(5.0);
+                n.graph.set_attrs(st.seg, at).unwrap();
+            }
+            off += len;
+        }
+        save_train(&mut d, &n, &s, &input("1", line, false, a, b, "10:00:00", cid)).unwrap();
+        let e = save_train(&mut d, &n, &s, &input("2", line, false, a, c, "11:00:00", cid)).unwrap_err();
+        assert_eq!(e.code, "E-TT-505");
+        assert!(
+            e.message_ja.contains("軸重が許容軸重を超えます"),
+            "{}",
+            e.message_ja
+        );
+        assert!(!e.message_ja.contains("付け替え"), "{}", e.message_ja);
     }
 
     /// 非電化区間に直流電気機関車の列車は入れない。手前の駅での付替えと、走れる形式を案内する（FT-306）

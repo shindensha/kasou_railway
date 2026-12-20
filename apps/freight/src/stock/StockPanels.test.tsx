@@ -63,7 +63,7 @@ const free: UnitView[] = [
   },
 ];
 
-function editor() {
+function editor(c: ConsistView = consist) {
   const h = {
     onSave: vi.fn(),
     onSplit: vi.fn(),
@@ -73,7 +73,7 @@ function editor() {
   };
   render(
     <ConsistEditor
-      consist={consist}
+      consist={c}
       freeUnits={free}
       others={[{ ...consist, id: 2, name: "B" }]}
       types={types}
@@ -129,6 +129,69 @@ describe("編成の編集（CR-01・FT-002・T-307）", () => {
     fireEvent.click(screen.getByRole("button", { name: "後ろに連結" }));
     expect(h.onCouple).toHaveBeenCalledWith(2, false);
     expect(screen.getByLabelText("編成の性能").textContent).toContain("被牽引 58.8 t");
+  });
+});
+
+describe("編成エディタの並べ替えと検査（FT-303・FT-305）", () => {
+  it("ドラッグ＆ドロップで並べ替えて保存する", () => {
+    const h = editor();
+    const from = screen.getByTestId("car-2");
+    const to = screen.getByTestId("car-1");
+    fireEvent.dragStart(from);
+    fireEvent.dragOver(to);
+    expect(to.className).toContain("is-drop");
+    fireEvent.drop(to);
+    expect(screen.getByTestId("car-1").textContent).toContain("コキ 2");
+    expect(screen.getByLabelText("連結の検査").textContent).toContain("保存すると");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(h.onSave.mock.calls[0]![0].slots.map((x: { unit: number }) => x.unit)).toEqual([
+      10, 21, 20,
+    ]);
+  });
+
+  it("規則違反の両を赤枠にし、危険物・換算両数・違反と注意を出す", () => {
+    const bad: ConsistView = {
+      ...consist,
+      conversion: 6.5,
+      slots: [
+        consist.slots[0]!,
+        { ...consist.slots[1]!, symbol: "タキ", hazmat: "3", violation: true },
+        { ...consist.slots[2]!, symbol: "コキ" },
+      ],
+      rules: [
+        {
+          severity: "error",
+          rule: "hazmat_loco",
+          positions: [1],
+          message: "2 両目の危険物（区分 3）が機関車と隣り合っています（間に1両以上はさむ）",
+        },
+        {
+          severity: "warning",
+          rule: "rear_heavy",
+          positions: [2],
+          message: "重い貨車が後ろに寄っています",
+        },
+      ],
+    };
+    editor(bad);
+    const car = screen.getByTestId("car-1");
+    expect(car.className).toContain("is-violation");
+    expect(car.getAttribute("aria-invalid")).toBe("true");
+    expect(car.textContent).toContain("危3");
+    expect(screen.getByTestId("car-2").className).toContain("is-warning");
+    const box = screen.getByLabelText("連結の検査").textContent ?? "";
+    expect(box).toContain("規則違反：2 両目の危険物");
+    expect(box).toContain("注意：重い貨車");
+    expect(box).toContain("E-TT-507");
+    expect(screen.getByLabelText("編成の性能").textContent).toContain("換算両数6.5 両");
+    // 並べ替え中は古い検査結果の赤枠を出さない
+    fireEvent.click(screen.getByRole("button", { name: "コキ 2 を前へ" }));
+    expect(screen.getByTestId("car-2").className).not.toContain("is-violation");
+  });
+
+  it("違反がなければ「問題ありません」", () => {
+    editor({ ...consist, rules: [] });
+    expect(screen.getByLabelText("連結の検査").textContent).toContain("問題ありません");
   });
 });
 

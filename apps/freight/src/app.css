@@ -377,6 +377,34 @@ input[type="text"] {
 .kr-car.is-reversed {
   border-style: dashed;
 }
+.kr-car[draggable="true"] {
+  cursor: grab;
+}
+.kr-car.is-drop {
+  outline: 2px dashed #1f4e79;
+  outline-offset: 2px;
+}
+.kr-car.is-violation {
+  border-color: #c0392b;
+  box-shadow: 0 0 0 2px #c0392b;
+}
+.kr-car.is-warning {
+  border-color: #c78a00;
+}
+.kr-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #eee;
+  color: #333;
+}
+.kr-badge.is-hazmat {
+  background: #c0392b;
+  color: #fff;
+}
+.kr-issues .warn {
+  color: #8a5a00;
+}
 .kr-car-head {
   display: flex;
   gap: 4px;
