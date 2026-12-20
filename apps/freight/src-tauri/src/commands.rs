@@ -539,6 +539,15 @@ pub async fn trains_delete(
     on_writer(&st, move |w| app_service_freight::timetable::run_delete(w, input)).await
 }
 
+/// 路線の列車の自動調整（単線交換・追越しの局所修復、T-503・T-504。元に戻せる）。
+#[tauri::command]
+pub async fn trains_adjust(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::AdjustInput,
+) -> ApiResult<app_service_freight::timetable::AdjustView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_adjust(w, input)).await
+}
+
 /// 列車の時刻の平行移動（元に戻せる）。
 #[tauri::command]
 pub async fn trains_shift(

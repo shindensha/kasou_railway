@@ -359,10 +359,48 @@ try {
   check(conflictShown, `同じ時刻の2本目で続行競合が一覧に出る（${(await dock()).split("\n").slice(0, 3).join(" ")}）`);
   await browser.saveScreenshot(resolve(shots, "13c-diagram.png"));
   await browser.execute((el) => el.click(), await browser.$("button=列車を消す"));
+
   const cleared = await browser
     .waitUntil(async () => (await dock()).includes("競合はありません"), { timeout: 15000 })
     .then(() => true, () => false);
   check(cleared, "1本を消すと競合がなくなる");
+  // 自動調整（T-503）：B駅→A駅の上り 8092 を 10:01 に作ると、下り 8091 と B駅・A–B で競合する。
+  // 「自動調整」で駅間の先後を決めると（8092 が B駅で待つ）、競合がなくなる
+  await browser.execute((el) => el.click(), await browser.$("button=新しい列車"));
+  {
+    const num = await browser.$('input[aria-label="列車番号"]');
+    await num.waitForExist({ timeout: 10000 });
+    await num.setValue("8092");
+    await browser.execute((el) => el.click(), await browser.$("label*=上り"));
+    const sel = async (label, text) => {
+      const el = await browser.$(`select[aria-label="${label}"]`);
+      await el.selectByVisibleText(text);
+    };
+    await sel("始発駅", "B駅");
+    await sel("終着駅", "A駅");
+    const depIn = await browser.$('input[aria-label="発車時刻"]');
+    await depIn.clearValue();
+    await depIn.setValue("10:01");
+    await browser.execute((el) => el.click(), await browser.$("button=列車を作る"));
+  }
+  const opposing = await browser
+    .waitUntil(async () => !(await dock()).includes("競合はありません") && (await dock()).includes("8092"), {
+      timeout: 15000,
+    })
+    .then(() => true, () => false);
+  check(opposing, `上り 8092 を作ると競合が出る（${(await dock()).split("\n").slice(0, 2).join(" ")}）`);
+  await browser.execute((el) => el.click(), await browser.$("button=自動調整"));
+  const adjusted = await browser
+    .waitUntil(
+      async () =>
+        (await (await browser.$('section[aria-label="自動調整の結果"]')).getText().catch(() => "")).includes("変更") &&
+        (await dock()).includes("競合はありません"),
+      { timeout: 20000 },
+    )
+    .then(() => true, () => false);
+  const adjText = await (await browser.$('section[aria-label="自動調整の結果"]')).getText().catch(() => "");
+  check(adjusted, `「自動調整」で競合がなくなる（${adjText.split("\n").slice(0, 2).join(" ")}）`);
+  await browser.saveScreenshot(resolve(shots, "13e-adjust.png"));
 
   // 工場配置エディタ（FT-206・FT-211）：形を描いてセメント工場を置く → 能力＝面積×係数 → 詳細 → 種類・名前を直す → 消す
   await browser.execute(() => {

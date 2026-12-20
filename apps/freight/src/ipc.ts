@@ -629,6 +629,8 @@ export const api = {
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
     call<DiagramView>(inv, "trains_shift", { input }),
+  trainsAdjust: (input: { line_id: number; policy: AdjustPolicy }) =>
+    call<AdjustView>(inv, "trains_adjust", { input }),
   // コンテナ（M5、FT-302）
   containerView: () => call<ContainersView>(inv, "container_view"),
   containerEdit: (input: ContainerEdit) => call<ContainersView>(inv, "container_edit", { input }),
@@ -882,6 +884,21 @@ export interface DiagramView {
   marks: DiagramMark[];
   conflicts: ConflictView[];
   warnings: string[];
+}
+
+export type AdjustPolicy = "express_first" | "first_come" | "min_delay";
+
+export interface AdjustReport {
+  solved: boolean;
+  steps: string[];
+  j: number | null;
+  changed: number;
+  reason: string | null;
+}
+
+export interface AdjustView {
+  diagram: DiagramView;
+  report: AdjustReport;
 }
 
 export interface StopEdit {
