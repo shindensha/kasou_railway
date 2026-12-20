@@ -40,6 +40,8 @@ export function ConsistEditor(p: Props) {
   useEffect(() => {
     setName(consist.name);
     setRows(consist.slots);
+    setDrag(null);
+    setOver(null);
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = useMemo(() => JSON.stringify([name, rows]) !== savedKey, [name, rows, savedKey]);
   const set = (i: number, patch: Partial<Row>) =>
@@ -118,7 +120,11 @@ export function ConsistEditor(p: Props) {
               e.preventDefault();
               setOver(i);
             }}
-            onDragLeave={() => setOver((o) => (o === i ? null : o))}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setOver((o) => (o === i ? null : o));
+              }
+            }}
             onDrop={(e) => {
               e.preventDefault();
               if (drag !== null) moveTo(drag, i);

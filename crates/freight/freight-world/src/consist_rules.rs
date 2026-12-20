@@ -113,9 +113,9 @@ pub fn check(cars: &[Car], p: &RuleParams) -> Vec<RuleIssue> {
         .iter()
         .enumerate()
         .filter(|(_, c)| !c.loco)
-        .map(|(i, c)| (i, c.gross_t))
+        .map(|(i, c)| (i, if c.gross_t.is_finite() { c.gross_t.max(0.0) } else { 0.0 }))
         .collect();
-    if wagons.len() >= 3 {
+    if wagons.len() >= 3 && p.rear_ratio_max.is_finite() {
         let total: f64 = wagons.iter().map(|w| w.1).sum();
         let k = wagons.len().div_ceil(3);
         let rear = &wagons[wagons.len() - k..];
@@ -235,5 +235,18 @@ mod tests {
             light,
         ];
         assert!(check(&cars, &p).is_empty());
+        // 非有限・負の重量や非有限の比率上限でも安全に処理される
+        let weird = [
+            loco(),
+            wagon(WagonCategory::Covered, None, f64::NAN),
+            wagon(WagonCategory::Covered, None, -10.0),
+            wagon(WagonCategory::Covered, None, 20.0),
+        ];
+        assert_eq!(check(&weird, &p).len(), 1);
+        let nan_p = RuleParams {
+            rear_ratio_max: f64::NAN,
+            ..p
+        };
+        assert!(check(&weird, &nan_p).is_empty());
     }
 }

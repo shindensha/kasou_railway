@@ -1028,6 +1028,13 @@ fn adjust_line_inner(
     if trains.is_empty() {
         return Err(err(501, "この路線の駅を通る列車がありません"));
     }
+    if let Some(st) = stock {
+        for rt in &trains {
+            if let Some(rec) = d.trains.get(&rt.id) {
+                check_order(st, rec)?;
+            }
+        }
+    }
     // 路線は1本の線路（複線は平行する別の路線）なので、駅間はすべて単線・駅間1閉塞として扱う
     let main: BTreeSet<SegmentId> = line_steps(net, line_id, false)
         .map(|v| v.iter().map(|x| x.seg).collect())
@@ -2165,6 +2172,45 @@ pub(crate) mod tests {
         let bad = consist(&mut s, Some(ok), "控車なし", &[l, k2, sk]);
         let e = save_train(&mut d, &n, &s, &input("3", line, false, a, c, "11:00", bad)).unwrap_err();
         assert!(e.message_ja.contains("控車"), "{}", e.message_ja);
+        // 既存列車の編成を後から規則違反へ変えた場合、自動調整（stock 付き）でも E-TT-507 になる
+        let e = adjust_line_inner(
+            &mut d,
+            &n,
+            Some(&s),
+            line,
+            rail_timetable::repair::Policy::ExpressFirst,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "E-TT-507");
+        // コンテナ車に区分 3 と他区分（8）の危険物コンテナが混載されても区分 3 を優先して隔離違反を検出
+        let tank_ct = s
+            .container_types
+            .values()
+            .find(|t| t.spec.hazmat_ok)
+            .unwrap()
+            .id;
+        let c_ids = crate::containers::add_containers(&mut s, tank_ct, "HZ-", 1, 2)
+            .unwrap()
+            .1;
+        s.containers.get_mut(&c_ids[0]).unwrap().state.load = Some(freight_world::wagon::CargoLoad {
+            product: "chem_liquid".into(),
+            tonnes: 5.0,
+        });
+        s.containers.get_mut(&c_ids[1]).unwrap().state.load = Some(freight_world::wagon::CargoLoad {
+            product: "crude_oil".into(),
+            tonnes: 5.0,
+        });
+        for (slot, &cid) in c_ids.iter().enumerate() {
+            s.containers.get_mut(&cid).unwrap().state.location =
+                freight_world::container::ContainerLocation::OnWagon {
+                    wagon: k1,
+                    slot,
+                    start_m: slot as f64 * 6.5,
+                };
+        }
+        let mixed = consist(&mut s, Some(bad), "危険物混載コキ", &[l, k1, k2]);
+        let cars = crate::stock::cars_of(&s, &s.consists[&mixed].consist);
+        assert_eq!(cars[1].hazmat.as_deref(), Some("3"));
     }
 
     /// 許容軸重の低い区間に入れない編成はエラー（付替えの案内はしない、FT-305）

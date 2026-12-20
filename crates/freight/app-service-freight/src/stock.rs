@@ -771,14 +771,26 @@ pub fn cars_of(d: &StockData, c: &Consist) -> Vec<Car> {
                 .and_then(|w| w.load.as_ref())
                 .and_then(|l| hazmat_of(&l.product));
             if hazmat.is_none() {
-                hazmat = d
+                let keep = &RuleParams::default().keep_from_loco;
+                let mut hs: Vec<String> = d
                     .containers
                     .values()
                     .filter(|x| matches!(x.state.location, ContainerLocation::OnWagon { wagon, .. } if wagon == s.unit))
                     .filter_map(|x| x.state.load.as_ref().and_then(|l| hazmat_of(&l.product)))
-                    .min();
+                    .collect();
+                hs.sort();
+                hazmat = hs
+                    .iter()
+                    .find(|h| keep.contains(h))
+                    .cloned()
+                    .or_else(|| hs.into_iter().next());
             }
-            Car { loco, category, hazmat, gross_t: ty.map_or(0.0, |t| t.empty_mass_t) + s.load_t }
+            Car {
+                loco,
+                category,
+                hazmat,
+                gross_t: ty.map_or(0.0, |t| t.empty_mass_t) + s.load_t.max(0.0),
+            }
         })
         .collect()
 }
@@ -866,8 +878,8 @@ pub fn view_of(d: &StockData) -> StockView {
                 Ok(t) => (Some(t.summary()), vec![]),
                 Err(is) => (None, is.iter().map(ToString::to_string).collect()),
             };
-            let rules = consist_rules::check(&cars_of(d, &c.consist), &RuleParams::default());
             let cars = cars_of(d, &c.consist);
+            let rules = consist_rules::check(&cars, &RuleParams::default());
             let slots: Vec<SlotView> = slots
                 .into_iter()
                 .enumerate()

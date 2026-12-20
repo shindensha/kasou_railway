@@ -140,6 +140,13 @@ describe("編成エディタの並べ替えと検査（FT-303・FT-305）", () =
     fireEvent.dragStart(from);
     fireEvent.dragOver(to);
     expect(to.className).toContain("is-drop");
+    // カード内の子要素へ移っただけではハイライトが消えない
+    fireEvent.dragLeave(to, { relatedTarget: to.querySelector("strong") });
+    expect(to.className).toContain("is-drop");
+    // カードの外へ出るとハイライトが消える
+    fireEvent.dragLeave(to, { relatedTarget: from });
+    expect(to.className).not.toContain("is-drop");
+    fireEvent.dragOver(to);
     fireEvent.drop(to);
     expect(screen.getByTestId("car-1").textContent).toContain("コキ 2");
     expect(screen.getByLabelText("連結の検査").textContent).toContain("保存すると");
