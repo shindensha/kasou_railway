@@ -141,10 +141,13 @@ describe("編成エディタの並べ替えと検査（FT-303・FT-305）", () =
     fireEvent.dragOver(to);
     expect(to.className).toContain("is-drop");
     // カード内の子要素へ移っただけではハイライトが消えない
-    fireEvent.dragLeave(to, { relatedTarget: to.querySelector("strong") });
+    fireEvent(
+      to,
+      new MouseEvent("dragleave", { bubbles: true, relatedTarget: to.querySelector("strong") }),
+    );
     expect(to.className).toContain("is-drop");
     // カードの外へ出るとハイライトが消える
-    fireEvent.dragLeave(to, { relatedTarget: from });
+    fireEvent(to, new MouseEvent("dragleave", { bubbles: true, relatedTarget: from }));
     expect(to.className).not.toContain("is-drop");
     fireEvent.dragOver(to);
     fireEvent.drop(to);

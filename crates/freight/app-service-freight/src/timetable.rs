@@ -2183,12 +2183,7 @@ pub(crate) mod tests {
         .unwrap_err();
         assert_eq!(e.code, "E-TT-507");
         // コンテナ車に区分 3 と他区分（8）の危険物コンテナが混載されても区分 3 を優先して隔離違反を検出
-        let tank_ct = s
-            .container_types
-            .values()
-            .find(|t| t.spec.hazmat_ok)
-            .unwrap()
-            .id;
+        let tank_ct = s.container_types.values().find(|t| t.spec.hazmat_ok).unwrap().id;
         let c_ids = crate::containers::add_containers(&mut s, tank_ct, "HZ-", 1, 2)
             .unwrap()
             .1;

@@ -113,7 +113,16 @@ pub fn check(cars: &[Car], p: &RuleParams) -> Vec<RuleIssue> {
         .iter()
         .enumerate()
         .filter(|(_, c)| !c.loco)
-        .map(|(i, c)| (i, if c.gross_t.is_finite() { c.gross_t.max(0.0) } else { 0.0 }))
+        .map(|(i, c)| {
+            (
+                i,
+                if c.gross_t.is_finite() {
+                    c.gross_t.max(0.0)
+                } else {
+                    0.0
+                },
+            )
+        })
         .collect();
     if wagons.len() >= 3 && p.rear_ratio_max.is_finite() {
         let total: f64 = wagons.iter().map(|w| w.1).sum();
