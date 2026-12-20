@@ -1043,7 +1043,10 @@ fn adjust_line_inner(
                             steps: Vec::new(),
                             j: None,
                             changed: 0,
-                            reason: Some(format!("列車 {} の発車時刻が 0:00〜47:59 を外れます", name(rt.id))),
+                            reason: Some(format!(
+                                "列車 {} の発車時刻が 0:00〜47:59 を外れます",
+                                name(rt.id)
+                            )),
                         },
                     ));
                 }
