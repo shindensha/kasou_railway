@@ -80,22 +80,38 @@ export function TrainForm(p: Props) {
 
   const save = () => {
     if (!ok || v.line_id == null || from == null || to == null || depMs == null) return;
+    // 時刻表で固定した時刻（T-404）は、始発・向きが変わらない場合に発車時刻の差だけずらして保つ。
+    // 途中駅と終着駅で役割が変わった駅や通過にした駅は固定を外す
+    const sameOrigin = t != null && t.reverse === reverse && t.stops[0]?.station === from;
+    const shift = depMs - (t?.stops[0]?.dep ?? depMs);
+    const pinOf = (station: number, terminus: boolean) => {
+      if (!sameOrigin) return null;
+      const o = t.stops.find((x) => x.station === station);
+      if (!o?.pinned || (o.kind === "terminus") !== terminus) return null;
+      const at = terminus ? o.arr : o.dep;
+      return at == null ? null : at + shift;
+    };
     const edits: StopEdit[] = middle
       .filter((s) => stops[s.id])
       .map((s) => {
         const x = stops[s.id]!;
         const d = parseDwell(x.dwell);
-        return {
+        const e: StopEdit = {
           station: s.id,
           kind: x.kind,
           track: x.track,
           min_dwell_s: d === "invalid" ? null : d,
         };
+        const pin = x.kind === "pass" ? null : pinOf(s.id, false);
+        return pin == null ? e : { ...e, pinned_ms: pin };
       });
+    const endPin = pinOf(to, true);
+    if (endPin != null) edits.push({ station: to, pinned_ms: endPin });
     p.onSave({
       id: t?.id ?? null,
       number: number.trim(),
       kind_id: kind,
+      name: t?.name ?? null,
       consist_id: consist,
       line_id: v.line_id,
       reverse,

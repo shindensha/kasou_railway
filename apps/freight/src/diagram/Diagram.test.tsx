@@ -288,6 +288,47 @@ describe("列車の作成（T-401・T-402）", () => {
     expect(t.stops).toEqual([{ station: 4, kind: "opstop", track: 6, min_dwell_s: 300 }]);
   });
 
+  it("変更では時刻表で固定した時刻と列車名を、発車をずらした分だけずらして保つ（T-404）", () => {
+    const onSave = vi.fn();
+    const t = train(1, "8091", true, [
+      [0.3, T("10:00"), T("10:00")],
+      [4.5, T("10:04"), T("10:06")],
+      [8.7, T("10:12"), T("10:12")],
+    ]);
+    t.name = "石油";
+    t.stops.forEach((x, i) => (x.station = [0, 4, 8][i]!));
+    t.stops[1]!.kind = "stop";
+    t.stops[1]!.pinned = true;
+    t.stops[2]!.pinned = true;
+    render(<TrainForm view={base} train={t} busy={false} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("発車時刻"), { target: { value: "10:01" } });
+    fireEvent.click(screen.getByRole("button", { name: "列車を保存" }));
+    const x = onSave.mock.calls[0]![0] as TrainInput;
+    expect(x.name).toBe("石油");
+    expect(x.stops).toEqual([
+      { station: 4, kind: "stop", track: null, min_dwell_s: null, pinned_ms: T("10:07") },
+      { station: 8, pinned_ms: T("10:13") },
+    ]);
+  });
+
+  it("変更で終着駅を元の途中駅に変えたときは、途中駅の固定時刻を終着へ引き継がない（T-404）", () => {
+    const onSave = vi.fn();
+    const t = train(1, "8091", true, [
+      [0.3, T("10:00"), T("10:00")],
+      [4.5, T("10:04"), T("10:06")],
+      [8.7, T("10:12"), T("10:12")],
+    ]);
+    t.stops.forEach((x, i) => (x.station = [0, 4, 8][i]!));
+    t.stops[1]!.kind = "stop";
+    t.stops[1]!.pinned = true;
+    render(<TrainForm view={base} train={t} busy={false} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("終着駅"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "列車を保存" }));
+    const x = onSave.mock.calls[0]![0] as TrainInput;
+    expect(x.to_station).toBe(4);
+    expect(x.stops).toEqual([]);
+  });
+
   it("上りで駅の順が逆なら作れない", () => {
     render(<TrainForm view={base} train={null} busy={false} onSave={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("列車番号"), { target: { value: "1" } });

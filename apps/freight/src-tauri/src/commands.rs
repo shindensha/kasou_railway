@@ -530,6 +530,15 @@ pub async fn train_save(
     on_writer(&st, move |w| app_service_freight::timetable::run_save(w, input)).await
 }
 
+/// 時刻表のセルの編集（時刻・扱い・列車番号・種別・列車名、T-404。元に戻せる）。
+#[tauri::command]
+pub async fn train_cell_edit(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::CellInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_cell(w, input)).await
+}
+
 /// 列車の削除（元に戻せる）。
 #[tauri::command]
 pub async fn trains_delete(

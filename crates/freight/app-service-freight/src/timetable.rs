@@ -514,8 +514,26 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
         margins: t.margin.clone(),
         priority: None,
     };
-    tr.plan_times(&base, DEFAULT_DWELL_S)
-        .map_err(|e| err(501, format!("列車 {}：{e}", t.number)))?;
+    tr.plan_times(&base, DEFAULT_DWELL_S).map_err(|e| match e {
+        rail_timetable::train::TrainError::Pinned(i) => {
+            let st = &t.stops[i];
+            let (what, at) = if st.kind == StopKind::Terminus {
+                ("着", st.arr)
+            } else {
+                ("発", st.dep)
+            };
+            err(
+                501,
+                format!(
+                    "列車 {}：{}の{what}を {} にはできません（走行と停車に要る時刻より早い）",
+                    t.number,
+                    station_name(net, st.station),
+                    at.map_or_else(String::new, rail_timetable::time::format_hms)
+                ),
+            )
+        }
+        e => err(501, format!("列車 {}：{e}", t.number)),
+    })?;
     t.stops = tr.stops;
     Ok(())
 }
@@ -724,6 +742,9 @@ pub struct StopEdit {
     pub track: Option<i64>,
     #[serde(default)]
     pub min_dwell_s: Option<u32>,
+    /// 時刻を固定する（途中駅は発車、終着駅は到着）[ms]。時刻表グリッドで打ち込んだ時刻（T-404）
+    #[serde(default)]
+    pub pinned_ms: Option<TimeMs>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -833,6 +854,28 @@ pub fn save_train(
         s.track = e.track;
         s.track_pinned = e.track.is_some();
         s.min_dwell_s = e.min_dwell_s;
+        if let Some(ms) = e.pinned_ms {
+            if !(0..48 * rail_timetable::time::HOUR).contains(&ms) {
+                return Err(err(501, "時刻は 0:00〜47:59 にしてください"));
+            }
+            match s.kind {
+                StopKind::Pass => {
+                    return Err(err(
+                        501,
+                        format!("通過駅「{}」の時刻は固定できません", station_name(net, e.station)),
+                    ))
+                }
+                StopKind::Origin => {}
+                StopKind::Terminus => {
+                    s.time_pinned = true;
+                    s.arr = Some(ms);
+                }
+                _ => {
+                    s.time_pinned = true;
+                    s.dep = Some(ms);
+                }
+            }
+        }
     }
     tr.stops[0].dep = Some(i.dep_ms);
     let id =
@@ -867,6 +910,268 @@ pub fn save_train(
     };
     d.trains.insert(id, rec);
     Ok((label, id))
+}
+
+// ---- 時刻表グリッド（T-404） ----
+
+/// 保存してある列車を、作成・変更の入力に戻す（固定した時刻・番線を保つ）。
+pub fn input_of(t: &TrainRec) -> TrainInput {
+    let n = t.stops.len();
+    TrainInput {
+        id: Some(t.id),
+        number: t.number.clone(),
+        kind_id: t.kind_id,
+        name: t.name.clone(),
+        consist_id: t.consist_id,
+        line_id: t.line_id,
+        reverse: t.reverse,
+        from_station: t.stops.first().map_or(0, |s| s.station),
+        to_station: t.stops.last().map_or(0, |s| s.station),
+        dep_ms: t.stops.first().and_then(|s| s.dep).unwrap_or(0),
+        margin_rate: Some(t.margin.rate),
+        stops: t
+            .stops
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let track = s.track.filter(|_| s.track_pinned);
+                if i == 0 {
+                    return track.map(|seg| StopEdit {
+                        station: s.station,
+                        kind: None,
+                        track: Some(seg),
+                        min_dwell_s: None,
+                        pinned_ms: None,
+                    });
+                }
+                Some(StopEdit {
+                    station: s.station,
+                    kind: (i + 1 < n).then(|| kind_code(s.kind).to_string()),
+                    track,
+                    min_dwell_s: s.min_dwell_s,
+                    pinned_ms: if !s.time_pinned {
+                        None
+                    } else if s.kind == StopKind::Terminus {
+                        s.arr
+                    } else {
+                        s.dep
+                    },
+                })
+            })
+            .collect(),
+    }
+}
+
+/// 時刻表のセルに打ち込んだ値。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellValue {
+    /// 時刻（`10:05`・`10:05:30`・`1005`・`100530`・`10.05`）
+    Time(TimeMs),
+    /// いまの時刻から分でずらす（`+2`・`-1`）
+    Shift(TimeMs),
+    /// 通過（`ﾚ`・`レ`・`-`・`|`）
+    Pass,
+    /// 運転停車（`‖`・`=`）
+    OpStop,
+    /// 停車（`○`・`o`・`停`）。時刻の固定は外す
+    Stop,
+    /// 空：時刻の固定を外す（計算に戻す）
+    Clear,
+}
+
+/// セルの文字を読む。読めなければ None。
+pub fn parse_cell(text: &str) -> Option<CellValue> {
+    use rail_timetable::time::{HOUR, MINUTE, SECOND};
+    let t: String = text
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c),
+            '：' => ':',
+            '．' => '.',
+            '＋' => '+',
+            '－' | 'ー' => '-',
+            _ => c,
+        })
+        .collect();
+    match t.as_str() {
+        "" => return Some(CellValue::Clear),
+        "ﾚ" | "レ" | "-" | "|" | "｜" => return Some(CellValue::Pass),
+        "‖" | "=" | "＝" | "||" => return Some(CellValue::OpStop),
+        "○" | "o" | "O" | "停" => return Some(CellValue::Stop),
+        _ => {}
+    }
+    if let Some(rest) = t.strip_prefix('+').or_else(|| t.strip_prefix('-')) {
+        if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let m: i64 = rest.parse().ok().filter(|m| (1..=600).contains(m))?;
+        return Some(CellValue::Shift(if t.starts_with('-') { -m } else { m } * MINUTE));
+    }
+    let t = t.replace('.', ":");
+    if t.contains(':') {
+        return rail_timetable::time::parse_hms(&t).map(CellValue::Time);
+    }
+    if !t.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (hm, sec) = match t.len() {
+        3 | 4 => (t.as_str(), 0),
+        5 | 6 => (&t[..t.len() - 2], t[t.len() - 2..].parse::<i64>().ok()?),
+        _ => return None,
+    };
+    let (h, m) = hm.split_at(hm.len() - 2);
+    let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+    if !(0..=47).contains(&h) || !(0..60).contains(&m) || !(0..60).contains(&sec) {
+        return None;
+    }
+    Some(CellValue::Time(h * HOUR + m * MINUTE + sec * SECOND))
+}
+
+/// 時刻表のセルの編集。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "field", rename_all = "snake_case")]
+pub enum CellEdit {
+    Number {
+        train: i64,
+        value: String,
+    },
+    Name {
+        train: i64,
+        value: String,
+    },
+    /// 種別の名前
+    Kind {
+        train: i64,
+        value: String,
+    },
+    /// 駅の時刻・扱い
+    Stop {
+        train: i64,
+        station: i64,
+        value: String,
+    },
+}
+
+/// 時刻表のセルを1つ直す（T-404）。時刻は計算し直す。
+///
+/// - 始発駅の時刻：発車時刻を変える（ほかの駅は計算でついてくる）
+/// - 途中駅の時刻：その駅の発車を固定する（停車を延ばす。通過なら停車にする）。早すぎればエラー
+/// - 終着駅の時刻：到着を固定する
+/// - `ﾚ`・`‖`・`○`：通過・運転停車・停車に変え、固定を外す。空：固定を外す
+pub fn edit_cell(
+    d: &mut TimetableData,
+    net: &Network,
+    stock: &StockData,
+    e: &CellEdit,
+) -> ApiResult<(String, i64)> {
+    let tid = match e {
+        CellEdit::Number { train, .. }
+        | CellEdit::Name { train, .. }
+        | CellEdit::Kind { train, .. }
+        | CellEdit::Stop { train, .. } => *train,
+    };
+    let t = d
+        .trains
+        .get(&tid)
+        .ok_or_else(|| err(502, format!("列車 {tid} がありません")))?;
+    let mut i = input_of(t);
+    let label = match e {
+        CellEdit::Number { value, .. } => {
+            i.number = value.clone();
+            format!("列車 {} の列車番号を {}", t.number, value.trim())
+        }
+        CellEdit::Name { value, .. } => {
+            i.name = Some(value.clone());
+            format!("列車 {} の列車名", t.number)
+        }
+        CellEdit::Kind { value, .. } => {
+            let v = value.trim();
+            let k = d.kinds.values().find(|k| k.name == v).ok_or_else(|| {
+                let names: Vec<&str> = d.kinds.values().map(|k| k.name.as_str()).collect();
+                err(501, format!("種別「{v}」はありません（{}）", names.join("・")))
+            })?;
+            i.kind_id = k.id;
+            format!("列車 {} の種別を {}", t.number, k.name)
+        }
+        CellEdit::Stop { station, value, .. } => {
+            let pos = t
+                .stops
+                .iter()
+                .position(|s| s.station == *station)
+                .ok_or_else(|| {
+                    err(
+                        501,
+                        format!(
+                            "列車 {} は「{}」を通りません",
+                            t.number,
+                            station_name(net, *station)
+                        ),
+                    )
+                })?;
+            let st = &t.stops[pos];
+            let name = station_name(net, *station);
+            let v = parse_cell(value).ok_or_else(|| {
+                err(
+                    501,
+                    format!(
+                        "「{}」は読めません（時刻は 10:05・1005・100530、+2 で2分後、ﾚ は通過、‖ は運転停車）",
+                        value.trim()
+                    ),
+                )
+            })?;
+            let now = if st.kind == StopKind::Terminus {
+                st.arr
+            } else {
+                st.dep.or(st.arr)
+            }
+            .unwrap_or(0);
+            let v = match v {
+                CellValue::Shift(dt) => CellValue::Time(now + dt),
+                v => v,
+            };
+            if pos == 0 {
+                match v {
+                    CellValue::Time(ms) => i.dep_ms = ms,
+                    _ => return Err(err(501, format!("始発駅「{name}」には発車時刻を入れてください"))),
+                }
+            } else {
+                let terminus = pos + 1 == t.stops.len();
+                let se = i
+                    .stops
+                    .iter_mut()
+                    .find(|x| x.station == *station)
+                    .ok_or_else(|| err(501, format!("駅 {station} はこの列車の駅ではありません")))?;
+                match v {
+                    CellValue::Time(ms) => {
+                        if !terminus && se.kind.as_deref() == Some("pass") {
+                            se.kind = Some("stop".into());
+                        }
+                        se.pinned_ms = Some(ms);
+                    }
+                    CellValue::Clear => se.pinned_ms = None,
+                    CellValue::Pass | CellValue::OpStop | CellValue::Stop if terminus => {
+                        return Err(err(501, format!("終着駅「{name}」は通過・運転停車にできません")))
+                    }
+                    CellValue::Pass => {
+                        se.kind = Some("pass".into());
+                        se.pinned_ms = None;
+                    }
+                    CellValue::OpStop => {
+                        se.kind = Some("opstop".into());
+                        se.pinned_ms = None;
+                    }
+                    CellValue::Stop => {
+                        se.kind = Some("stop".into());
+                        se.pinned_ms = None;
+                    }
+                    CellValue::Shift(_) => {}
+                }
+            }
+            format!("列車 {} の{name}の時刻", t.number)
+        }
+    };
+    save_train(d, net, stock, &i).map(|(_, id)| (label, id))
 }
 
 /// 列車を消す。
@@ -1273,6 +1578,10 @@ pub struct StopView {
     pub dep: Option<TimeMs>,
     pub track: Option<i64>,
     pub min_dwell_s: Option<u32>,
+    /// 時刻を固定している（T-404）
+    pub pinned: bool,
+    /// 番線を指定している
+    pub track_pinned: bool,
     /// 図表の位置 [km]（この路線の駅でなければ None）
     pub km: Option<f64>,
 }
@@ -1427,6 +1736,8 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
                     dep: s.dep,
                     track: s.track,
                     min_dwell_s: s.min_dwell_s,
+                    pinned: s.time_pinned,
+                    track_pinned: s.track_pinned,
                     km: km_of.get(&s.station).copied(),
                 })
                 .collect();
@@ -1628,6 +1939,19 @@ pub fn run_save(w: &crate::Writer, i: SaveInput) -> ApiResult<DiagramView> {
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CellInput {
+    #[serde(default)]
+    pub view_line: Option<i64>,
+    pub edit: CellEdit,
+}
+
+pub fn run_cell(w: &crate::Writer, i: CellInput) -> ApiResult<DiagramView> {
+    edit(w, i.view_line, move |d, n, s| {
+        edit_cell(d, n, s, &i.edit).map(|x| x.0)
+    })
+}
+
 pub fn run_delete(w: &crate::Writer, i: IdsInput) -> ApiResult<DiagramView> {
     edit(w, i.view_line, move |d, _, _| {
         delete_trains(d, &i.ids).map(|x| x.0)
@@ -1734,6 +2058,192 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn parse_cell_formats() {
+        use CellValue::*;
+        let hm = |h: i64, m: i64, sec: i64| Time(h * 3_600_000 + m * 60_000 + sec * 1000);
+        assert_eq!(parse_cell("10:05"), Some(hm(10, 5, 0)));
+        assert_eq!(parse_cell(" 10:05:30 "), Some(hm(10, 5, 30)));
+        assert_eq!(parse_cell("1005"), Some(hm(10, 5, 0)));
+        assert_eq!(parse_cell("905"), Some(hm(9, 5, 0)));
+        assert_eq!(parse_cell("100530"), Some(hm(10, 5, 30)));
+        assert_eq!(parse_cell("10.05"), Some(hm(10, 5, 0)));
+        assert_eq!(parse_cell("１０：０５"), Some(hm(10, 5, 0)));
+        assert_eq!(parse_cell("2530"), Some(hm(25, 30, 0)));
+        assert_eq!(parse_cell("+2"), Some(Shift(120_000)));
+        assert_eq!(parse_cell("-1"), Some(Shift(-60_000)));
+        for (t, v) in [
+            ("ﾚ", Pass),
+            ("レ", Pass),
+            ("-", Pass),
+            ("‖", OpStop),
+            ("=", OpStop),
+            ("○", Stop),
+            ("", Clear),
+        ] {
+            assert_eq!(parse_cell(t), Some(v), "{t}");
+        }
+        for bad in [
+            "1060", "4800", "12", "10:5x", "abc", "+0", "++2", "-+2", "+10:05", "10:+05", "1234567",
+        ] {
+            assert_eq!(parse_cell(bad), None, "{bad}");
+        }
+    }
+
+    /// 時刻表グリッドのセルの編集（T-404）：キーボードで打ち込んだ値で時刻・扱いを直す
+    #[test]
+    fn grid_cell_edits() {
+        let (n, [a, b, c], s, mut d, cid, line) = setup();
+        let mut i = input("8091", line, false, a, c, "10:00:00", cid);
+        i.kind_id = 5; // 普通（全駅停車）
+        let (_, id) = save_train(&mut d, &n, &s, &i).unwrap();
+        // 保存した列車を入力に戻して保存し直すと同じ
+        let before = d.trains[&id].clone();
+        save_train(&mut d, &n, &s, &input_of(&before)).unwrap();
+        assert_eq!(d.trains[&id], before);
+        let at = |d: &TimetableData, st: i64| {
+            d.trains[&id]
+                .stops
+                .iter()
+                .find(|x| x.station == st)
+                .unwrap()
+                .clone()
+        };
+        let cell = |d: &mut TimetableData, st: i64, v: &str| {
+            edit_cell(
+                d,
+                &n,
+                &s,
+                &CellEdit::Stop {
+                    train: id,
+                    station: st,
+                    value: v.into(),
+                },
+            )
+        };
+        // 始発の発車
+        cell(&mut d, a, "1010").unwrap();
+        assert_eq!(at(&d, a).dep, parse_hms("10:10:00"));
+        let (b_dep, c_arr) = (at(&d, b).dep.unwrap(), at(&d, c).arr.unwrap());
+        // 途中駅を2分遅らせると固定になり、終着も2分遅れる
+        cell(&mut d, b, "+2").unwrap();
+        assert!(at(&d, b).time_pinned);
+        assert_eq!(at(&d, b).dep, Some(b_dep + 120_000));
+        assert_eq!(at(&d, c).arr, Some(c_arr + 120_000));
+        // 着より早い発車はエラー
+        let e = cell(&mut d, b, "10:05").unwrap_err();
+        assert_eq!(e.code, "E-TT-501");
+        assert!(
+            e.message_ja.contains("の発を 10:05:00 にはできません"),
+            "{}",
+            e.message_ja
+        );
+        // 空で固定を外すと計算に戻る
+        cell(&mut d, b, "").unwrap();
+        assert_eq!((at(&d, b).time_pinned, at(&d, b).dep), (false, Some(b_dep)));
+        // 通過にすると時刻は通過時刻だけ、時刻を入れると停車に戻って固定
+        cell(&mut d, b, "ﾚ").unwrap();
+        assert_eq!((at(&d, b).kind, at(&d, b).arr), (StopKind::Pass, None));
+        let t = rail_timetable::format_hms(b_dep + 300_000);
+        cell(&mut d, b, &t).unwrap();
+        assert_eq!(
+            (at(&d, b).kind, at(&d, b).dep),
+            (StopKind::Stop, Some(b_dep + 300_000))
+        );
+        cell(&mut d, b, "‖").unwrap();
+        assert_eq!(at(&d, b).kind, StopKind::OperationalStop);
+        // 終着の到着の固定、終着・始発の扱いは変えられない
+        let late = at(&d, c).arr.unwrap() + 180_000;
+        cell(&mut d, c, &rail_timetable::format_hms(late)).unwrap();
+        assert_eq!(at(&d, c).arr, Some(late));
+        assert!(cell(&mut d, c, "ﾚ").unwrap_err().message_ja.contains("終着駅"));
+        assert!(cell(&mut d, a, "ﾚ").unwrap_err().message_ja.contains("始発駅"));
+        assert!(cell(&mut d, a, "x1")
+            .unwrap_err()
+            .message_ja
+            .contains("読めません"));
+        // 始発の発車を変えても、固定した到着は保つ
+        cell(&mut d, a, "+1").unwrap();
+        assert_eq!(at(&d, c).arr, Some(late));
+        // 列車番号・列車名・種別
+        save_train(&mut d, &n, &s, &input("8093", line, false, a, b, "12:00:00", cid)).unwrap();
+        let e = edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Number {
+                train: id,
+                value: "8093".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(e.message_ja.contains("もうあります"));
+        edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Number {
+                train: id,
+                value: "9091".into(),
+            },
+        )
+        .unwrap();
+        edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Name {
+                train: id,
+                value: "石油".into(),
+            },
+        )
+        .unwrap();
+        let kname = d.kinds[&3].name.clone();
+        edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Kind {
+                train: id,
+                value: kname,
+            },
+        )
+        .unwrap();
+        let t = &d.trains[&id];
+        assert_eq!(
+            (t.number.as_str(), t.name.as_deref(), t.kind_id),
+            ("9091", Some("石油"), 3)
+        );
+        let e = edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Kind {
+                train: id,
+                value: "特急".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(e.message_ja.contains("種別「特急」はありません"));
+        // 始発駅の番線固定があっても、セル編集で消えない
+        let a_track = line_stations(&n, line).unwrap()[0].tracks[0].0;
+        let mut with_origin_track = input_of(&d.trains[&id]);
+        with_origin_track.stops.insert(
+            0,
+            StopEdit {
+                station: a,
+                kind: None,
+                track: Some(a_track),
+                min_dwell_s: None,
+                pinned_ms: None,
+            },
+        );
+        save_train(&mut d, &n, &s, &with_origin_track).unwrap();
+        assert_eq!((at(&d, a).track, at(&d, a).track_pinned), (Some(a_track), true));
+        cell(&mut d, b, "‖").unwrap();
+        assert_eq!((at(&d, a).track, at(&d, a).track_pinned), (Some(a_track), true));
+    }
+
+    #[test]
     fn stations_on_line_and_schedule() {
         let (n, [a, b, c], s, mut d, cid, line) = setup();
         let ls = line_stations(&n, line).unwrap();
@@ -1762,6 +2272,7 @@ pub(crate) mod tests {
             kind: Some("stop".into()),
             track: None,
             min_dwell_s: None,
+            pinned_ms: None,
         }];
         save_train(&mut d, &n, &s, &i).unwrap();
         let t = d.trains[&id].clone();
@@ -1816,6 +2327,7 @@ pub(crate) mod tests {
             kind: Some("stop".into()),
             track: Some(c_track),
             min_dwell_s: None,
+            pinned_ms: None,
         }];
         assert_eq!(
             save_train(&mut d, &n, &s, &bad_track).unwrap_err().code,
@@ -1866,6 +2378,7 @@ pub(crate) mod tests {
             kind: Some("opstop".into()),
             track: Some(loop_track),
             min_dwell_s: Some(600),
+            pinned_ms: None,
         }];
         save_train(&mut d, &n, &s, &i).unwrap();
         let v = diagram(&n, &s, &d, Some(line));
@@ -1889,6 +2402,7 @@ pub(crate) mod tests {
             kind: Some("opstop".into()),
             track: Some(loop_track),
             min_dwell_s: Some(60),
+            pinned_ms: None,
         }];
         save_train(&mut d, &n, &s, &j).unwrap();
         let v2 = diagram(&n, &s, &d, Some(line));
@@ -1939,6 +2453,8 @@ pub(crate) mod tests {
                 dep,
                 track: None,
                 min_dwell_s: None,
+                pinned: false,
+                track_pinned: false,
                 km: Some(4.5),
             }],
             on_line: true,
@@ -2017,6 +2533,7 @@ pub(crate) mod tests {
             kind: Some("stop".into()),
             track: None,
             min_dwell_s: Some(30),
+            pinned_ms: None,
         }];
         save_train(&mut d3, &n, &s, &stop_down).unwrap();
         save_train(&mut d3, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();

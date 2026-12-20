@@ -188,6 +188,7 @@ pub fn run() {
             commands::stock_consist_turn,
             commands::diagram_view,
             commands::train_save,
+            commands::train_cell_edit,
             commands::trains_delete,
             commands::trains_shift,
             commands::trains_adjust,
