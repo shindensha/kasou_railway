@@ -1174,6 +1174,77 @@ pub fn edit_cell(
     save_train(d, net, stock, &i).map(|(_, id)| (label, id))
 }
 
+/// 図表で駅の発車をドラッグする（T-406）：その駅の発車を `dep_ms` に固定して停車時間を変え、
+/// 後の駅は連動して動く（後の駅に固定した時刻があれば同じだけずらす）。始発駅なら列車全体をずらす。
+pub fn drag_stop(
+    d: &mut TimetableData,
+    net: &Network,
+    stock: &StockData,
+    train: i64,
+    station: i64,
+    dep_ms: TimeMs,
+) -> ApiResult<(String, i64)> {
+    let t = d
+        .trains
+        .get(&train)
+        .ok_or_else(|| err(502, format!("列車 {train} がありません")))?;
+    let pos = t
+        .stops
+        .iter()
+        .position(|s| s.station == station)
+        .filter(|&i| i + 1 < t.stops.len())
+        .ok_or_else(|| {
+            err(
+                501,
+                format!(
+                    "列車 {} は「{}」を発車しません",
+                    t.number,
+                    station_name(net, station)
+                ),
+            )
+        })?;
+    let st = &t.stops[pos];
+    let now = st.dep.or(st.arr).unwrap_or(0);
+    let delta = dep_ms - now;
+    let name = station_name(net, station);
+    let number = t.number.clone();
+    if pos == 0 {
+        shift_trains(d, &[train], delta)?;
+        return Ok((format!("列車 {number} を{}", fmt_delta(delta)), train));
+    }
+    let mut i = input_of(t);
+    for (k, se) in i.stops.iter_mut().enumerate() {
+        let at = k + 1;
+        if at == pos {
+            if se.kind.as_deref() == Some("pass") {
+                se.kind = Some("stop".into());
+            }
+            se.pinned_ms = Some(dep_ms);
+        } else if at > pos {
+            if let Some(p) = se.pinned_ms.as_mut() {
+                *p += delta;
+            }
+        }
+    }
+    save_train(d, net, stock, &i)?;
+    Ok((
+        format!("列車 {number} の{name}の発車を{}", fmt_delta(delta)),
+        train,
+    ))
+}
+
+fn fmt_delta(ms: TimeMs) -> String {
+    let s = ms.abs() / 1000;
+    let body = if s % 60 == 0 {
+        format!("{} 分", s / 60)
+    } else if s >= 60 {
+        format!("{} 分 {} 秒", s / 60, s % 60)
+    } else {
+        format!("{s} 秒")
+    };
+    format!("{body}{}", if ms < 0 { "早める" } else { "遅らせる" })
+}
+
 /// 列車を消す。
 pub fn delete_trains(d: &mut TimetableData, ids: &[i64]) -> ApiResult<(String, ())> {
     let unique: BTreeSet<i64> = ids.iter().copied().collect();
@@ -1952,6 +2023,21 @@ pub fn run_cell(w: &crate::Writer, i: CellInput) -> ApiResult<DiagramView> {
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct DragInput {
+    #[serde(default)]
+    pub view_line: Option<i64>,
+    pub train: i64,
+    pub station: i64,
+    pub dep_ms: TimeMs,
+}
+
+pub fn run_drag(w: &crate::Writer, i: DragInput) -> ApiResult<DiagramView> {
+    edit(w, i.view_line, move |d, n, s| {
+        drag_stop(d, n, s, i.train, i.station, i.dep_ms).map(|x| x.0)
+    })
+}
+
 pub fn run_delete(w: &crate::Writer, i: IdsInput) -> ApiResult<DiagramView> {
     edit(w, i.view_line, move |d, _, _| {
         delete_trains(d, &i.ids).map(|x| x.0)
@@ -2055,6 +2141,54 @@ pub(crate) mod tests {
             margin_rate: None,
             stops: vec![],
         }
+    }
+
+    /// 図表で駅の発車をドラッグする（T-406）：停車を延ばし、後の固定も連動する
+    #[test]
+    fn drag_stop_extends_dwell_and_moves_later() {
+        let (n, [a, b, c], s, mut d, cid, line) = setup();
+        let mut i = input("8091", line, false, a, c, "10:00:00", cid);
+        i.kind_id = 5;
+        let (_, id) = save_train(&mut d, &n, &s, &i).unwrap();
+        let at = |d: &TimetableData, st: i64| {
+            d.trains[&id]
+                .stops
+                .iter()
+                .find(|x| x.station == st)
+                .unwrap()
+                .clone()
+        };
+        let (b_dep, c_arr) = (at(&d, b).dep.unwrap(), at(&d, c).arr.unwrap());
+        // 終着の到着を固定しておく
+        edit_cell(
+            &mut d,
+            &n,
+            &s,
+            &CellEdit::Stop {
+                train: id,
+                station: c,
+                value: rail_timetable::format_hms(c_arr + 60_000),
+            },
+        )
+        .unwrap();
+        // B駅の発車を 90 秒遅らせる → 停車が延び、終着の固定も 90 秒ずれる
+        let (label, _) = drag_stop(&mut d, &n, &s, id, b, b_dep + 90_000).unwrap();
+        assert_eq!(label, "列車 8091 のB駅の発車を1 分 30 秒遅らせる");
+        assert_eq!(
+            (at(&d, b).dep, at(&d, b).time_pinned),
+            (Some(b_dep + 90_000), true)
+        );
+        assert_eq!(at(&d, c).arr, Some(c_arr + 150_000));
+        // 着より前には縮められない
+        let b_arr = at(&d, b).arr.unwrap();
+        let e = drag_stop(&mut d, &n, &s, id, b, b_arr - 15_000).unwrap_err();
+        assert_eq!(e.code, "E-TT-501");
+        // 始発駅は列車全体をずらす
+        let (label, _) = drag_stop(&mut d, &n, &s, id, a, parse_hms("09:59:00").unwrap()).unwrap();
+        assert_eq!(label, "列車 8091 を1 分早める");
+        assert_eq!(at(&d, b).dep, Some(b_dep + 30_000));
+        // 終着駅は発車しない
+        assert!(drag_stop(&mut d, &n, &s, id, c, c_arr).is_err());
     }
 
     #[test]

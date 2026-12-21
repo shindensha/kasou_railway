@@ -594,6 +594,10 @@ try {
 
   // 時刻表グリッド（T-404）：キーボードだけで時刻を入れて直す
   await browser.execute((el) => el.click(), await browser.$('button[role="tab"]*=時刻表'));
+  // 図表を押した列車（上り）に合わせて向きが変わっていることがあるので、下りを選ぶ
+  await browser
+    .execute((el) => el.click(), await browser.$('button[role="tab"]=下り'))
+    .catch(() => undefined);
   const ttCell = await browser.$('[data-testid="tt-8091-3"]');
   const gridShown = await ttCell.waitForExist({ timeout: 10000 }).then(
     () => true,
@@ -638,6 +642,94 @@ try {
       "早すぎる到着はエラーで、Esc で取り消すと元のまま",
     );
     await browser.saveScreenshot(resolve(shots, "13f-timetable-grid.png"));
+  }
+
+  // スジのドラッグ（T-406）：8091 のスジを右へドラッグ → 15 秒単位でずれて保存される。ダブルクリックで時刻表を開く
+  {
+    const ttDep = async () =>
+      (await (await browser.$('[data-testid="tt-8091-3"]')).getText()).trim();
+    const toMs = (t) => {
+      const m = /(\d+):(\d+)(?::(\d+))?/.exec(t);
+      return m ? (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) * 1000 : NaN;
+    };
+    await (await browser.$('[data-testid="tt-8091-1"]')).click().catch(() => undefined);
+    const dc = await browser.$('canvas[aria-label="運行図表"]');
+    await browser
+      .waitUntil(async () => !!(await dc.getAttribute("data-grab-move")), { timeout: 10000 })
+      .catch(() => undefined);
+    const grabAt = (await dc.getAttribute("data-grab-move")) ?? "";
+    const depBefore = toMs(await ttDep().catch(() => ""));
+    let depAfter = NaN;
+    if (grabAt) {
+      const [gx, gy] = grabAt.split(",").map(Number);
+      const rect = await browser.execute((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top };
+      }, dc);
+      const px = Math.round(rect.left + gx);
+      const py = Math.round(rect.top + gy);
+      await browser.performActions([
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            { type: "pointerMove", origin: "viewport", x: px, y: py },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerMove", origin: "viewport", x: px + 20, y: py, duration: 100 },
+            { type: "pointerMove", origin: "viewport", x: px + 60, y: py, duration: 200 },
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ]);
+      await browser.releaseActions();
+      await browser
+        .waitUntil(async () => toMs(await ttDep()) !== depBefore, { timeout: 15000 })
+        .catch(() => undefined);
+      depAfter = toMs(await ttDep());
+    }
+    const moved = depAfter - depBefore;
+    check(
+      moved > 0 && moved % 15000 === 0,
+      `スジのドラッグで列車が 15 秒単位でずれて保存される（${moved / 1000} 秒）`,
+    );
+    await browser.saveScreenshot(resolve(shots, "13g-diagram-drag.png"));
+    // 競合の一覧に戻してから、スジのダブルクリックで時刻表を開く
+    await browser.execute((el) => el.click(), await browser.$('button[role="tab"]*=競合'));
+    const grabAt2 = (await dc.getAttribute("data-grab-move")) ?? "";
+    if (grabAt2) {
+      const [gx, gy] = grabAt2.split(",").map(Number);
+      const r2 = await browser.execute((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top };
+      }, dc);
+      const qx = Math.round(r2.left + gx);
+      const qy = Math.round(r2.top + gy);
+      await browser.performActions([
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            { type: "pointerMove", origin: "viewport", x: qx, y: qy },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerUp", button: 0 },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ]);
+      await browser.releaseActions();
+    }
+    const opened = await (
+      await browser.$('[data-testid="tt-8091-3"]')
+    )
+      .waitForExist({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(opened, "スジのダブルクリックで時刻表が開く");
   }
 
   // 工場配置エディタ（FT-206・FT-211）：形を描いてセメント工場を置く → 能力＝面積×係数 → 詳細 → 種類・名前を直す → 消す

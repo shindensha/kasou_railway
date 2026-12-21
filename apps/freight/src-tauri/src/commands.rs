@@ -539,6 +539,15 @@ pub async fn train_cell_edit(
     on_writer(&st, move |w| app_service_freight::timetable::run_cell(w, input)).await
 }
 
+/// 図表で駅の発車をドラッグ（停車時間の変更、T-406。元に戻せる）。
+#[tauri::command]
+pub async fn train_drag_stop(
+    st: State<'_, AppState>,
+    input: app_service_freight::timetable::DragInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    on_writer(&st, move |w| app_service_freight::timetable::run_drag(w, input)).await
+}
+
 /// 列車の削除（元に戻せる）。
 #[tauri::command]
 pub async fn trains_delete(

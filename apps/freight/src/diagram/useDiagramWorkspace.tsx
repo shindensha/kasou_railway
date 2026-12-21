@@ -1,8 +1,9 @@
 // ダイヤモード（M5）：運行図表（中央）、列車の一覧と作成・変更（右）、下ドックに競合の一覧と時刻表。
 // 競合は保存のたびに検出し、図表に赤い帯と×、一覧に種類・場所・時刻を出す（T-502 の警告表示）。
 // 時刻表（T-404）はキーボードだけで時刻・扱い・列車番号・種別・列車名を直せる。図表とは同じ
-// データを見るので、セルを直すと図表も描き直す。
-// trace: T-405, T-502, T-401, T-402, T-404
+// データを見るので、セルを直すと図表も描き直す。図表ではスジのドラッグで平行移動・停車時間の
+// 変更（T-406）、ダブルクリックで時刻表を開く。
+// trace: T-405, T-502, T-401, T-402, T-404, T-406
 import { useCallback, useEffect, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
@@ -161,6 +162,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [policy, setPolicy] = useState<AdjustPolicy>("express_first");
   const [report, setReport] = useState<AdjustReport | null>(null);
   const [dockTab, setDockTab] = useState<"conflicts" | "grid">("conflicts");
+  const [reveal, setReveal] = useState<{ id: number; seq: number } | null>(null);
   const refresh = useCallback(() => setTick((x) => x + 1), []);
 
   useEffect(() => {
@@ -206,9 +208,12 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
 
   const train = view.trains.find((t) => t.id === selected) ?? null;
   const vl = view.line_id;
-  const editCell = (e: CellEdit): Promise<boolean> => {
+  const editCell = (e: CellEdit): Promise<boolean> =>
+    applyView(api.trainCellEdit({ view_line: vl, edit: e }));
+  /** 編集の結果の図表を反映する。誤りは通知して false */
+  const applyView = (req: Promise<DiagramView>): Promise<boolean> => {
     setBusy(true);
-    return api.trainCellEdit({ view_line: vl, edit: e }).then(
+    return req.then(
       (v) => {
         setView(v);
         setBusy(false);
@@ -434,6 +439,18 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           setSelected(id);
           if (id != null) setCreating(false);
         }}
+        onShift={(train, dt) =>
+          applyView(api.trainsShift({ view_line: vl, ids: [train], delta_ms: dt }))
+        }
+        onDragStop={(train, station, dep) =>
+          applyView(api.trainDragStop({ view_line: vl, train, station, dep_ms: dep }))
+        }
+        onOpen={(id) => {
+          setSelected(id);
+          setCreating(false);
+          setDockTab("grid");
+          setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
+        }}
       />
     ) : (
       <div className="placeholder">
@@ -475,6 +492,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           view={view}
           selected={selected}
           busy={busy}
+          reveal={reveal}
           onSelect={(id) => {
             setSelected(id);
             setCreating(false);

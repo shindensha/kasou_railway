@@ -35,6 +35,8 @@ export function TimetableGrid(p: {
   selected: number | null;
   busy: boolean;
   onSelect: (id: number) => void;
+  /** 図表のダブルクリックで開く列車（seq が変わるたびに、その列車の向きを出す） */
+  reveal?: { id: number; seq: number } | null;
   /** 成功すれば true */
   onEdit: (e: CellEdit) => Promise<boolean>;
 }) {
@@ -85,6 +87,14 @@ export function TimetableGrid(p: {
     setCur([HEAD.length, 0]);
   }, [v.line_id]);
 
+  // 図表のダブルクリックで開いた列車が逆向きなら、向きを切り替える
+  useEffect(() => {
+    const t = p.reveal ? v.trains.find((x) => x.id === p.reveal!.id) : undefined;
+    if (t && t.on_line && t.line_id === v.line_id && t.down !== (dir === "down")) {
+      setDir(t.down ? "down" : "up");
+      setEditing(null);
+    }
+  }, [p.reveal?.seq]);
   // 図表・一覧で選んだ列車の列へ
   useEffect(() => {
     const i = trains.findIndex((t) => t.id === p.selected);
