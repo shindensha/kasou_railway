@@ -174,6 +174,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         setCreating(false);
         setWin(null);
         setReport(null);
+        setReveal(null);
       }
       return;
     }
@@ -234,6 +235,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       setLineId(target.line_id);
       setWin(null);
       setReport(null);
+      setReveal(null);
     }
   };
   const save = (t: TrainInput) =>
@@ -264,6 +266,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             setLineId(Number(e.target.value));
             setWin(null);
             setReport(null);
+            setReveal(null);
           }}
         >
           {view.lines.map((l) => (
@@ -435,6 +438,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         window={win ?? fitWindow(view)}
         onWindow={setWin}
         selected={selected}
+        busy={busy}
         onSelect={(id) => {
           setSelected(id);
           if (id != null) setCreating(false);
@@ -481,7 +485,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             role="tab"
             aria-selected={dockTab === id}
             className={dockTab === id ? "is-active" : ""}
-            onClick={() => setDockTab(id)}
+            onClick={() => {
+              setReveal(null);
+              setDockTab(id);
+            }}
           >
             {label}
           </button>

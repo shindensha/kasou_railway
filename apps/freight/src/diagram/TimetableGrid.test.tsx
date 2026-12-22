@@ -279,4 +279,32 @@ describe("時刻表グリッド（T-404）", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(active().getAttribute("aria-label")).toBe("8091 A駅");
   });
+
+  it("図表のダブルクリック（reveal）で逆向きの列車を開くと自動で上りに切り替わる（T-406）", () => {
+    const onEdit = vi.fn(async (_e: CellEdit) => true);
+    const onSelect = vi.fn();
+    const { rerender } = render(
+      <TimetableGrid
+        view={view}
+        selected={3}
+        busy={false}
+        reveal={{ id: 3, seq: 1 }}
+        onSelect={onSelect}
+        onEdit={onEdit}
+      />,
+    );
+    expect(screen.getByRole("grid", { name: "時刻表（上り）" })).toBeTruthy();
+    // 下り列車をダブルクリックすると下りへ戻る
+    rerender(
+      <TimetableGrid
+        view={view}
+        selected={1}
+        busy={false}
+        reveal={{ id: 1, seq: 2 }}
+        onSelect={onSelect}
+        onEdit={onEdit}
+      />,
+    );
+    expect(screen.getByRole("grid", { name: "時刻表（下り）" })).toBeTruthy();
+  });
 });

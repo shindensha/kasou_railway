@@ -126,9 +126,9 @@ export function hitDrag(
 /** マウスの動き（時刻の差）をスナップした差にする。停車は発車の時刻そのものを刻みにそろえ、着より前にしない。 */
 export function snapDrag(target: DragTarget, rawDt: number, fine: boolean): number {
   const step = fine ? 1000 : SNAP_MS;
-  if (target.kind === "move") return Math.round(rawDt / step) * step;
+  if (target.kind === "move") return Math.round(rawDt / step) * step || 0;
   const dep = Math.max(target.arr0, Math.round((target.dep0 + rawDt) / step) * step);
-  return dep - target.dep0;
+  return dep - target.dep0 || 0;
 }
 
 /** ドラッグ中の見た目：列車の時刻をずらした図表のデータ（競合の帯は動かさない）。 */
@@ -144,7 +144,8 @@ export function previewView(view: DiagramView, p: DragPreview | null): DiagramVi
             ...t,
             stops: t.stops.map((s, i) => {
               if (p.stop == null || i > p.stop) return { ...s, arr: add(s.arr), dep: add(s.dep) };
-              if (i === p.stop) return { ...s, dep: add(s.dep ?? s.arr) };
+              // 通過駅（arr == null）を Shift＋ドラッグで遅らせるときも停車線分として見せる
+              if (i === p.stop) return { ...s, arr: s.arr ?? s.dep, dep: add(s.dep ?? s.arr) };
               return s;
             }),
           },

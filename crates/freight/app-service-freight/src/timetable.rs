@@ -1205,16 +1205,26 @@ pub fn drag_stop(
         })?;
     let st = &t.stops[pos];
     let now = st.dep.or(st.arr).unwrap_or(0);
-    let delta = dep_ms - now;
+    let delta = dep_ms
+        .checked_sub(now)
+        .ok_or_else(|| err(501, "時刻は 0:00〜47:59 にしてください"))?;
     let name = station_name(net, station);
     let number = t.number.clone();
     if pos == 0 {
         shift_trains(d, &[train], delta)?;
         return Ok((format!("列車 {number} を{}", fmt_delta(delta)), train));
     }
+    let pos_of: BTreeMap<i64, usize> = t
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| (s.station, idx))
+        .collect();
     let mut i = input_of(t);
-    for (k, se) in i.stops.iter_mut().enumerate() {
-        let at = k + 1;
+    for se in &mut i.stops {
+        let Some(&at) = pos_of.get(&se.station) else {
+            continue;
+        };
         if at == pos {
             if se.kind.as_deref() == Some("pass") {
                 se.kind = Some("stop".into());
@@ -1222,7 +1232,9 @@ pub fn drag_stop(
             se.pinned_ms = Some(dep_ms);
         } else if at > pos {
             if let Some(p) = se.pinned_ms.as_mut() {
-                *p += delta;
+                *p = p
+                    .checked_add(delta)
+                    .ok_or_else(|| err(501, "時刻は 0:00〜47:59 にしてください"))?;
             }
         }
     }
@@ -1234,7 +1246,7 @@ pub fn drag_stop(
 }
 
 fn fmt_delta(ms: TimeMs) -> String {
-    let s = ms.abs() / 1000;
+    let s = ms.unsigned_abs() / 1000;
     let body = if s % 60 == 0 {
         format!("{} 分", s / 60)
     } else if s >= 60 {
@@ -2189,6 +2201,29 @@ pub(crate) mod tests {
         assert_eq!(at(&d, b).dep, Some(b_dep + 30_000));
         // 終着駅は発車しない
         assert!(drag_stop(&mut d, &n, &s, id, c, c_arr).is_err());
+        // 極端な値でもオーバーフローでパニックせず E-TT-501
+        assert_eq!(drag_stop(&mut d, &n, &s, id, b, i64::MIN).unwrap_err().code, "E-TT-501");
+        assert_eq!(drag_stop(&mut d, &n, &s, id, b, i64::MAX).unwrap_err().code, "E-TT-501");
+        // 始発駅に番線固定があっても、途中駅のドラッグ先がズレず番線固定も保つ
+        let a_track = line_stations(&n, line).unwrap()[0].tracks[0].0;
+        let mut with_origin_track = input_of(&d.trains[&id]);
+        with_origin_track.stops.insert(
+            0,
+            StopEdit {
+                station: a,
+                kind: None,
+                track: Some(a_track),
+                min_dwell_s: None,
+                pinned_ms: None,
+            },
+        );
+        save_train(&mut d, &n, &s, &with_origin_track).unwrap();
+        let b_before = at(&d, b).dep.unwrap();
+        let c_before = at(&d, c).arr.unwrap();
+        drag_stop(&mut d, &n, &s, id, b, b_before + 60_000).unwrap();
+        assert_eq!(at(&d, b).dep, Some(b_before + 60_000));
+        assert_eq!(at(&d, c).arr, Some(c_before + 60_000));
+        assert_eq!((at(&d, a).track, at(&d, a).track_pinned), (Some(a_track), true));
     }
 
     #[test]

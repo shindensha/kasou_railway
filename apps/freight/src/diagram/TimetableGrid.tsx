@@ -41,7 +41,12 @@ export function TimetableGrid(p: {
   onEdit: (e: CellEdit) => Promise<boolean>;
 }) {
   const v = p.view;
-  const [dir, setDir] = useState<Dir>("down");
+  const revealDir = (r: { id: number; seq: number } | null | undefined): Dir | null => {
+    const t = r ? v.trains.find((x) => x.id === r.id) : undefined;
+    if (t && t.on_line && t.line_id === v.line_id) return t.down ? "down" : "up";
+    return null;
+  };
+  const [dir, setDir] = useState<Dir>(() => revealDir(p.reveal) ?? "down");
   const stations = useMemo(
     () => (dir === "down" ? v.stations : v.stations.slice().reverse()),
     [v.stations, dir],
@@ -89,9 +94,9 @@ export function TimetableGrid(p: {
 
   // 図表のダブルクリックで開いた列車が逆向きなら、向きを切り替える
   useEffect(() => {
-    const t = p.reveal ? v.trains.find((x) => x.id === p.reveal!.id) : undefined;
-    if (t && t.on_line && t.line_id === v.line_id && t.down !== (dir === "down")) {
-      setDir(t.down ? "down" : "up");
+    const next = revealDir(p.reveal);
+    if (next && next !== dir) {
+      setDir(next);
       setEditing(null);
     }
   }, [p.reveal?.seq]);

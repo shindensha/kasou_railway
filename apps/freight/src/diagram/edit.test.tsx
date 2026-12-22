@@ -127,6 +127,23 @@ describe("ドラッグの当たり判定・スナップ・プレビュー（T-40
       [T("10:04"), T("10:07")],
       [T("10:11"), null],
     ]);
+    // 通過駅（arr == null）を Shift＋ドラッグで遅らせるプレビューは、元の通過時刻を着として停車線分を描く
+    const passView: DiagramView = {
+      ...view,
+      trains: [
+        train(1, "8091", [
+          stop(0, 0, "origin", null, "10:00"),
+          stop(4, 4, "pass", null, "10:04"),
+          stop(8, 8, "terminus", "10:08", null),
+        ]),
+      ],
+    };
+    const passPart = previewView(passView, { train: 1, stop: 1, dt: 60_000 }).trains[0]!.stops;
+    expect(passPart.map((s) => [s.arr, s.dep])).toEqual([
+      [null, T("10:00")],
+      [T("10:04"), T("10:05")],
+      [T("10:09"), null],
+    ]);
     expect(previewView(view, null)).toBe(view);
   });
 });
@@ -185,6 +202,42 @@ describe("図表のドラッグ（T-406）", () => {
     fireEvent.mouseUp(c, { clientX: x + 1, clientY: y });
     expect(onSelect).toHaveBeenCalledWith(1);
     expect(onShift).not.toHaveBeenCalled();
+    fireEvent.doubleClick(c, { clientX: x, clientY: y });
+    expect(onOpen).toHaveBeenCalledWith(1);
+  });
+
+  it("右クリックは無視し、保存処理中は2回目のドラッグを受け付けない", async () => {
+    let resolveShift!: (ok: boolean) => void;
+    const onShift = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveShift = resolve;
+        }),
+    );
+    const { c, onOpen } = canvas(onShift);
+    const [x, y] = c.getAttribute("data-grab-move")!.split(",").map(Number) as [number, number];
+    // 右クリックでのドラッグ・ダブルクリックは無視
+    fireEvent.mouseDown(c, { clientX: x, clientY: y, button: 2 });
+    fireEvent.mouseMove(c, { clientX: x + 50, clientY: y });
+    fireEvent.mouseUp(c, { clientX: x + 50, clientY: y });
+    fireEvent.doubleClick(c, { clientX: x, clientY: y, button: 2 });
+    expect(onShift).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+    // 1回目のドラッグ開始・確定（保存完了待ち）
+    fireEvent.mouseDown(c, { clientX: x, clientY: y });
+    fireEvent.mouseMove(c, { clientX: x + 50, clientY: y });
+    fireEvent.mouseUp(c, { clientX: x + 50, clientY: y });
+    expect(onShift).toHaveBeenCalledTimes(1);
+    // 保存中は次のドラッグやダブルクリックを受け付けない
+    fireEvent.mouseDown(c, { clientX: x, clientY: y });
+    fireEvent.mouseMove(c, { clientX: x + 50, clientY: y });
+    fireEvent.mouseUp(c, { clientX: x + 50, clientY: y });
+    fireEvent.doubleClick(c, { clientX: x, clientY: y });
+    expect(onShift).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    // 保存完了後は再び操作できる
+    resolveShift(true);
+    await flush();
     fireEvent.doubleClick(c, { clientX: x, clientY: y });
     expect(onOpen).toHaveBeenCalledWith(1);
   });

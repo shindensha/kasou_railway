@@ -22,6 +22,7 @@ type Props = {
   window: [number, number];
   onWindow: (w: [number, number]) => void;
   selected: number | null;
+  busy?: boolean;
   onSelect: (id: number | null) => void;
   /** 列車全体をずらす。成功すれば true */
   onShift?: (train: number, dt: number) => Promise<boolean>;
@@ -44,9 +45,11 @@ export function DiagramCanvas(p: Props) {
   const box = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 900, height: 420 });
   const drag = useRef<Drag | null>(null);
+  const saving = useRef(false);
   const [preview, setPreview] = useState<DragPreview | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [cursor, setCursor] = useState("grab");
+  const locked = () => Boolean(p.busy) || saving.current;
 
   useEffect(() => {
     const el = box.current;
@@ -98,11 +101,19 @@ export function DiagramCanvas(p: Props) {
       setPreview(null);
       return;
     }
-    const done = (ok: boolean) => {
-      if (!ok) setPreview(null);
-    };
-    if (t.kind === "move") void p.onShift?.(t.train, d.dt).then(done);
-    else void p.onDragStop?.(t.train, t.station, t.dep0 + d.dt).then(done);
+    const req =
+      t.kind === "move"
+        ? p.onShift?.(t.train, d.dt)
+        : p.onDragStop?.(t.train, t.station, t.dep0 + d.dt);
+    if (!req) {
+      setPreview(null);
+      return;
+    }
+    saving.current = true;
+    void req.finally(() => {
+      saving.current = false;
+      setPreview(null);
+    });
   };
 
   return (
@@ -131,6 +142,7 @@ export function DiagramCanvas(p: Props) {
           p.onWindow([at - ns * r, at + ns * (1 - r)]);
         }}
         onMouseDown={(e) => {
+          if (e.button !== 0 || locked()) return;
           const { x, y } = local(e);
           const target = editable ? hitDrag(p.view, vp, x, y, e.shiftKey) : null;
           drag.current = { x: e.clientX, w: p.window, moved: false, target, dt: 0 };
@@ -139,7 +151,7 @@ export function DiagramCanvas(p: Props) {
           const d = drag.current;
           const { x, y } = local(e);
           if (!d) {
-            if (!editable) return;
+            if (!editable || locked()) return;
             const h = hitDrag(p.view, vp, x, y, e.shiftKey);
             setCursor(h ? (h.kind === "stop" ? "ew-resize" : "move") : "grab");
             return;
@@ -181,6 +193,7 @@ export function DiagramCanvas(p: Props) {
           p.onSelect(hitTrain(p.view, vp, x, y));
         }}
         onDoubleClick={(e) => {
+          if (e.button !== 0 || locked()) return;
           const { x, y } = local(e);
           const id = hitTrain(p.view, vp, x, y);
           if (id != null) p.onOpen?.(id);
@@ -196,7 +209,11 @@ export function DiagramCanvas(p: Props) {
         <div
           className="kr-diagram-tip"
           role="status"
-          style={{ position: "absolute", left: tip.x + 12, top: tip.y - 24 }}
+          style={{
+            position: "absolute",
+            left: Math.max(4, Math.min(size.width - 110, tip.x + 12)),
+            top: Math.max(4, tip.y - 24),
+          }}
         >
           {tip.text}
         </div>
