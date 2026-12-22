@@ -49,9 +49,10 @@ export function scrollFor(index: number, size: number, scroll: number, view: num
 /** スクロール位置を持つ。描く範囲が変わる刻み（`size`）ごとにだけ描き直す。 */
 export function useScroll(size: number, axis: "x" | "y") {
   const [scroll, setScroll] = useState(0);
+  const sync = (v: number) => setScroll(Math.max(0, Math.floor(v / size) * size));
   const onScroll = (e: UIEvent<HTMLElement>) => {
     const v = axis === "x" ? e.currentTarget.scrollLeft : e.currentTarget.scrollTop;
-    setScroll(Math.floor(v / size) * size);
+    sync(v);
   };
-  return { scroll, onScroll };
+  return { scroll, onScroll, sync };
 }

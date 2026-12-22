@@ -15,7 +15,7 @@ function sameTrain(a: TrainView, b: TrainView): boolean {
   const { stops: sb, ...rb } = b;
   const eq = (x: object, y: object) => {
     const kx = Object.keys(x) as (keyof typeof x)[];
-    return kx.length === Object.keys(y).length && kx.every((k) => Object.is(x[k], y[k]));
+    return kx.length === Object.keys(y).length && kx.every((k) => k in y && Object.is(x[k], y[k]));
   };
   return sa.length === sb.length && eq(ra, rb) && sa.every((s, i) => eq(s, sb[i]!));
 }

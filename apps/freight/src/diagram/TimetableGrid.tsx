@@ -195,6 +195,9 @@ export function TimetableGrid(p: {
     }
   };
   const table = useRef<HTMLTableElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const wantFocus = useRef(false);
+  const { scroll, onScroll, sync: syncScroll } = useScroll(COL_W, "x");
   const [r, c] = [Math.min(cur[0], rows - 1), Math.min(cur[1], Math.max(trains.length - 1, 0))];
   const train: TrainView | undefined = trains[c];
 
@@ -202,6 +205,8 @@ export function TimetableGrid(p: {
   useEffect(() => {
     setEditing(null);
     setCur([HEAD.length, 0]);
+    if (box.current) box.current.scrollLeft = 0;
+    syncScroll(0);
   }, [v.line_id]);
 
   // 図表のダブルクリックで開いた列車が逆向きなら、向きを切り替える
@@ -210,26 +215,32 @@ export function TimetableGrid(p: {
     if (next && next !== dir) {
       setDir(next);
       setEditing(null);
+      if (box.current) box.current.scrollLeft = 0;
+      syncScroll(0);
     }
   }, [p.reveal?.seq]);
-  // 図表・一覧で選んだ列車の列へ
+  // 図表・一覧で選んだ列車の列へ（列順入れ替え後もフォーカスを追従させる）
+  const selectedIdx = useMemo(
+    () => (p.selected == null ? -1 : trains.findIndex((t) => t.id === p.selected)),
+    [p.selected, trains],
+  );
   useEffect(() => {
-    const i = trains.findIndex((t) => t.id === p.selected);
-    if (i >= 0 && i !== c) {
+    if (selectedIdx >= 0 && selectedIdx !== c) {
+      if (table.current?.contains(document.activeElement)) wantFocus.current = true;
       setEditing(null);
-      setCur(([rr]) => [rr, i]);
+      setCur(([rr]) => [rr, selectedIdx]);
     }
-  }, [p.selected, trains]);
+  }, [selectedIdx, c]);
 
   // 編集を終えたら、選んでいるセルにフォーカスを戻す（描画のあとで）
-  const wantFocus = useRef(false);
   const [, setTick] = useState(0);
   const focusCell = () => {
     wantFocus.current = true;
     setTick((x) => x + 1);
   };
   useEffect(() => {
-    if (!wantFocus.current || editing != null) return;
+    // 選択列車の列追従が完了する前の過渡レンダーではフォーカスを消費しない
+    if (!wantFocus.current || editing != null || (selectedIdx >= 0 && selectedIdx !== c)) return;
     const el = table.current?.querySelector<HTMLElement>('[data-active="true"]');
     if (el) {
       el.focus();
@@ -253,11 +264,13 @@ export function TimetableGrid(p: {
   const move = (dr: number, dc: number) => {
     if (dc === 0) {
       setCur(([rr, cc]) => [Math.max(0, Math.min(rows - 1, rr + dr)), cc]);
+      focusCell();
       return;
     }
     const nr = Math.max(0, Math.min(rows - 1, r + dr));
     const nc = Math.max(0, Math.min(trains.length - 1, c + dc));
     setCur([nr, nc]);
+    focusCell();
     if (trains[nc] && (nc !== c || trains[nc]!.id !== p.selected)) p.onSelect(trains[nc]!.id);
   };
 
@@ -360,15 +373,24 @@ export function TimetableGrid(p: {
   };
 
   // 選んでいる列を見える所へ（図表で選んだ・動かしたとき。T-407）
-  const box = useRef<HTMLDivElement>(null);
-  const { scroll, onScroll } = useScroll(COL_W, "x");
   const [width, setWidth] = useState(1000);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((es) => {
+      const w = es[0]?.contentRect.width;
+      if (w && w > 0) setWidth(Math.floor(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [trains.length > 0]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     if (el.clientWidth > 0) setWidth(el.clientWidth);
     const x = scrollFor(c, COL_W, el.scrollLeft, el.clientWidth - HEAD_W);
     if (x !== el.scrollLeft) el.scrollLeft = x;
+    syncScroll(el.scrollLeft);
   }, [train?.id, c]);
   // 列が多いときは、見えている列とカーソルの列だけを描く
   const cols = slots(trains.length, visibleRange(trains.length, COL_W, scroll, width, 3, 30), c);
@@ -395,6 +417,8 @@ export function TimetableGrid(p: {
                 setDir(id);
                 setEditing(null);
                 setCur([HEAD.length, 0]);
+                if (box.current) box.current.scrollLeft = 0;
+                syncScroll(0);
               }}
             >
               {label}

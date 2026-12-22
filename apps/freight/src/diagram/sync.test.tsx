@@ -145,6 +145,11 @@ describe("列車が多い時刻表（T-407）", () => {
     expect(heads()).toContain("51");
     expect(heads()).toContain("100");
     expect(heads()).not.toContain("2");
+    // 上り（0本）へ切り替えてから下りへ戻しても、スクロール位置がリセットされ先頭列が出る
+    fireEvent.click(screen.getByRole("tab", { name: "上り" }));
+    fireEvent.click(screen.getByRole("tab", { name: "下り" }));
+    expect(heads()).toContain("1");
+    expect(heads()).toContain("2");
   });
 });
 
@@ -235,6 +240,35 @@ describe("時刻表と図表の双方向同期（T-407）", () => {
     expect(screen.queryByTestId("tt-2-3")).toBeNull();
     fireEvent.mouseDown(canvas(), { clientX: x, clientY: y });
     fireEvent.mouseUp(canvas(), { clientX: x, clientY: y });
+    expect(screen.getByTestId("tt-2-3").getAttribute("data-active")).toBe("true");
+  });
+
+  it("発車時刻変更で列順が入れ替わってもフォーカスが編集した列車に追従し、一覧の選択も同期する", async () => {
+    const v1 = view(1, [train(1, T("10:00")), train(3, T("10:05")), train(2, T("10:20"), false)]);
+    mocks.diagramView.mockResolvedValue(v1);
+    render(<Host />);
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: "時刻表" }));
+    const c1 = screen.getByTestId("tt-1-3");
+    c1.focus();
+    fireEvent.click(c1);
+    // 1番を 10:10 にして 3番（10:05）の後ろへ入れ替える
+    const next = clone(v1);
+    next.seq = 2;
+    next.trains[0] = train(1, T("10:10"));
+    mocks.trainCellEdit.mockResolvedValue(next);
+    const g = screen.getByRole("grid");
+    fireEvent.keyDown(g, { key: "F2" });
+    const input = screen.getByRole("textbox", { name: "1 A駅 を編集" });
+    fireEvent.change(input, { target: { value: "1010" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    // 隣の 3番ではなく、移動後の 1番のセルにアクティブとフォーカスが追従する
+    const moved1 = screen.getByTestId("tt-1-3");
+    expect(moved1.getAttribute("data-active")).toBe("true");
+    expect(document.activeElement).toBe(moved1);
+    // 右の「列車の一覧」から上り列車（2番）を選ぶと、開いている時刻表も上りへ切り替わる
+    fireEvent.click(screen.getByRole("button", { name: "2" }));
     expect(screen.getByTestId("tt-2-3").getAttribute("data-active")).toBe("true");
   });
 });

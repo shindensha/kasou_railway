@@ -73,7 +73,7 @@ export function TrainList(p: {
   onSelect.current = p.onSelect;
   const trains = p.view.trains;
   const box = useRef<HTMLDivElement>(null);
-  const { scroll, onScroll } = useScroll(ROW_H, "y");
+  const { scroll, onScroll, sync: syncScroll } = useScroll(ROW_H, "y");
   const at = trains.findIndex((t) => t.id === p.selected);
   // 図表・時刻表で選んだ列車の行へ
   useEffect(() => {
@@ -82,7 +82,12 @@ export function TrainList(p: {
     // 見出しの1行ぶん、見える高さは低い
     const top = scrollFor(at, ROW_H, el.scrollTop, el.clientHeight - ROW_H);
     if (top !== el.scrollTop) el.scrollTop = top;
+    syncScroll(el.scrollTop);
   }, [at]);
+  useEffect(() => {
+    if (box.current) syncScroll(box.current.scrollTop);
+    else syncScroll(0);
+  }, [p.view.line_id, trains.length]);
   if (trains.length === 0) return <p className="kr-muted">列車がありません。</p>;
   const [from, to] = visibleRange(trains.length, ROW_H, scroll, LIST_H, 6, 40);
   const pad = (n: number) =>
@@ -235,6 +240,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const putEdited = (v: DiagramView): DiagramView => {
     repliedAt.current = performance.now();
     if (lineRef.current != null && v.line_id !== lineRef.current) {
+      sentAt.current = null;
       refresh();
       return shown.current;
     }
@@ -289,6 +295,12 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     inFlight.current = null;
     setBusy(false);
   };
+  useEffect(
+    () => () => {
+      if (inFlight.current != null) clearTimeout(inFlight.current);
+    },
+    [],
+  );
   const fire = (f: () => Promise<DiagramView>, ok: string) => {
     if (!begin()) return;
     sentAt.current = performance.now();
@@ -346,7 +358,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       setWin(null);
       setReport(null);
       setReveal(null);
+      return;
     }
+    showTrain(id);
+    if (dockTab === "grid") setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
   };
   const save = (t: TrainInput) =>
     fire(
