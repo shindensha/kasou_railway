@@ -35,11 +35,18 @@ export function TimetableGrid(p: {
   selected: number | null;
   busy: boolean;
   onSelect: (id: number) => void;
+  /** 図表のダブルクリックで開く列車（seq が変わるたびに、その列車の向きを出す） */
+  reveal?: { id: number; seq: number } | null;
   /** 成功すれば true */
   onEdit: (e: CellEdit) => Promise<boolean>;
 }) {
   const v = p.view;
-  const [dir, setDir] = useState<Dir>("down");
+  const revealDir = (r: { id: number; seq: number } | null | undefined): Dir | null => {
+    const t = r ? v.trains.find((x) => x.id === r.id) : undefined;
+    if (t && t.on_line && t.line_id === v.line_id) return t.down ? "down" : "up";
+    return null;
+  };
+  const [dir, setDir] = useState<Dir>(() => revealDir(p.reveal) ?? "down");
   const stations = useMemo(
     () => (dir === "down" ? v.stations : v.stations.slice().reverse()),
     [v.stations, dir],
@@ -85,6 +92,14 @@ export function TimetableGrid(p: {
     setCur([HEAD.length, 0]);
   }, [v.line_id]);
 
+  // 図表のダブルクリックで開いた列車が逆向きなら、向きを切り替える
+  useEffect(() => {
+    const next = revealDir(p.reveal);
+    if (next && next !== dir) {
+      setDir(next);
+      setEditing(null);
+    }
+  }, [p.reveal?.seq]);
   // 図表・一覧で選んだ列車の列へ
   useEffect(() => {
     const i = trains.findIndex((t) => t.id === p.selected);

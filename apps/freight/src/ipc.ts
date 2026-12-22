@@ -627,6 +627,12 @@ export const api = {
     call<DiagramView>(inv, "train_save", { input }),
   trainCellEdit: (input: { view_line: number | null; edit: CellEdit }) =>
     call<DiagramView>(inv, "train_cell_edit", { input }),
+  trainDragStop: (input: {
+    view_line: number | null;
+    train: number;
+    station: number;
+    dep_ms: number;
+  }) => call<DiagramView>(inv, "train_drag_stop", { input }),
   trainsDelete: (input: { view_line: number | null; ids: number[] }) =>
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
