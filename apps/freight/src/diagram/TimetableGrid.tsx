@@ -6,13 +6,19 @@
 // - 時刻は 10:05・1005・100530・10.05、+2 で2分後・-1 で1分前、ﾚ（または -）で通過、‖（または =）で
 //   運転停車、○ で停車（固定を外す）
 // 途中駅の時刻を入れると発車の時刻を固定し（停車を延ばす）、終着駅は到着を固定する。固定は太字。
-// trace: T-404
-import { useEffect, useMemo, useRef, useState } from "react";
+// 列車が多くても速く描き直せるよう、見えている列だけを描き、セルは中身（列車・選択・編集）が
+// 変わったものだけを描き直す（T-407）。
+// trace: T-404, T-407
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { CellEdit, DiagramView, StopView, TrainView } from "../ipc";
 import { fmtTime } from "./draw";
+import { scrollFor, slots, useScroll, visibleRange } from "./windowing";
 
 const HEAD = ["列車番号", "種別", "列車名"] as const;
+/** 見出しの列と、列車1本の列の幅 [px] */
+const HEAD_W = 96;
+const COL_W = 76;
 
 type Dir = "down" | "up";
 
@@ -29,6 +35,112 @@ function editText(s: StopView | undefined, last: boolean): string {
   if (s.kind === "pass") return "ﾚ";
   return fmtTime(last ? s.arr : (s.dep ?? s.arr), true);
 }
+
+/** 列車 `t` のその行の停車（駅の行でなければ stop なし）。 */
+function stopAt(t: TrainView, station: number | null) {
+  if (station == null) return { stop: undefined, last: false };
+  const i = t.stops.findIndex((s) => s.station === station);
+  return { stop: t.stops[i], last: i === t.stops.length - 1 };
+}
+
+/** 編集を始めるときの文字。直せないセルは null */
+function startOf(row: number, t: TrainView, station: number | null): string | null {
+  if (row === 0) return t.number;
+  if (row === 1) return t.kind_name;
+  if (row === 2) return t.name ?? "";
+  const x = stopAt(t, station);
+  return x.stop ? editText(x.stop, x.last) : null;
+}
+
+type Handlers = {
+  locked: () => boolean;
+  click: (row: number, t: TrainView) => void;
+  open: (row: number, t: TrainView) => void;
+  change: (text: string) => void;
+  commit: (then: number) => void;
+  cancel: () => void;
+};
+
+const Cell = memo(function Cell(p: {
+  t: TrainView;
+  row: number;
+  station: number | null;
+  rowName: string;
+  active: boolean;
+  selected: boolean;
+  /** このセルを編集中ならその文字 */
+  editing: string | null;
+  on: RefObject<Handlers>;
+}) {
+  const { t, row, active, editing } = p;
+  const x = stopAt(t, p.station);
+  const text =
+    row === 0
+      ? t.number
+      : row === 1
+        ? t.kind_name
+        : row === 2
+          ? (t.name ?? "")
+          : stopText(x.stop, x.last);
+  const arr = x.stop && x.stop.kind !== "pass" && !x.last ? x.stop.arr : null;
+  const label = `${t.number} ${p.rowName}`;
+  return (
+    <td
+      role="gridcell"
+      aria-label={label}
+      title={row === 2 && t.name ? t.name : undefined}
+      tabIndex={active ? 0 : -1}
+      data-active={active ? "true" : undefined}
+      data-testid={`tt-${t.number}-${row}`}
+      aria-readonly={startOf(row, t, p.station) == null ? true : undefined}
+      className={
+        (row === 1 || row === 2 ? "is-name " : "") +
+        (active ? "is-active " : "") +
+        (p.selected ? "is-selected " : "") +
+        (x.stop?.pinned ? "is-pinned " : "") +
+        (p.station != null && !x.stop ? "is-off" : "")
+      }
+      onClick={() => p.on.current.click(row, t)}
+      onDoubleClick={() => p.on.current.open(row, t)}
+    >
+      {editing != null ? (
+        <input
+          autoFocus
+          aria-label={`${label} を編集`}
+          value={editing}
+          onChange={(e) => p.on.current.change(e.target.value)}
+          onFocus={(e) => e.target.setSelectionRange(9999, 9999)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (p.on.current.locked()) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              p.on.current.commit(0);
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              p.on.current.commit(e.shiftKey ? -1 : 1);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              p.on.current.cancel();
+            }
+            e.stopPropagation();
+          }}
+        />
+      ) : (
+        <>
+          {arr != null && arr !== x.stop?.dep ? (
+            <span className="kr-tt-arr">{fmtTime(arr, false)}着</span>
+          ) : null}
+          {text}
+        </>
+      )}
+    </td>
+  );
+});
 
 export function TimetableGrid(p: {
   view: DiagramView;
@@ -83,6 +195,9 @@ export function TimetableGrid(p: {
     }
   };
   const table = useRef<HTMLTableElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const wantFocus = useRef(false);
+  const { scroll, onScroll, sync: syncScroll } = useScroll(COL_W, "x");
   const [r, c] = [Math.min(cur[0], rows - 1), Math.min(cur[1], Math.max(trains.length - 1, 0))];
   const train: TrainView | undefined = trains[c];
 
@@ -90,6 +205,8 @@ export function TimetableGrid(p: {
   useEffect(() => {
     setEditing(null);
     setCur([HEAD.length, 0]);
+    if (box.current) box.current.scrollLeft = 0;
+    syncScroll(0);
   }, [v.line_id]);
 
   // 図表のダブルクリックで開いた列車が逆向きなら、向きを切り替える
@@ -98,26 +215,32 @@ export function TimetableGrid(p: {
     if (next && next !== dir) {
       setDir(next);
       setEditing(null);
+      if (box.current) box.current.scrollLeft = 0;
+      syncScroll(0);
     }
   }, [p.reveal?.seq]);
-  // 図表・一覧で選んだ列車の列へ
+  // 図表・一覧で選んだ列車の列へ（列順入れ替え後もフォーカスを追従させる）
+  const selectedIdx = useMemo(
+    () => (p.selected == null ? -1 : trains.findIndex((t) => t.id === p.selected)),
+    [p.selected, trains],
+  );
   useEffect(() => {
-    const i = trains.findIndex((t) => t.id === p.selected);
-    if (i >= 0 && i !== c) {
+    if (selectedIdx >= 0 && selectedIdx !== c) {
+      if (table.current?.contains(document.activeElement)) wantFocus.current = true;
       setEditing(null);
-      setCur(([rr]) => [rr, i]);
+      setCur(([rr]) => [rr, selectedIdx]);
     }
-  }, [p.selected, trains]);
+  }, [selectedIdx, c]);
 
   // 編集を終えたら、選んでいるセルにフォーカスを戻す（描画のあとで）
-  const wantFocus = useRef(false);
   const [, setTick] = useState(0);
   const focusCell = () => {
     wantFocus.current = true;
     setTick((x) => x + 1);
   };
   useEffect(() => {
-    if (!wantFocus.current || editing != null) return;
+    // 選択列車の列追従が完了する前の過渡レンダーではフォーカスを消費しない
+    if (!wantFocus.current || editing != null || (selectedIdx >= 0 && selectedIdx !== c)) return;
     const el = table.current?.querySelector<HTMLElement>('[data-active="true"]');
     if (el) {
       el.focus();
@@ -125,39 +248,29 @@ export function TimetableGrid(p: {
     }
   });
 
-  const cellOf = (row: number, t: TrainView | undefined) => {
-    if (!t) return { stop: undefined, last: false, station: null as number | null };
-    if (row < HEAD.length) return { stop: undefined, last: false, station: null };
-    const st = stations[row - HEAD.length]!;
-    const i = t.stops.findIndex((s) => s.station === st.id);
-    return { stop: t.stops[i], last: i === t.stops.length - 1, station: st.id };
-  };
-  const startText = (row: number, t: TrainView | undefined): string | null => {
-    if (!t) return null;
-    if (row === 0) return t.number;
-    if (row === 1) return t.kind_name;
-    if (row === 2) return t.name ?? "";
-    const x = cellOf(row, t);
-    return x.stop ? editText(x.stop, x.last) : null;
-  };
+  const stationOf = (row: number) => stations[row - HEAD.length]?.id ?? null;
+  const startText = (row: number, t: TrainView | undefined): string | null =>
+    t ? startOf(row, t, stationOf(row)) : null;
   const makeEdit = (row: number, t: TrainView, value: string): CellEdit | null => {
     if (row === 0) return { field: "number", train: t.id, value };
     if (row === 1) return { field: "kind", train: t.id, value };
     if (row === 2) return { field: "name", train: t.id, value };
-    const x = cellOf(row, t);
-    return x.stop && x.station != null
-      ? { field: "stop", train: t.id, station: x.station, value }
+    const station = stationOf(row);
+    return station != null && stopAt(t, station).stop
+      ? { field: "stop", train: t.id, station, value }
       : null;
   };
 
   const move = (dr: number, dc: number) => {
     if (dc === 0) {
       setCur(([rr, cc]) => [Math.max(0, Math.min(rows - 1, rr + dr)), cc]);
+      focusCell();
       return;
     }
     const nr = Math.max(0, Math.min(rows - 1, r + dr));
     const nc = Math.max(0, Math.min(trains.length - 1, c + dc));
     setCur([nr, nc]);
+    focusCell();
     if (trains[nc] && (nc !== c || trains[nc]!.id !== p.selected)) p.onSelect(trains[nc]!.id);
   };
 
@@ -224,13 +337,63 @@ export function TimetableGrid(p: {
       if (t != null) beginEdit(t);
     } else if (k === "Delete" || k === "Backspace") {
       // 列車名のクリア、または時刻固定されている途中駅・終着駅の固定解除のみ行う
-      const canClear = r === 2 || (r >= HEAD.length && Boolean(cellOf(r, train).stop?.pinned));
+      const canClear =
+        r === 2 || (r >= HEAD.length && Boolean(stopAt(train, stationOf(r)).stop?.pinned));
       if (canClear) void commit("", 0);
     } else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (startText(r, train) != null) beginEdit(k);
     } else return;
     e.preventDefault();
   };
+
+  // セルから呼ぶ操作。いつも最新の状態を見るよう ref に入れ、セルの描き直しを起こさない
+  const handlers = useRef<Handlers>(null!);
+  handlers.current = {
+    locked,
+    click: (row, t) => {
+      if (locked()) return;
+      const j = trains.findIndex((x) => x.id === t.id);
+      if (row !== r || j !== c) setEditing(null);
+      setCur([row, j]);
+      if (t.id !== p.selected) p.onSelect(t.id);
+    },
+    open: (row, t) => {
+      if (locked()) return;
+      const text = startText(row, t);
+      if (text != null) beginEdit(text);
+    },
+    change: (text) => {
+      if (!locked()) setEditing(text);
+    },
+    commit: (then) => void commit(editRef.current ?? "", then),
+    cancel: () => {
+      setEditing(null);
+      focusCell();
+    },
+  };
+
+  // 選んでいる列を見える所へ（図表で選んだ・動かしたとき。T-407）
+  const [width, setWidth] = useState(1000);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((es) => {
+      const w = es[0]?.contentRect.width;
+      if (w && w > 0) setWidth(Math.floor(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [trains.length > 0]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (el.clientWidth > 0) setWidth(el.clientWidth);
+    const x = scrollFor(c, COL_W, el.scrollLeft, el.clientWidth - HEAD_W);
+    if (x !== el.scrollLeft) el.scrollLeft = x;
+    syncScroll(el.scrollLeft);
+  }, [train?.id, c]);
+  // 列が多いときは、見えている列とカーソルの列だけを描く
+  const cols = slots(trains.length, visibleRange(trains.length, COL_W, scroll, width, 3, 30), c);
 
   if (v.stations.length < 2) return null;
   return (
@@ -254,6 +417,8 @@ export function TimetableGrid(p: {
                 setDir(id);
                 setEditing(null);
                 setCur([HEAD.length, 0]);
+                if (box.current) box.current.scrollLeft = 0;
+                syncScroll(0);
               }}
             >
               {label}
@@ -268,28 +433,44 @@ export function TimetableGrid(p: {
       {trains.length === 0 ? (
         <p className="kr-muted">{dir === "down" ? "下り" : "上り"}の列車がありません。</p>
       ) : (
-        <div className="kr-ttgrid-scroll">
+        <div ref={box} className="kr-ttgrid-scroll" onScroll={onScroll}>
           <table
             ref={table}
             role="grid"
             aria-label={`時刻表（${dir === "down" ? "下り" : "上り"}）`}
             aria-busy={p.busy}
+            aria-colcount={trains.length + 1}
+            style={{ width: HEAD_W + trains.length * COL_W }}
             onKeyDown={onKey}
           >
+            <colgroup>
+              <col style={{ width: HEAD_W }} />
+              {cols.map((s) =>
+                "gap" in s ? (
+                  <col key={`g${s.at}`} style={{ width: s.gap * COL_W }} />
+                ) : (
+                  <col key={trains[s.index]!.id} style={{ width: COL_W }} />
+                ),
+              )}
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">駅</th>
-                {trains.map((t, j) => (
-                  <th
-                    key={t.id}
-                    scope="col"
-                    className={t.id === p.selected ? "is-selected" : ""}
-                    style={{ color: t.color }}
-                    aria-colindex={j + 2}
-                  >
-                    {t.number}
-                  </th>
-                ))}
+                {cols.map((s) => {
+                  if ("gap" in s) return <td key={`g${s.at}`} aria-hidden="true" />;
+                  const t = trains[s.index]!;
+                  return (
+                    <th
+                      key={t.id}
+                      scope="col"
+                      className={t.id === p.selected ? "is-selected" : ""}
+                      style={{ color: t.color }}
+                      aria-colindex={s.index + 2}
+                    >
+                      {t.number}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -298,88 +479,22 @@ export function TimetableGrid(p: {
                 return (
                   <tr key={row} className={row === HEAD.length - 1 ? "is-headend" : ""}>
                     <th scope="row">{st ? st.name : HEAD[row]}</th>
-                    {trains.map((t, j) => {
-                      const active = row === r && j === c;
-                      const x = cellOf(row, t);
-                      const text =
-                        row === 0
-                          ? t.number
-                          : row === 1
-                            ? t.kind_name
-                            : row === 2
-                              ? (t.name ?? "")
-                              : stopText(x.stop, x.last);
-                      const arr =
-                        x.stop && x.stop.kind !== "pass" && !x.last && x.stop.arr != null
-                          ? x.stop.arr
-                          : null;
-                      const label = `${t.number} ${st ? st.name : HEAD[row]}`;
+                    {cols.map((s) => {
+                      if ("gap" in s) return <td key={`g${s.at}`} aria-hidden="true" />;
+                      const t = trains[s.index]!;
+                      const active = row === r && s.index === c;
                       return (
-                        <td
+                        <Cell
                           key={t.id}
-                          role="gridcell"
-                          aria-label={label}
-                          tabIndex={active ? 0 : -1}
-                          data-active={active ? "true" : undefined}
-                          data-testid={`tt-${t.number}-${row}`}
-                          aria-readonly={startText(row, t) == null ? true : undefined}
-                          className={
-                            (active ? "is-active " : "") +
-                            (t.id === p.selected ? "is-selected " : "") +
-                            (x.stop?.pinned ? "is-pinned " : "") +
-                            (st && !x.stop ? "is-off" : "")
-                          }
-                          onClick={() => {
-                            if (locked()) return;
-                            if (row !== r || j !== c) setEditing(null);
-                            setCur([row, j]);
-                            if (t.id !== p.selected) p.onSelect(t.id);
-                          }}
-                          onDoubleClick={() => {
-                            if (locked()) return;
-                            const s = startText(row, t);
-                            if (s != null) beginEdit(s);
-                          }}
-                        >
-                          {active && editing != null ? (
-                            <input
-                              autoFocus
-                              aria-label={`${label} を編集`}
-                              value={editing}
-                              onChange={(e) => {
-                                if (!locked()) setEditing(e.target.value);
-                              }}
-                              onFocus={(e) => e.target.setSelectionRange(9999, 9999)}
-                              onKeyDown={(e) => {
-                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                                if (locked()) {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  return;
-                                }
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void commit(editRef.current ?? "", 0);
-                                } else if (e.key === "Tab") {
-                                  e.preventDefault();
-                                  void commit(editRef.current ?? "", e.shiftKey ? -1 : 1);
-                                } else if (e.key === "Escape") {
-                                  e.preventDefault();
-                                  setEditing(null);
-                                  focusCell();
-                                }
-                                e.stopPropagation();
-                              }}
-                            />
-                          ) : (
-                            <>
-                              {arr != null && arr !== x.stop?.dep ? (
-                                <span className="kr-tt-arr">{fmtTime(arr, false)}着</span>
-                              ) : null}
-                              {text}
-                            </>
-                          )}
-                        </td>
+                          t={t}
+                          row={row}
+                          station={st?.id ?? null}
+                          rowName={st ? st.name : HEAD[row]!}
+                          active={active}
+                          selected={t.id === p.selected}
+                          editing={active ? editing : null}
+                          on={handlers}
+                        />
                       );
                     })}
                   </tr>

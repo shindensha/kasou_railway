@@ -88,3 +88,4 @@ FT-303,実装済み,2026-12-20,apps/freight/src/stock/ConsistEditor.tsx; e2e/smo
 FT-305,実装済み,2026-12-20,crates/freight/freight-world/src/consist_rules.rs; app-service-freight/src/timetable.rs,危険物の隔離・控車・重量配分の注意、E-TT-507、限界・軸重の経路検査（PR #26）
 T-404,実装済み,2026-12-20,apps/freight/src/diagram/TimetableGrid.tsx; app-service-freight/src/timetable.rs（edit_cell）,時刻表グリッド：キーボードだけで時刻・扱い・列車番号・種別・列車名を入力・修正、途中駅・終着の時刻固定（PR #27）
 T-406,実装済み,2026-12-21,apps/freight/src/diagram/edit.ts; DiagramCanvas.tsx; app-service-freight/src/timetable.rs（drag_stop）,スジのドラッグで平行移動・停車時間の変更・Shift で区間から後、15 秒スナップ（Alt で 1 秒）、ダブルクリックで時刻表（PR #28）
+T-407,実装済み,2026-12-22,apps/freight/src/diagram/sync.ts; windowing.ts; e2e/sync.mjs; app-service-freight/src/timetable.rs,時刻表と図表の双方向同期：300 本で片側の編集から他方の表示まで中央値 100 ms 以内、選択・表示範囲・向きの同期、古い結果を捨てる（PR #29）

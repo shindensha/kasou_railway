@@ -681,15 +681,22 @@ input[type="text"] {
   max-height: 260px;
 }
 .kr-ttgrid table {
-  border-collapse: collapse;
+  /* collapse だと、固定した見出しの列の外側に下のセルがはみ出して見える */
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  border-top: 1px solid #d0d4da;
+  border-left: 1px solid #d0d4da;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 .kr-ttgrid th,
 .kr-ttgrid td {
   border: 1px solid #d0d4da;
+  border-top-width: 0;
+  border-left-width: 0;
+  box-sizing: border-box;
   padding: 1px 6px;
-  min-width: 64px;
   text-align: right;
   white-space: nowrap;
 }
@@ -714,6 +721,10 @@ input[type="text"] {
 .kr-ttgrid tr.is-headend th {
   border-bottom: 2px solid #8a929c;
 }
+.kr-ttgrid td.is-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .kr-ttgrid td.is-selected {
   background: #eef4fb;
 }
@@ -728,7 +739,8 @@ input[type="text"] {
   background: #f3f3f3;
 }
 .kr-ttgrid td input {
-  width: 72px;
+  box-sizing: border-box;
+  width: 100%;
   font: inherit;
   text-align: right;
 }
@@ -746,4 +758,20 @@ input[type="text"] {
   padding: 2px 6px;
   border-radius: 3px;
   white-space: nowrap;
+}
+
+/* 列車の一覧：本数が多いときは枠の中でスクロールし、見えている行だけを描く（T-407） */
+.kr-trainlist {
+  overflow-y: auto;
+}
+.kr-trainlist tbody tr {
+  height: 26px;
+}
+.kr-trainlist td {
+  white-space: nowrap;
+}
+.kr-trainlist thead th {
+  position: sticky;
+  top: 0;
+  background: #fff;
 }
