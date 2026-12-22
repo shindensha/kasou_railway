@@ -2202,8 +2202,14 @@ pub(crate) mod tests {
         // 終着駅は発車しない
         assert!(drag_stop(&mut d, &n, &s, id, c, c_arr).is_err());
         // 極端な値でもオーバーフローでパニックせず E-TT-501
-        assert_eq!(drag_stop(&mut d, &n, &s, id, b, i64::MIN).unwrap_err().code, "E-TT-501");
-        assert_eq!(drag_stop(&mut d, &n, &s, id, b, i64::MAX).unwrap_err().code, "E-TT-501");
+        assert_eq!(
+            drag_stop(&mut d, &n, &s, id, b, i64::MIN).unwrap_err().code,
+            "E-TT-501"
+        );
+        assert_eq!(
+            drag_stop(&mut d, &n, &s, id, b, i64::MAX).unwrap_err().code,
+            "E-TT-501"
+        );
         // 始発駅に番線固定があっても、途中駅のドラッグ先がズレず番線固定も保つ
         let a_track = line_stations(&n, line).unwrap()[0].tracks[0].0;
         let mut with_origin_track = input_of(&d.trains[&id]);
