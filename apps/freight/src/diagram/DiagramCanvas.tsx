@@ -46,7 +46,10 @@ export function DiagramCanvas(p: Props) {
   const [size, setSize] = useState({ width: 900, height: 420 });
   const drag = useRef<Drag | null>(null);
   const saving = useRef(false);
-  const [preview, setPreview] = useState<DragPreview | null>(null);
+  // プレビューは作ったときのデータにだけ重ねる。新しいデータが来たら、そのまま保存の結果を描く
+  const [held, setHeld] = useState<{ on: DiagramView; drag: DragPreview } | null>(null);
+  const setPreview = (d: DragPreview | null) => setHeld(d && { on: p.view, drag: d });
+  const preview = held?.on === p.view ? held.drag : null;
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [cursor, setCursor] = useState("grab");
   const locked = () => Boolean(p.busy) || saving.current;
@@ -63,9 +66,6 @@ export function DiagramCanvas(p: Props) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  // 新しいデータが来たらプレビューを消す（保存の結果を描く）
-  useEffect(() => setPreview(null), [p.view]);
 
   const vp: Viewport = { t0: p.window[0], t1: p.window[1], ...size };
   const shown = useMemo(() => previewView(p.view, preview), [p.view, preview]);

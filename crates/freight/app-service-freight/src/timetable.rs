@@ -234,7 +234,18 @@ pub fn load(conn: &Connection) -> ApiResult<TimetableData> {
 
 pub fn changes(label: impl Into<String>, old: &TimetableData, new: &TimetableData) -> RowEdit {
     let tables: &TableList = &TABLES;
-    RowEdit::new(label, diff_tables(tables, &old.to_rows(), &new.to_rows()))
+    // 変わった列車だけを行に直して比べる（列車が多いとき、1本の編集を速くする。T-407）
+    let only = |a: &TimetableData, b: &TimetableData| TimetableData {
+        kinds: a.kinds.clone(),
+        trains: a
+            .trains
+            .iter()
+            .filter(|(id, t)| b.trains.get(id) != Some(t))
+            .map(|(id, t)| (*id, t.clone()))
+            .collect(),
+    };
+    let (o, n) = (only(old, new), only(new, old));
+    RowEdit::new(label, diff_tables(tables, &o.to_rows(), &n.to_rows()))
 }
 
 // ---- 路線と駅 ----
@@ -1723,6 +1734,8 @@ pub struct LineView {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DiagramView {
+    /// 図表を作った順の番号。画面は、表示中より古い番号の結果が遅れて届いても使わない（T-407）
+    pub seq: u64,
     pub lines: Vec<LineView>,
     pub line_id: Option<i64>,
     pub stations: Vec<LineStation>,
@@ -1742,8 +1755,24 @@ fn stay(s: &StopView) -> Option<(TimeMs, TimeMs)> {
 /// 交換（上下が同じ駅に同時にいる）と追越し（同じ向きで、停車中に後の列車が先に出る）。
 fn marks_of(trains: &[TrainView]) -> Vec<Mark> {
     let mut out = Vec::new();
-    for (i, a) in trains.iter().enumerate() {
-        for b in &trains[i + 1..] {
+    // 時間帯が重なる2列車だけを比べる（早い順に並べ、相手が後に始まるようになったら打ち切る。T-407）
+    let mut spans: Vec<(TimeMs, TimeMs, usize)> = trains
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let from = t.stops.iter().filter_map(|s| stay(s).map(|x| x.0)).min()?;
+            let to = t.stops.iter().filter_map(|s| stay(s).map(|x| x.1)).max()?;
+            Some((from, to, i))
+        })
+        .collect();
+    spans.sort_unstable();
+    for (k, &(_, end, i)) in spans.iter().enumerate() {
+        for &(from, _, j) in &spans[k + 1..] {
+            if from > end {
+                break;
+            }
+            // 2列車の順は一覧の順（印の列車の並びを変えない）
+            let (a, b) = (&trains[i.min(j)], &trains[i.max(j)]);
             for sa in &a.stops {
                 let Some(sb) = b.stops.iter().find(|x| x.station == sa.station) else {
                     continue;
@@ -1785,6 +1814,9 @@ fn marks_of(trains: &[TrainView]) -> Vec<Mark> {
     out.sort_by_key(|m| (m.t, m.station, m.trains));
     out
 }
+
+/// 図表を作った回数。書き込みスレッドで作るので、編集と読み直しの順に増える。
+static VIEW_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// 運行図表の表示データ。`line_id` が None なら最初の路線。
 pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Option<i64>) -> DiagramView {
@@ -1952,6 +1984,7 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
         })
         .collect();
     DiagramView {
+        seq: VIEW_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         lines,
         line_id,
         stations,
@@ -1977,6 +2010,7 @@ pub fn edit(
     f: impl FnOnce(&mut TimetableData, &Network, &StockData) -> ApiResult<String> + Send + 'static,
 ) -> ApiResult<DiagramView> {
     w.call(move |st| {
+        let t0 = std::time::Instant::now();
         let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
         let net = crate::network::load(s.conn())?;
         let stock = crate::stock::load(s.conn())?;
@@ -1987,9 +2021,21 @@ pub fn edit(
         if !e.changes.is_empty() {
             st.history.execute(s, Box::new(e))?;
         }
-        Ok(diagram(&net, &stock, &new, line_id))
+        let v = diagram(&net, &stock, &new, line_id);
+        let ms = t0.elapsed().as_millis();
+        if ms > SYNC_TARGET_MS {
+            tracing::warn!(
+                ms,
+                trains = new.trains.len(),
+                "ダイヤの編集が目標の時間を超えました"
+            );
+        }
+        Ok(v)
     })?
 }
+
+/// 編集から図表・時刻表の表示の更新までの目標 [ms]（DES-06 §10.3、T-407）
+pub const SYNC_TARGET_MS: u128 = 100;
 
 pub fn view(w: &crate::Writer, line_id: Option<i64>) -> ApiResult<DiagramView> {
     w.call(move |st| {
@@ -2998,5 +3044,185 @@ pub(crate) mod tests {
         assert!(load(store.conn()).unwrap().trains.is_empty());
         h.undo(&mut store).unwrap();
         assert_eq!(load(store.conn()).unwrap(), d);
+    }
+
+    /// 書き込みスレッドに、単線 9 km と `count` 本の列車のプロジェクトを用意する（T-407 の計測用）
+    fn big_writer(dir: &tempfile::TempDir, count: i64) -> (crate::Writer, Vec<i64>, [i64; 3], i64) {
+        let (n, st, s, mut d, cid, line) = setup();
+        let [a, _, c] = st;
+        let mut i = input("1", line, false, a, c, "00:10:00", cid);
+        i.kind_id = 5;
+        let (_, down) = save_train(&mut d, &n, &s, &i).unwrap();
+        let mut i = input("2", line, true, c, a, "00:12:00", cid);
+        i.kind_id = 5;
+        let (_, up) = save_train(&mut d, &n, &s, &i).unwrap();
+        let base = [d.trains[&down].clone(), d.trains[&up].clone()];
+        let step = 23 * rail_timetable::time::HOUR / count.max(1);
+        for k in 2..count {
+            let mut t = base[(k % 2) as usize].clone();
+            t.id = k + 100;
+            t.number = format!("{}", k + 1);
+            let dt = step * k / 1000 * 1000;
+            for x in &mut t.stops {
+                x.arr = x.arr.map(|v| v + dt);
+                x.dep = x.dep.map(|v| v + dt);
+            }
+            d.trains.insert(t.id, t);
+        }
+        let ids: Vec<i64> = d.trains.keys().copied().collect();
+        let w = crate::Writer::spawn().unwrap();
+        w.new_project(dir.path().join("big.krf"), "同期".into(), Some(1))
+            .unwrap();
+        w.call(move |ws| {
+            let store = ws.store.as_mut().unwrap();
+            let e = rail_store::edit::RowEdit::new(
+                "線路",
+                crate::netmodel::diff(
+                    &crate::netmodel::to_rows(&Network::default()),
+                    &crate::netmodel::to_rows(&n),
+                ),
+            );
+            ws.history.execute(store, Box::new(e)).unwrap();
+            let e = crate::stock::changes("車両", &StockData::default(), &s);
+            ws.history.execute(store, Box::new(e)).unwrap();
+            let old = load(store.conn()).unwrap();
+            ws.history
+                .execute(store, Box::new(changes("列車", &old, &d)))
+                .unwrap();
+        })
+        .unwrap();
+        (w, ids, st, line)
+    }
+
+    /// 1本の編集の結果に、図表と時刻表のもと（着発・交換の印・競合）がそろって入り、元に戻しても
+    /// 同じ道で読み直せる。番号は新しいほど大きい（T-407）
+    #[test]
+    fn one_edit_updates_the_shared_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, [a, ..], line) = big_writer(&dir, 40);
+        let id = ids[20];
+        let v0 = view(&w, Some(line)).unwrap();
+        let dep = |v: &DiagramView| {
+            v.trains.iter().find(|t| t.id == id).unwrap().stops[0]
+                .dep
+                .unwrap()
+        };
+        // 図表の側の編集（平行移動）
+        let v1 = run_shift(
+            &w,
+            IdsInput {
+                view_line: Some(line),
+                ids: vec![id],
+                delta_ms: 15_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(dep(&v1), dep(&v0) + 15_000);
+        // 時刻表の側の編集
+        let v2 = run_cell(
+            &w,
+            CellInput {
+                view_line: Some(line),
+                edit: CellEdit::Stop {
+                    train: id,
+                    station: a,
+                    value: "+1".into(),
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(dep(&v2), dep(&v1) + 60_000);
+        assert!(v0.seq < v1.seq && v1.seq < v2.seq);
+        // ほかの列車は変わらず、読み直した図表は編集の結果と同じ
+        let same = |x: &DiagramView, y: &DiagramView| {
+            let j = |v: &DiagramView| {
+                let mut j = serde_json::to_value(v).unwrap();
+                j["seq"] = 0.into();
+                j
+            };
+            assert_eq!(j(x), j(y));
+        };
+        same(&view(&w, Some(line)).unwrap(), &v2);
+        w.undo().unwrap();
+        same(&view(&w, Some(line)).unwrap(), &v1);
+        w.undo().unwrap();
+        same(&view(&w, Some(line)).unwrap(), &v0);
+    }
+
+    /// 印の探し方（時間帯で絞る）は、すべての組を比べたときと同じ結果（T-407）
+    #[test]
+    fn marks_match_exhaustive_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, _, _, line) = big_writer(&dir, 300);
+        let mut v = view(&w, Some(line)).unwrap();
+        // 中間駅で長く止まる列車をまぜて、交換・追越しを増やす
+        for (k, t) in v.trains.iter_mut().enumerate() {
+            if k % 3 == 0 {
+                let add = 60_000 * (k as i64 % 20);
+                t.stops[1].dep = t.stops[1].dep.map(|x| x + add);
+                t.stops[2].arr = t.stops[2].arr.map(|x| x + add);
+            }
+        }
+        let mut all: Vec<Mark> = Vec::new();
+        for i in 0..v.trains.len() {
+            for j in i + 1..v.trains.len() {
+                all.extend(marks_of(&[v.trains[i].clone(), v.trains[j].clone()]));
+            }
+        }
+        all.sort_by_key(|m| (m.t, m.station, m.trains));
+        let got = marks_of(&v.trains);
+        let key = |m: &Mark| (m.kind, m.station, m.t, m.trains);
+        assert!(got.iter().any(|m| m.kind == "cross") && got.iter().any(|m| m.kind == "overtake"));
+        assert_eq!(
+            got.iter().map(key).collect::<Vec<_>>(),
+            all.iter().map(key).collect::<Vec<_>>()
+        );
+    }
+
+    /// 1本の編集にかかる時間を測る（T-407 の目標 100 ms の、画面を除いた分）。
+    /// `cargo test --release -p app-service-freight --lib sync_time -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn sync_time() {
+        for count in [100, 300, 1000] {
+            let dir = tempfile::tempdir().unwrap();
+            let (w, ids, _, line) = big_writer(&dir, count);
+            let id = ids[ids.len() / 2];
+            let mut ms: Vec<f64> = (0..15)
+                .map(|k| {
+                    let t0 = std::time::Instant::now();
+                    let v = run_shift(
+                        &w,
+                        IdsInput {
+                            view_line: Some(line),
+                            ids: vec![id],
+                            delta_ms: if k % 2 == 0 { 15_000 } else { -15_000 },
+                        },
+                    )
+                    .unwrap();
+                    serde_json::to_string(&v).unwrap();
+                    t0.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            println!("{count} 本：中央値 {:.1} ms、最大 {:.1} ms", ms[7], ms[14]);
+            assert!(ms[7] < SYNC_TARGET_MS as f64);
+        }
+    }
+
+    /// 時刻表と図表の同期の E2E（`e2e/sync.mjs`）で開くプロジェクト（列車 300 本）を作る。
+    /// `E2E_SYNC_OUT=apps/freight/e2e/fixtures/e2e-sync.krf cargo test -p app-service-freight make_sync_fixture -- --ignored`
+    #[test]
+    #[ignore]
+    fn make_sync_fixture() {
+        let Some(out) = std::env::var_os("E2E_SYNC_OUT") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, ..) = big_writer(&dir, 300);
+        assert_eq!(ids.len(), 300);
+        w.save().unwrap();
+        w.close_project().unwrap();
+        std::fs::copy(dir.path().join("big.krf"), out).unwrap();
     }
 }

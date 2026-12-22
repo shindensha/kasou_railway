@@ -903,6 +903,8 @@ export interface ConflictView {
 }
 
 export interface DiagramView {
+  /** 図表を作った順の番号（古い結果を捨てる、T-407） */
+  seq?: number;
   lines: { id: number; name: string }[];
   line_id: number | null;
   stations: LineStation[];

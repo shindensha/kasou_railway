@@ -3,8 +3,9 @@
 // 時刻表（T-404）はキーボードだけで時刻・扱い・列車番号・種別・列車名を直せる。図表とは同じ
 // データを見るので、セルを直すと図表も描き直す。図表ではスジのドラッグで平行移動・停車時間の
 // 変更（T-406）、ダブルクリックで時刻表を開く。
-// trace: T-405, T-502, T-401, T-402, T-404, T-406
-import { useCallback, useEffect, useState } from "react";
+// 図表と時刻表の同期（T-407）：どちらの編集も結果のデータ1つを両方が描く。選んだ列車も両方で合わせる。
+// trace: T-405, T-502, T-401, T-402, T-404, T-406, T-407
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
@@ -13,11 +14,17 @@ import {
   type CellEdit,
   type DiagramView,
   type TrainInput,
+  type TrainView,
 } from "../ipc";
 import { DiagramCanvas } from "./DiagramCanvas";
 import { fitWindow, fmtTime, MINUTE } from "./draw";
+import { isStale, markSync, shareTrains, windowFor } from "./sync";
 import { TimetableGrid } from "./TimetableGrid";
 import { TrainForm } from "./TrainForm";
+import { scrollFor, useScroll, visibleRange } from "./windowing";
+
+/** この時間より長くかかる操作だけ「待ち」の表示にする [ms] */
+const BUSY_DELAY_MS = 150;
 
 const EMPTY: DiagramView = {
   lines: [],
@@ -31,40 +38,84 @@ const EMPTY: DiagramView = {
   warnings: [],
 };
 
+/** 列車の一覧の1行の高さと、一覧の高さ [px] */
+const ROW_H = 26;
+const LIST_H = 364;
+
+const TrainRow = memo(function TrainRow(p: {
+  t: TrainView;
+  selected: boolean;
+  onSelect: RefObject<(id: number) => void>;
+}) {
+  const t = p.t;
+  return (
+    <tr className={p.selected ? "is-selected" : ""}>
+      <td>
+        <button type="button" className="kr-link" onClick={() => p.onSelect.current(t.id)}>
+          {t.number}
+        </button>
+      </td>
+      <td style={{ color: t.color }}>{t.kind_name}</td>
+      <td>
+        {t.stops[0]?.station_name}→{t.stops[t.stops.length - 1]?.station_name}
+      </td>
+      <td>{fmtTime(t.stops[0]?.dep)}</td>
+    </tr>
+  );
+});
+
 export function TrainList(p: {
   view: DiagramView;
   selected: number | null;
   onSelect: (id: number) => void;
 }) {
+  const onSelect = useRef(p.onSelect);
+  onSelect.current = p.onSelect;
   const trains = p.view.trains;
+  const box = useRef<HTMLDivElement>(null);
+  const { scroll, onScroll } = useScroll(ROW_H, "y");
+  const at = trains.findIndex((t) => t.id === p.selected);
+  // 図表・時刻表で選んだ列車の行へ
+  useEffect(() => {
+    const el = box.current;
+    if (!el || at < 0) return;
+    // 見出しの1行ぶん、見える高さは低い
+    const top = scrollFor(at, ROW_H, el.scrollTop, el.clientHeight - ROW_H);
+    if (top !== el.scrollTop) el.scrollTop = top;
+  }, [at]);
   if (trains.length === 0) return <p className="kr-muted">列車がありません。</p>;
+  const [from, to] = visibleRange(trains.length, ROW_H, scroll, LIST_H, 6, 40);
+  const pad = (n: number) =>
+    n > 0 ? (
+      <tr aria-hidden="true" style={{ height: n * ROW_H }}>
+        <td colSpan={4} />
+      </tr>
+    ) : null;
   return (
-    <table className="kr-table" aria-label="列車の一覧">
-      <thead>
-        <tr>
-          <th>列車</th>
-          <th>種別</th>
-          <th>区間</th>
-          <th>発</th>
-        </tr>
-      </thead>
-      <tbody>
-        {trains.map((t) => (
-          <tr key={t.id} className={t.id === p.selected ? "is-selected" : ""}>
-            <td>
-              <button type="button" className="kr-link" onClick={() => p.onSelect(t.id)}>
-                {t.number}
-              </button>
-            </td>
-            <td style={{ color: t.color }}>{t.kind_name}</td>
-            <td>
-              {t.stops[0]?.station_name}→{t.stops[t.stops.length - 1]?.station_name}
-            </td>
-            <td>{fmtTime(t.stops[0]?.dep)}</td>
+    <div
+      ref={box}
+      className="kr-trainlist"
+      style={trains.length > 40 ? { maxHeight: LIST_H } : undefined}
+      onScroll={onScroll}
+    >
+      <table className="kr-table" aria-label="列車の一覧" aria-rowcount={trains.length + 1}>
+        <thead>
+          <tr>
+            <th>列車</th>
+            <th>種別</th>
+            <th>区間</th>
+            <th>発</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {pad(from)}
+          {trains.slice(from, to).map((t) => (
+            <TrainRow key={t.id} t={t} selected={t.id === p.selected} onSelect={onSelect} />
+          ))}
+          {pad(trains.length - to)}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -164,10 +215,44 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [dockTab, setDockTab] = useState<"conflicts" | "grid">("conflicts");
   const [reveal, setReveal] = useState<{ id: number; seq: number } | null>(null);
   const refresh = useCallback(() => setTick((x) => x + 1), []);
+  const shown = useRef(view);
+  /** 結果を待っている編集を送った時刻 */
+  const sentAt = useRef<number | null>(null);
+  const repliedAt = useRef(0);
+  const lineRef = useRef(lineId);
+  lineRef.current = lineId;
+  /** 図表と時刻表が見るデータを入れ替える（古い結果は捨て、変わらない列車は使い回す。T-407） */
+  const putView = useCallback((v: DiagramView): DiagramView => {
+    if (isStale(shown.current, v)) {
+      sentAt.current = null;
+      return shown.current;
+    }
+    shown.current = shareTrains(shown.current, v);
+    setView(shown.current);
+    return shown.current;
+  }, []);
+  /** 編集の結果を入れる。待つ間に路線を変えていたら、その路線を読み直す */
+  const putEdited = (v: DiagramView): DiagramView => {
+    repliedAt.current = performance.now();
+    if (lineRef.current != null && v.line_id !== lineRef.current) {
+      refresh();
+      return shown.current;
+    }
+    return putView(v);
+  };
+  // 編集を送ってから、図表と時刻表の両方を描き終えるまでを測る（目標 100 ms、T-407）
+  useEffect(() => {
+    const t0 = sentAt.current;
+    if (t0 == null) return;
+    sentAt.current = null;
+    const times = { start: t0, reply: repliedAt.current, drawn: performance.now() };
+    requestAnimationFrame(() => setTimeout(() => markSync(times), 0));
+  }, [view]);
 
   useEffect(() => {
     if (!active || !hasProject) {
       if (!hasProject) {
+        shown.current = EMPTY;
         setView(EMPTY);
         setLineId(null);
         setSelected(null);
@@ -182,7 +267,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     api.diagramView(lineId).then(
       (v) => {
         if (!alive) return;
-        setView(v);
+        putView(v);
         setWin((w) => w ?? fitWindow(v));
       },
       (e: ApiError) => toast.error(formatApiError(e)),
@@ -192,16 +277,30 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     };
   }, [active, hasProject, lineId, tick]);
 
+  // 編集は1つずつ送る。すぐ終わる編集で画面を「待ち」に描き直さないよう、待ちの表示は遅らせる（T-407）
+  const inFlight = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const begin = (): boolean => {
+    if (inFlight.current != null) return false;
+    inFlight.current = setTimeout(() => setBusy(true), BUSY_DELAY_MS);
+    return true;
+  };
+  const finish = () => {
+    if (inFlight.current != null) clearTimeout(inFlight.current);
+    inFlight.current = null;
+    setBusy(false);
+  };
   const fire = (f: () => Promise<DiagramView>, ok: string) => {
-    setBusy(true);
+    if (!begin()) return;
+    sentAt.current = performance.now();
     f().then(
       (v) => {
-        setView(v);
-        setBusy(false);
+        putEdited(v);
+        finish();
         toast.success(ok);
       },
       (e: ApiError) => {
-        setBusy(false);
+        sentAt.current = null;
+        finish();
         toast.error(formatApiError(e));
       },
     );
@@ -209,19 +308,30 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
 
   const train = view.trains.find((t) => t.id === selected) ?? null;
   const vl = view.line_id;
+  /** 列車が図表の表示範囲の外なら、見える所へ動かす */
+  const showTrain = (id: number) => {
+    const t = shown.current.trains.find((x) => x.id === id);
+    setWin((w) => windowFor(w ?? fitWindow(shown.current), t));
+  };
   const editCell = (e: CellEdit): Promise<boolean> =>
-    applyView(api.trainCellEdit({ view_line: vl, edit: e }));
+    applyView(
+      () => api.trainCellEdit({ view_line: vl, edit: e }),
+      () => showTrain(e.train),
+    );
   /** 編集の結果の図表を反映する。誤りは通知して false */
-  const applyView = (req: Promise<DiagramView>): Promise<boolean> => {
-    setBusy(true);
-    return req.then(
+  const applyView = (req: () => Promise<DiagramView>, then?: () => void): Promise<boolean> => {
+    if (!begin()) return Promise.resolve(false);
+    sentAt.current = performance.now();
+    return req().then(
       (v) => {
-        setView(v);
-        setBusy(false);
+        putEdited(v);
+        then?.();
+        finish();
         return true;
       },
       (err: ApiError) => {
-        setBusy(false);
+        sentAt.current = null;
+        finish();
         toast.error(formatApiError(err));
         return false;
       },
@@ -321,12 +431,11 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             view.trains.filter((t) => t.on_line).length < 2
           }
           onClick={() => {
-            if (vl == null) return;
-            setBusy(true);
+            if (vl == null || !begin()) return;
             api.trainsAdjust({ line_id: vl, policy }).then(
               (r) => {
-                setBusy(false);
-                setView(r.diagram);
+                finish();
+                putEdited(r.diagram);
                 setReport(r.report);
                 if (r.report.solved) {
                   toast.success(`自動調整：列車 ${r.report.changed} 本を変えました`);
@@ -335,7 +444,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
                 }
               },
               (e: ApiError) => {
-                setBusy(false);
+                finish();
                 toast.error(formatApiError(e));
               },
             );
@@ -441,13 +550,16 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         busy={busy}
         onSelect={(id) => {
           setSelected(id);
-          if (id != null) setCreating(false);
+          if (id == null) return;
+          setCreating(false);
+          // 開いている時刻表も、その列車の向き（上り・下り）に合わせる
+          if (dockTab === "grid") setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
         }}
         onShift={(train, dt) =>
-          applyView(api.trainsShift({ view_line: vl, ids: [train], delta_ms: dt }))
+          applyView(() => api.trainsShift({ view_line: vl, ids: [train], delta_ms: dt }))
         }
         onDragStop={(train, station, dep) =>
-          applyView(api.trainDragStop({ view_line: vl, train, station, dep_ms: dep }))
+          applyView(() => api.trainDragStop({ view_line: vl, train, station, dep_ms: dep }))
         }
         onOpen={(id) => {
           setSelected(id);
@@ -503,6 +615,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onSelect={(id) => {
             setSelected(id);
             setCreating(false);
+            showTrain(id);
           }}
           onEdit={editCell}
         />
