@@ -108,3 +108,30 @@ it("全体最適化の結果：最適・遅れ・止めた時点の案", () => {
   expect(t).toContain("遅れの合計 2分50秒・最大 2分50秒、計算 1.2 秒（途中で止めた時点の案）");
   expect(fmtSec(59.6)).toBe("1分");
 });
+
+it("scrollIntoView が Promise を返すブラウザー（WebView2）でも、結果を閉じられる", () => {
+  const orig = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn(() => Promise.resolve()) as never;
+  try {
+    const report = {
+      solved: true,
+      steps: [],
+      j: 1,
+      changed: 1,
+      reason: null,
+      global: false,
+      optimal: false,
+      delay_s: 1,
+      max_delay_s: 1,
+      elapsed_ms: 1,
+      stopped: false,
+    };
+    const v = render(<AdjustSummary report={report} onClose={vi.fn()} />);
+    // 次の結果に替わるとき・消えるときに後片付けが走る
+    v.rerender(<AdjustSummary report={{ ...report, changed: 2 }} onClose={vi.fn()} />);
+    expect(screen.getByLabelText("自動調整の結果").textContent).toContain("2 本を変更");
+    expect(() => v.unmount()).not.toThrow();
+  } finally {
+    Element.prototype.scrollIntoView = orig;
+  }
+});

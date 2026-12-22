@@ -49,7 +49,7 @@ async function printState(b) {
   const dir = resolve(base, "kasou_railway/freight/logs");
   if (!existsSync(dir)) return;
   const last = readdirSync(dir)
-    .filter((f) => f.includes(".log"))
+    .filter((f) => f.endsWith(".jsonl"))
     .sort()
     .at(-1);
   if (last) {

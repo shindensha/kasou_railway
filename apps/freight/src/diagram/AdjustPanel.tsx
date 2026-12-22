@@ -174,7 +174,11 @@ export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) 
   const r = p.report;
   const how = r.global ? "全体最適化" : "自動調整";
   const box = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.scrollIntoView?.({ block: "start" }), [r]);
+  useEffect(() => {
+    // 戻り値を返さない：新しい Chromium（WebView2）の scrollIntoView は Promise を返し、
+    // それを useEffect の後片付けとして返すと、この表示を消すときに例外で画面全体が消える
+    void box.current?.scrollIntoView?.({ block: "start" });
+  }, [r]);
   return (
     <section ref={box} aria-label="自動調整の結果" className="kr-track">
       <h2>
