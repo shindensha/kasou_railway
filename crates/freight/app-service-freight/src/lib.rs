@@ -25,6 +25,7 @@
 //!
 //! trace: T-007, FT-008, T-301, T-304
 
+pub mod adjust;
 pub mod align;
 pub mod api;
 pub mod blocks;

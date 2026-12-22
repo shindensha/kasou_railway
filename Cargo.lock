@@ -107,6 +107,7 @@ dependencies = [
  "rail-geo",
  "rail-interlock",
  "rail-net",
+ "rail-opt",
  "rail-runcalc",
  "rail-station",
  "rail-store",
@@ -3227,6 +3228,7 @@ version = "0.1.0"
 dependencies = [
  "highs",
  "rail-core",
+ "rail-timetable",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3999,6 +4001,7 @@ dependencies = [
  "rail-app-support",
  "rail-core",
  "rail-net",
+ "rail-opt",
  "rail-terrain",
  "rail-track",
  "serde",

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 rail-core.workspace = true
+rail-timetable.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

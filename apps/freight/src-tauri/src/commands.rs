@@ -557,13 +557,31 @@ pub async fn trains_delete(
     on_writer(&st, move |w| app_service_freight::timetable::run_delete(w, input)).await
 }
 
-/// 路線の列車の自動調整（単線交換・追越しの局所修復、T-503・T-504。元に戻せる）。
+/// 路線の列車の自動調整（局所修復・全体最適化、T-503〜T-506。元に戻せる）。
+/// 計算の間も書き込みスレッドは空いている。
 #[tauri::command]
 pub async fn trains_adjust(
     st: State<'_, AppState>,
-    input: app_service_freight::timetable::AdjustInput,
-) -> ApiResult<app_service_freight::timetable::AdjustView> {
-    on_writer(&st, move |w| app_service_freight::timetable::run_adjust(w, input)).await
+    input: app_service_freight::adjust::AdjustInput,
+) -> ApiResult<app_service_freight::adjust::AdjustView> {
+    let ctl = st.adjust_ctl.clone();
+    let solver = st.solver.clone();
+    on_writer(&st, move |w| {
+        app_service_freight::adjust::run_adjust(w, &ctl, solver.as_ref(), input)
+    })
+    .await
+}
+
+/// 自動調整の進み具合（暫定解、T-506）。
+#[tauri::command]
+pub fn adjust_progress(st: State<'_, AppState>) -> app_service_freight::adjust::AdjustProgress {
+    st.adjust_ctl.progress()
+}
+
+/// 自動調整を止める。`keep` なら、そこまでの最も良い案を使う。
+#[tauri::command]
+pub fn adjust_stop(st: State<'_, AppState>, keep: bool) -> bool {
+    st.adjust_ctl.stop(keep)
 }
 
 /// 列車の時刻の平行移動（元に戻せる）。

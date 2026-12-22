@@ -775,3 +775,26 @@ input[type="text"] {
   top: 0;
   background: #fff;
 }
+
+/* 自動調整の設定（T-505） */
+.kr-adjust-set {
+  margin: 4px 0 8px;
+}
+.kr-adjust-set > label:not(.kr-check) {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+.kr-adjust-set select,
+.kr-adjust-set input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.kr-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

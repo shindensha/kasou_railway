@@ -204,6 +204,35 @@ try {
     "図表で上りの列車を選ぶと時刻表も上りになる",
   );
   await browser.saveScreenshot(resolve(shots, "21-sync-diagram.png"));
+
+  // 全体最適化（T-506）：競合だらけの 300 本を、設定で「全体最適化」にして調整する
+  const conflicts = async () => Number(await canvas.getAttribute("data-conflicts"));
+  const c0 = await conflicts();
+  await browser.execute(() => {
+    document.querySelector(".kr-adjust-set").open = true;
+  });
+  await (await browser.$('select[aria-label="調整の方法"]')).selectByAttribute("value", "global");
+  await browser.saveScreenshot(resolve(shots, "22-adjust-settings.png"));
+  const t0 = Date.now();
+  await click("button=自動調整");
+  const result = await browser.$('section[aria-label="自動調整の結果"]');
+  await result.waitForExist({ timeout: 45000 }).catch(() => undefined);
+  const spent = (Date.now() - t0) / 1000;
+  const c1 = await conflicts();
+  const head = (await result.isExisting()) ? (await result.getText()).split("\n").slice(0, 2) : [];
+  check(
+    c0 > 100 && c1 === 0 && spent < 32,
+    `全体最適化で 300 本の競合がなくなる（${c0} 件 → ${c1} 件、${spent.toFixed(1)} 秒。${head.join(" ")}）`,
+  );
+  await browser.saveScreenshot(resolve(shots, "23-global-adjust.png"));
+  await (await browser.$("button=元に戻す")).click();
+  const undone = await browser
+    .waitUntil(async () => (await conflicts()) === c0, { timeout: 10000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(undone, "「元に戻す」1回で全体最適化の前に戻る");
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "29-failed.png")).catch(() => undefined);
   console.error("同期の E2E の実行に失敗:", e);

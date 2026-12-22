@@ -35,6 +35,7 @@ export function TrainForm(p: Props) {
   );
   const [dep, setDep] = useState(fmtTime(t?.stops[0]?.dep ?? 10 * 3_600_000, true));
   const [margin, setMargin] = useState(String(Math.round((t?.margin_rate ?? 0.05) * 100)));
+  const [noAuto, setNoAuto] = useState(t?.no_auto ?? false);
   const [stops, setStops] = useState<Record<number, StopState>>(() => {
     const o: Record<number, StopState> = {};
     for (const s of t?.stops.slice(1, -1) ?? []) {
@@ -119,6 +120,7 @@ export function TrainForm(p: Props) {
       to_station: to,
       dep_ms: depMs,
       margin_rate: marginN / 100,
+      no_auto: noAuto,
       stops: edits,
     });
   };
@@ -201,6 +203,10 @@ export function TrainForm(p: Props) {
       <label>
         余裕率 %
         <input aria-label="余裕率" value={margin} onChange={(e) => setMargin(e.target.value)} />
+      </label>
+      <label className="kr-check">
+        <input type="checkbox" checked={noAuto} onChange={(e) => setNoAuto(e.target.checked)} />
+        自動調整で変えない
       </label>
       {!sameLine ? (
         <p className="kr-warn">この列車は別の路線です。路線を切り替えて編集してください。</p>

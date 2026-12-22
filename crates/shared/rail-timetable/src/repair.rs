@@ -63,7 +63,8 @@ pub struct RTrain {
 }
 
 impl RTrain {
-    fn secs(&self) -> Vec<usize> {
+    /// 通る駅間の添字（進む順）
+    pub fn secs(&self) -> Vec<usize> {
         self.stations.windows(2).map(|w| w[0].min(w[1])).collect()
     }
 }
@@ -86,6 +87,19 @@ pub struct RepairParams {
     pub max_wait_ms: TimeMs,
     pub policy: Policy,
     pub max_iter: usize,
+    /// 通過予定の駅に運転停車を足してよい（T-505 の変更の許可）
+    #[serde(default = "yes")]
+    pub allow_new_stops: bool,
+    /// 始発の発車を繰り下げてよい
+    #[serde(default = "yes")]
+    pub allow_origin_delay: bool,
+    /// 番線を変えてよい（だめなら待避線に入る追越しもしない）
+    #[serde(default = "yes")]
+    pub allow_track_change: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for RepairParams {
@@ -101,6 +115,9 @@ impl Default for RepairParams {
             max_wait_ms: 600 * SECOND,
             policy: Policy::ExpressFirst,
             max_iter: 200,
+            allow_new_stops: true,
+            allow_origin_delay: true,
+            allow_track_change: true,
         }
     }
 }
@@ -147,8 +164,8 @@ pub struct Decision {
     pub second: i64,
 }
 
-fn planned(t: &RTrain) -> (Vec<TimeMs>, Vec<TimeMs>) {
-    // 計画の入る・出る時刻（駅間ごと）
+/// 計画の入る・出る時刻（駅間ごと）。
+pub fn planned(t: &RTrain) -> (Vec<TimeMs>, Vec<TimeMs>) {
     let mut enter = Vec::new();
     let mut exit = Vec::new();
     let mut tm = t.dep_ms;
@@ -188,13 +205,21 @@ pub fn schedule(
             return None;
         }
     }
+    // 先後の決めを（駅間, 後の列車）で引く。計画の時刻と駅間の並びも先に求めておく
+    let mut before: BTreeMap<(usize, i64), Vec<i64>> = BTreeMap::new();
+    for d in ds {
+        by_id.get(&d.first)?;
+        before.entry((d.section, d.second)).or_default().push(d.first);
+    }
+    let plan: BTreeMap<i64, (Vec<usize>, Vec<TimeMs>)> =
+        trains.iter().map(|t| (t.id, (t.secs(), planned(t).0))).collect();
     let mut enter: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
     let mut exit: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
     let mut result: BTreeMap<i64, RTimes> = BTreeMap::new();
     for _ in 0..(trains.len() * 10 + 20) {
         let mut changed = false;
         for t in trains {
-            let secs = t.secs();
+            let (secs, plan_enter) = &plan[&t.id];
             let n = t.stations.len();
             let mut times = RTimes {
                 arr: vec![None; n],
@@ -206,16 +231,15 @@ pub fn schedule(
             let mut ok = true;
             let mut e_map: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
             let mut x_map: BTreeMap<(i64, usize), TimeMs> = BTreeMap::new();
-            let (plan_enter, _) = planned(t);
             for (k, &s) in secs.iter().enumerate() {
                 // 先に通すと決めた列車からの制約
                 let mut req_enter: Option<TimeMs> = None;
                 let mut req_exit: Option<TimeMs> = None;
                 let mut overtaken = false;
-                for d in ds.iter().filter(|d| d.section == s && d.second == t.id) {
-                    let lead = by_id.get(&d.first)?;
+                for first in before.get(&(s, t.id)).into_iter().flatten() {
+                    let lead = by_id.get(first)?;
                     let same = lead.down == t.down;
-                    let (Some(le), Some(lx)) = (enter.get(&(d.first, s)), exit.get(&(d.first, s))) else {
+                    let (Some(le), Some(lx)) = (enter.get(&(*first, s)), exit.get(&(*first, s))) else {
                         ok = false;
                         break;
                     };
@@ -227,8 +251,8 @@ pub fn schedule(
                     }
                     if same {
                         // 計画では自分が先だった同じ向きの列車に先を譲る＝追越される
-                        let (pe_l, _) = planned(lead);
-                        if let Some(ks) = lead.secs().iter().position(|x| *x == s) {
+                        let (secs_l, pe_l) = &plan[first];
+                        if let Some(ks) = secs_l.iter().position(|x| *x == s) {
                             overtaken |= pe_l[ks] > plan_enter[k];
                         }
                     }
@@ -243,7 +267,7 @@ pub fn schedule(
                     if dep - t.dep_ms > p.max_wait_ms {
                         return None;
                     }
-                    if t.pinned && dep > t.dep_ms {
+                    if (t.pinned || !p.allow_origin_delay) && dep > t.dep_ms {
                         return None;
                     }
                 } else {
@@ -253,6 +277,11 @@ pub fn schedule(
                         Some(r) if r > base => {
                             // 駅で待つ
                             if t.pinned || stations[t.stations[k]].tracks < 2 {
+                                return None;
+                            }
+                            if (planned_dwell.is_none() && !p.allow_new_stops)
+                                || (planned_dwell.is_some() && overtaken && !p.allow_track_change)
+                            {
                                 return None;
                             }
                             let arr = if planned_dwell.is_none() {
@@ -319,7 +348,8 @@ pub fn schedule(
     None
 }
 
-fn weight(t: &RTrain, p: &RepairParams) -> f64 {
+/// 方針に応じた列車の重み。
+pub fn weight(t: &RTrain, p: &RepairParams) -> f64 {
     match p.policy {
         Policy::ExpressFirst => {
             if t.weight.is_finite() {
@@ -332,7 +362,8 @@ fn weight(t: &RTrain, p: &RepairParams) -> f64 {
     }
 }
 
-fn evaluate(trains: &[RTrain], times: BTreeMap<i64, RTimes>, p: &RepairParams) -> Schedule {
+/// 時刻から評価関数 J と終着の遅れを求める。
+pub fn evaluate(trains: &[RTrain], times: BTreeMap<i64, RTimes>, p: &RepairParams) -> Schedule {
     let mut j = 0.0;
     let mut delay_ms = BTreeMap::new();
     for t in trains {
@@ -548,7 +579,7 @@ pub enum StationFix {
 /// 駅構内の競合の案を J の小さい順に（番線変更は π、繰下げは重み×遅れ＋μ×延長、15 秒単位）。
 pub fn station_proposals(c: &StationCase, p: &RepairParams) -> Vec<(f64, StationFix)> {
     let mut out = Vec::new();
-    if !c.mover_track_pinned {
+    if !c.mover_track_pinned && p.allow_track_change {
         for a in &c.alternatives {
             if a.track != c.mover_track && a.available && !a.resources.contains(&c.resource) {
                 out.push((

@@ -22,6 +22,10 @@ pub struct AppState {
     pub log_dir: std::path::PathBuf,
     /// 自動ルート候補の進み具合と取り消し（T-113）
     pub route_ctl: Arc<app_service_freight::route::RouteControl>,
+    /// 自動調整の進み具合と停止（T-506）
+    pub adjust_ctl: Arc<app_service_freight::adjust::AdjustControl>,
+    /// ダイヤの最適化に使うソルバ（いまは HiGHS。CP-SAT のサイドカーに差し替えられる）
+    pub solver: Arc<dyn rail_opt::MilpSolver>,
     /// 同梱の下絵DB（港データ、FT-212）。なければ None
     pub underlay: Option<std::path::PathBuf>,
 }
@@ -128,6 +132,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             route_ctl: Arc::new(app_service_freight::route::RouteControl::default()),
+            adjust_ctl: Arc::default(),
+            solver: Arc::new(rail_opt::HighsSolver),
             writer: Arc::new(writer),
             terrain,
             calc: CalcPool::new(),
@@ -193,6 +199,8 @@ pub fn run() {
             commands::trains_delete,
             commands::trains_shift,
             commands::trains_adjust,
+            commands::adjust_progress,
+            commands::adjust_stop,
             commands::container_view,
             commands::container_edit,
             commands::wagon_view,

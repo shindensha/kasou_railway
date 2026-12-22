@@ -637,8 +637,10 @@ export const api = {
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
     call<DiagramView>(inv, "trains_shift", { input }),
-  trainsAdjust: (input: { line_id: number; policy: AdjustPolicy }) =>
+  trainsAdjust: (input: { line_id: number } & AdjustSettings) =>
     call<AdjustView>(inv, "trains_adjust", { input }),
+  adjustProgress: () => call<AdjustProgress>(inv, "adjust_progress"),
+  adjustStop: (keep: boolean) => call<boolean>(inv, "adjust_stop", { keep }),
   // コンテナ（M5、FT-302）
   containerView: () => call<ContainersView>(inv, "container_view"),
   containerEdit: (input: ContainerEdit) => call<ContainersView>(inv, "container_edit", { input }),
@@ -865,6 +867,8 @@ export interface TrainView {
   line_id: number;
   reverse: boolean;
   margin_rate: number;
+  /** 自動調整で変えない（T-505） */
+  no_auto?: boolean;
   down: boolean;
   stops: StopView[];
   on_line: boolean;
@@ -918,12 +922,46 @@ export interface DiagramView {
 
 export type AdjustPolicy = "express_first" | "first_come" | "min_delay";
 
+/** 自動調整の設定（T-505） */
+export interface AdjustSettings {
+  policy: AdjustPolicy;
+  /** 自動（局所修復で解けなければ全体最適化）・局所修復だけ・全体最適化 */
+  method: "auto" | "local" | "global";
+  max_wait_s: number;
+  allow_new_stops: boolean;
+  allow_origin_delay: boolean;
+  allow_track_change: boolean;
+  time_limit_s: number;
+}
+
+/** 計算中の暫定解（T-506） */
+export interface AdjustProgress {
+  running: boolean;
+  best: {
+    j: number;
+    delay_s: number;
+    unplaced: number;
+    rounds: number;
+    elapsed_ms: number;
+  } | null;
+  time_limit_s: number;
+}
+
 export interface AdjustReport {
   solved: boolean;
   steps: string[];
   j: number | null;
   changed: number;
   reason: string | null;
+  /** 全体最適化を使った */
+  global?: boolean;
+  /** 最適と示せた */
+  optimal?: boolean;
+  delay_s?: number;
+  max_delay_s?: number;
+  elapsed_ms?: number;
+  /** 途中で止めた */
+  stopped?: boolean;
 }
 
 export interface AdjustView {
@@ -959,6 +997,7 @@ export interface TrainInput {
   to_station: number;
   dep_ms: number;
   margin_rate?: number | null;
+  no_auto?: boolean;
   stops?: StopEdit[];
 }
 
