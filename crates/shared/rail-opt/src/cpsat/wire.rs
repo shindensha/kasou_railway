@@ -47,7 +47,11 @@ impl Enc {
 pub fn encode_params(l: &SolveLimits, fine: bool) -> Vec<u8> {
     let mut e = Enc::default();
     e.int(31, (l.seed % i32::MAX as u64) as i64); // random_seed
-    e.double(36, l.time_limit_s.unwrap_or(super::NO_LIMIT_S).max(0.0)); // max_time_in_seconds
+    let time_s = l
+        .time_limit_s
+        .filter(|x| x.is_finite())
+        .map_or(super::NO_LIMIT_S, |x| x.clamp(0.0, 86_400.0));
+    e.double(36, time_s); // max_time_in_seconds
     if let Some(n) = l.node_limit {
         e.int(37, n.min(i64::MAX as u64) as i64); // max_number_of_conflicts
     }
@@ -60,7 +64,12 @@ pub fn encode_params(l: &SolveLimits, fine: bool) -> Vec<u8> {
         // 既定の探索の方が良い解を出すので、細かいときだけ使う
         e.int(82, 5);
     }
-    e.double(160, l.mip_rel_gap); // relative_gap_limit
+    let gap = if l.mip_rel_gap.is_finite() {
+        l.mip_rel_gap.max(0.0)
+    } else {
+        0.0
+    };
+    e.double(160, gap); // relative_gap_limit
     e.int(206, l.threads.clamp(1, 64) as i64); // num_workers
     e.0
 }
@@ -120,6 +129,9 @@ impl<'a> Dec<'a> {
         for i in 0..10 {
             let (b, rest) = self.0.split_first()?;
             self.0 = rest;
+            if i == 9 && *b > 1 {
+                return None;
+            }
             v |= u64::from(b & 0x7f) << (7 * i);
             if b & 0x80 == 0 {
                 return Some(v);
@@ -137,6 +149,10 @@ impl<'a> Dec<'a> {
     }
     fn field(&mut self) -> Option<(u64, Value<'a>)> {
         let t = self.varint()?;
+        let id = t >> 3;
+        if id == 0 {
+            return None;
+        }
         let v = match t & 7 {
             0 => Value::Int(self.varint()?),
             1 => self.take(8).map(|_| Value::Fixed)?,
@@ -147,7 +163,7 @@ impl<'a> Dec<'a> {
             5 => self.take(4).map(|_| Value::Fixed)?,
             _ => return None,
         };
-        Some((t >> 3, v))
+        Some((id, v))
     }
 }
 
@@ -204,9 +220,12 @@ mod tests {
         assert_eq!(r.info, "ok");
         // 300 は protobuf の仕様書の例（AC 02）
         assert_eq!(&e.0[..6], &[0x08, 0x04, 0x12, 1 + 2 + 10 + 9 + 10, 0x00, 0xac]);
-        // 途中で切れた答え・知らない状態はエラー
+        // 途中で切れた答え・知らない状態・フィールド番号 0・10 バイト溢れはエラー
         assert!(decode_response(&e.0[..e.0.len() - 1]).is_none());
         assert!(decode_response(&[0x08, 9]).is_none());
+        assert!(decode_response(&[0x00, 0x00]).is_none());
+        let over = [0x08, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        assert!(decode_response(&over).is_none());
         assert_eq!(decode_response(&[]).unwrap().status, Status::Unknown);
     }
 }

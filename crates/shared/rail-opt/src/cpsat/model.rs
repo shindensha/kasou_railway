@@ -61,25 +61,38 @@ fn to_integers(c: &[f64]) -> Option<(f64, Vec<i64>)> {
     })
 }
 
-fn lower(v: f64) -> i64 {
-    if v.is_finite() {
-        (v - tol(v)).ceil() as i64
+fn lower(v: f64) -> Option<i64> {
+    if v.is_nan() {
+        None
+    } else if v == f64::NEG_INFINITY {
+        Some(i64::MIN)
+    } else if v == f64::INFINITY {
+        Some(i64::MAX)
     } else {
-        i64::MIN
+        let r = (v - tol(v)).ceil();
+        (r.abs() < EXACT).then_some(r as i64)
     }
 }
 
-fn upper(v: f64) -> i64 {
-    if v.is_finite() {
-        (v + tol(v)).floor() as i64
+fn upper(v: f64) -> Option<i64> {
+    if v.is_nan() {
+        None
+    } else if v == f64::INFINITY {
+        Some(i64::MAX)
+    } else if v == f64::NEG_INFINITY {
+        Some(i64::MIN)
     } else {
-        i64::MAX
+        let r = (v + tol(v)).floor();
+        (r.abs() < EXACT).then_some(r as i64)
     }
 }
 
 pub fn to_cp(m: &MilpModel) -> Result<CpModel, String> {
     if !(m.grid.is_finite() && m.grid > 0.0) {
         return Err("連続変数の刻みが正しくありません".into());
+    }
+    if m.vars.len() > i32::MAX as usize {
+        return Err("変数が多すぎます".into());
     }
     let unit: Vec<f64> = m
         .vars
@@ -92,25 +105,58 @@ pub fn to_cp(m: &MilpModel) -> Result<CpModel, String> {
             }
         })
         .collect();
-    let empty = m.vars.iter().any(|v| v.lb > v.ub) || m.rows.iter().any(|r| r.lb > r.ub);
+    let mut empty = false;
     let mut vars = Vec::with_capacity(m.vars.len());
     for (v, u) in m.vars.iter().zip(&unit) {
-        let (lb, ub) = (lower(v.lb * u).max(-WIDE), upper(v.ub * u).min(WIDE));
+        if v.lb.is_nan() || v.ub.is_nan() || !v.obj.is_finite() {
+            return Err(format!("変数 {} に不正な数値があります", v.name));
+        }
+        if v.lb > v.ub || v.lb == f64::INFINITY || v.ub == f64::NEG_INFINITY {
+            empty = true;
+            vars.push((0, 0));
+            continue;
+        }
+        let lb = lower(v.lb * u)
+            .ok_or_else(|| format!("変数 {} の下限を整数に直せません", v.name))?
+            .max(-WIDE);
+        let ub = upper(v.ub * u)
+            .ok_or_else(|| format!("変数 {} の上限を整数に直せません", v.name))?
+            .min(WIDE);
         // もともと範囲が空でないのに、刻みの上に値がない
-        if lb > ub && v.lb <= v.ub {
+        if lb > ub {
             return Err(format!("変数 {} の範囲を整数に直せません", v.name));
         }
         vars.push((lb, ub));
     }
     let mut rows = Vec::with_capacity(m.rows.len());
     for r in &m.rows {
+        if r.lb.is_nan() || r.ub.is_nan() {
+            return Err(format!("行 {} に不正な数値があります", r.name));
+        }
+        if r.lb > r.ub || r.lb == f64::INFINITY || r.ub == f64::NEG_INFINITY {
+            empty = true;
+            continue;
+        }
         // 同じ変数が2回出てもよい（CP-SAT が足し合わせる）
-        let c: Vec<f64> = r.terms.iter().map(|(i, c)| c / unit[*i]).collect();
+        let c: Vec<f64> = r
+            .terms
+            .iter()
+            .map(|(i, c)| {
+                let u = unit
+                    .get(*i)
+                    .ok_or_else(|| format!("行 {} の変数番号が範囲外です", r.name))?;
+                if !c.is_finite() {
+                    return Err(format!("行 {} の係数が不正です", r.name));
+                }
+                Ok(c / u)
+            })
+            .collect::<Result<_, _>>()?;
         let Some((f, coeffs)) = to_integers(&c) else {
             return Err(format!("行 {} の係数を整数に直せません", r.name));
         };
-        let (lb, ub) = (lower(r.lb * f), upper(r.ub * f));
-        if lb > ub && r.lb <= r.ub {
+        let lb = lower(r.lb * f).ok_or_else(|| format!("行 {} の下限を整数に直せません", r.name))?;
+        let ub = upper(r.ub * f).ok_or_else(|| format!("行 {} の上限を整数に直せません", r.name))?;
+        if lb > ub {
             return Err(format!("行 {} の範囲を整数に直せません", r.name));
         }
         rows.push(CpLinear {
@@ -123,7 +169,12 @@ pub fn to_cp(m: &MilpModel) -> Result<CpModel, String> {
     let sign = if m.sense == Sense::Minimize { 1.0 } else { -1.0 };
     let cost: Vec<f64> = m.vars.iter().zip(&unit).map(|(v, u)| sign * v.obj / u).collect();
     let (f, obj) = to_integers(&cost).unwrap_or_else(|| {
-        let f = 1e6;
+        let peak = cost.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
+        let f = if peak > 0.0 {
+            1e6_f64.min((EXACT * 0.5) / peak)
+        } else {
+            1.0
+        };
         (f, cost.iter().map(|c| (c * f).round() as i64).collect())
     });
     Ok(CpModel {
@@ -194,9 +245,19 @@ mod tests {
         let a = m.add_var("a", VarKind::Continuous, 0.0, 1.0, 1.0);
         m.add_row("eq", 0.0004, 0.0004, vec![(a, 1.0)]);
         assert!(to_cp(&m).unwrap_err().contains("eq"));
-        // もともと空の範囲は「解なし」
+        // もともと空の範囲・+inf/+inf は「解なし」、NaN や範囲外添字はエラー
         let mut m = MilpModel::new(Sense::Minimize);
         m.add_var("a", VarKind::Continuous, 2.0, 1.0, 1.0);
         assert!(to_cp(&m).unwrap().empty);
+        let mut m = MilpModel::new(Sense::Minimize);
+        m.add_var("a", VarKind::Continuous, INF, INF, 1.0);
+        assert!(to_cp(&m).unwrap().empty);
+        let mut m = MilpModel::new(Sense::Minimize);
+        m.add_var("a", VarKind::Continuous, f64::NAN, 1.0, 1.0);
+        assert!(to_cp(&m).is_err());
+        let mut m = MilpModel::new(Sense::Minimize);
+        m.add_var("a", VarKind::Continuous, 0.0, 1.0, 1.0);
+        m.add_row("bad_idx", 0.0, 1.0, vec![(9, 1.0)]);
+        assert!(to_cp(&m).is_err());
     }
 }

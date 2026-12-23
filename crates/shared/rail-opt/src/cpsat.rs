@@ -61,7 +61,12 @@ fn read_u32(r: &mut impl Read) -> std::io::Result<u32> {
 }
 
 impl Proc {
-    fn spawn(exe: &Path, args: &[OsString], hello_wait: Duration) -> Result<Self, String> {
+    fn spawn(
+        exe: &Path,
+        args: &[OsString],
+        hello_wait: Duration,
+        cancel: &CancelToken,
+    ) -> Result<Self, SolverError> {
         let mut cmd = Command::new(exe);
         cmd.args(args)
             .stdin(Stdio::piped())
@@ -75,7 +80,7 @@ impl Proc {
         }
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("CP-SAT のサイドカーを起動できません（{e}）"))?;
+            .map_err(|e| SolverError::Backend(format!("CP-SAT のサイドカーを起動できません（{e}）")))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (tx, replies) = channel();
@@ -85,7 +90,7 @@ impl Proc {
             replies,
         };
         let Some(mut out) = stdout else {
-            return Err("サイドカーの出力を読めません".into());
+            return Err(SolverError::Backend("サイドカーの出力を読めません".into()));
         };
         std::thread::Builder::new()
             .name("cpsat-reader".into())
@@ -109,16 +114,32 @@ impl Proc {
                     }
                 }
             })
-            .map_err(|e| e.to_string())?;
-        match p.replies.recv_timeout(hello_wait) {
-            Ok(v) if v == PROTOCOL.to_le_bytes() => Ok(p),
-            Ok(_) => Err("CP-SAT のサイドカーの版が合いません".into()),
-            Err(_) => {
-                let code = p.child.try_wait().ok().flatten();
-                Err(format!(
-                    "CP-SAT のサイドカーが応答しません{}",
-                    code.map(|c| format!("（{c}）")).unwrap_or_default()
-                ))
+            .map_err(|e| SolverError::Backend(e.to_string()))?;
+        let deadline = Instant::now() + hello_wait;
+        loop {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            match p.replies.recv_timeout(rem.min(POLL)) {
+                Ok(v) if v == PROTOCOL.to_le_bytes() => return Ok(p),
+                Ok(_) => return Err(SolverError::Backend("CP-SAT のサイドカーの版が合いません".into())),
+                Err(RecvTimeoutError::Disconnected) => {
+                    let code = p.child.try_wait().ok().flatten();
+                    return Err(SolverError::Backend(format!(
+                        "CP-SAT のサイドカーが応答しません{}",
+                        code.map(|c| format!("（{c}）")).unwrap_or_default()
+                    )));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() {
+                        return Err(SolverError::Cancelled);
+                    }
+                    if Instant::now() >= deadline {
+                        let code = p.child.try_wait().ok().flatten();
+                        return Err(SolverError::Backend(format!(
+                            "CP-SAT のサイドカーが応答しません{}",
+                            code.map(|c| format!("（{c}）")).unwrap_or_default()
+                        )));
+                    }
+                }
             }
         }
     }
@@ -201,11 +222,16 @@ impl CpSatSolver {
         }
         let mut p = match slot.take() {
             Some(p) => p,
-            None => Proc::spawn(&self.exe, &self.args, self.hello_wait).map_err(SolverError::Backend)?,
+            None => Proc::spawn(&self.exe, &self.args, self.hello_wait, cancel)?,
         };
         p.send([params, model])
             .map_err(|e| SolverError::Backend(format!("サイドカーに送れません（{e}）")))?;
-        let deadline = Instant::now() + Duration::from_secs_f64(limit.clamp(0.0, 86_400.0)) + self.grace;
+        let secs = if limit.is_finite() {
+            limit.clamp(0.0, 86_400.0)
+        } else {
+            NO_LIMIT_S
+        };
+        let deadline = Instant::now() + Duration::from_secs_f64(secs) + self.grace;
         loop {
             match p.replies.recv_timeout(POLL) {
                 Ok(r) => {

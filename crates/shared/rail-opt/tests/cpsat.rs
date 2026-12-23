@@ -95,6 +95,24 @@ fn cancel_stops_a_running_solve() {
     assert!(matches!(r, Err(SolverError::Cancelled)), "{r:?}");
     assert!(t0.elapsed() < Duration::from_secs(5));
     h.join().unwrap();
+
+    // 起動応答を待っている最中でもキャンセルがすぐ効く
+    let silent = fake("silent");
+    let c = CancelToken::new();
+    let c2 = c.clone();
+    let h = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        c2.cancel();
+    });
+    let t0 = Instant::now();
+    let r = silent.solve(&small(), limits(60.0), &c);
+    assert!(matches!(r, Err(SolverError::Cancelled)), "{r:?}");
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    h.join().unwrap();
+
+    // time_limit_s に NaN が来てもパニックせず解ける
+    let ok = fake("ok");
+    assert_eq!(run(&ok, f64::NAN).unwrap(), SolveStatus::Infeasible);
 }
 
 #[test]
