@@ -3114,9 +3114,26 @@ pub(crate) mod tests {
             )
             .unwrap();
         };
-        let e = run_adjust(&w, &ctl, &Hook(&edit), global).unwrap_err();
+        let e = run_adjust(&w, &ctl, &Hook(&edit), global.clone()).unwrap_err();
         assert_eq!(e.code, "E-TT-508");
         assert!(!ctl.progress().running && !ctl.stop(true));
+        // 計算の間に車両形式・個体が変わった場合も E-TT-508 で結果を使わない
+        let edit_stock = || {
+            w.call(|st| {
+                let s = st.store.as_mut().unwrap();
+                let old = crate::stock::load(s.conn()).unwrap();
+                let mut new = old.clone();
+                if let Some(t) = new.types.values_mut().next() {
+                    t.max_speed_kmh += 1.0;
+                }
+                let ch = crate::stock::changes("stock", &old, &new);
+                st.history.execute(s, Box::new(ch)).unwrap();
+            })
+            .unwrap();
+        };
+        let e = run_adjust(&w, &ctl, &Hook(&edit_stock), global).unwrap_err();
+        assert_eq!(e.code, "E-TT-508");
+        assert!(!ctl.progress().running);
     }
 
     /// 列車が多い路線の自動調整にかかる時間（局所修復と全体最適化。計測用）

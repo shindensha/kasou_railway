@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: AdjustSettings = {
 
 /** 秒を「3分20秒」に */
 export function fmtSec(s: number): string {
-  const n = Math.round(s);
+  const n = Math.max(0, Math.round(Number.isFinite(s) ? s : 0));
   if (n < 60) return `${n}秒`;
   return n % 60 === 0 ? `${n / 60}分` : `${Math.floor(n / 60)}分${n % 60}秒`;
 }
@@ -117,13 +117,19 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
   useEffect(() => {
     const t0 = Date.now();
     let alive = true;
+    let pending = false;
     const id = setInterval(() => {
       setSec((Date.now() - t0) / 1000);
+      if (pending) return;
+      pending = true;
       poll().then(
         (x) => {
+          pending = false;
           if (alive && x.running) setNow(x);
         },
-        () => undefined,
+        () => {
+          pending = false;
+        },
       );
     }, 300);
     return () => {

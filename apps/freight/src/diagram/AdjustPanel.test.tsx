@@ -82,6 +82,23 @@ describe("計算中の表示（T-506）", () => {
     expect(stop).toHaveBeenCalledWith(true);
     expect(keep().disabled).toBe(true);
   });
+
+  it("前回の進捗取得が完了するまで多重にポーリングしない", async () => {
+    let resolvePoll!: (p: AdjustProgress) => void;
+    const poll = vi.fn(
+      () =>
+        new Promise<AdjustProgress>((r) => {
+          resolvePoll = r;
+        }),
+    );
+    render(<AdjustRunning poll={poll} />);
+    const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await tick(900);
+    expect(poll).toHaveBeenCalledTimes(1);
+    await act(async () => resolvePoll({ running: true, best: null, time_limit_s: 30 }));
+    await tick(300);
+    expect(poll).toHaveBeenCalledTimes(2);
+  });
 });
 
 it("全体最適化の結果：最適・遅れ・止めた時点の案", () => {
@@ -107,6 +124,8 @@ it("全体最適化の結果：最適・遅れ・止めた時点の案", () => {
   expect(t).toContain("全体最適化：列車 2 本を変更（J = 206.0、最適）");
   expect(t).toContain("遅れの合計 2分50秒・最大 2分50秒、計算 1.2 秒（途中で止めた時点の案）");
   expect(fmtSec(59.6)).toBe("1分");
+  expect(fmtSec(-5)).toBe("0秒");
+  expect(fmtSec(Number.NaN)).toBe("0秒");
 });
 
 it("scrollIntoView が Promise を返すブラウザー（WebView2）でも、結果を閉じられる", () => {

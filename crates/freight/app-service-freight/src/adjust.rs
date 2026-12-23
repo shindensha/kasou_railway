@@ -626,9 +626,9 @@ fn apply(
             };
             let cur = rec.stops[k].track.or(main);
             let loops = lp.loops[j].iter().copied();
-            // 待つ列車は本線でない番線から、ほかは今の番線から探す
+            // 待つ列車は本線でない番線から、ほかは今の番線から探す（空きがなければ本線も候補にする）
             let order: Vec<i64> = if waits {
-                loops.chain(cur).collect()
+                loops.chain(cur).chain(main).collect()
             } else {
                 cur.into_iter().chain(loops).chain(main).collect()
             };
@@ -757,7 +757,7 @@ pub fn run_adjust(
         if solved.schedule.is_some() {
             let same = now == old
                 && crate::netmodel::to_rows(&now_net) == crate::netmodel::to_rows(&net)
-                && now_stock.consists == stock.consists;
+                && now_stock == stock;
             if !same {
                 return Err(err(
                     508,

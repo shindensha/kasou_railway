@@ -189,6 +189,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const [win, setWin] = useState<[number, number] | null>(null);
   const [tick, setTick] = useState(0);
   const [adjusting, setAdjusting] = useState(false);
+  const adjustingRef = useRef(false);
+  adjustingRef.current = adjusting;
+  const projectOpenRef = useRef(hasProject);
+  projectOpenRef.current = hasProject;
   const [report, setReport] = useState<AdjustReport | null>(null);
   const [dockTab, setDockTab] = useState<"conflicts" | "grid">("conflicts");
   const [reveal, setReveal] = useState<{ id: number; seq: number } | null>(null);
@@ -231,6 +235,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   useEffect(() => {
     if (!active || !hasProject) {
       if (!hasProject) {
+        if (adjustingRef.current) {
+          void api.adjustStop(false).catch(() => undefined);
+          setAdjusting(false);
+        }
         shown.current = EMPTY;
         setView(EMPTY);
         setLineId(null);
@@ -279,14 +287,18 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     sentAt.current = performance.now();
     f().then(
       (v) => {
-        putEdited(v);
         finish();
+        if (!projectOpenRef.current) {
+          sentAt.current = null;
+          return;
+        }
+        putEdited(v);
         toast.success(ok);
       },
       (e: ApiError) => {
         sentAt.current = null;
         finish();
-        toast.error(formatApiError(e));
+        if (projectOpenRef.current) toast.error(formatApiError(e));
       },
     );
   };
@@ -309,15 +321,19 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     sentAt.current = performance.now();
     return req().then(
       (v) => {
+        finish();
+        if (!projectOpenRef.current) {
+          sentAt.current = null;
+          return false;
+        }
         putEdited(v);
         then?.();
-        finish();
         return true;
       },
       (err: ApiError) => {
         sentAt.current = null;
         finish();
-        toast.error(formatApiError(err));
+        if (projectOpenRef.current) toast.error(formatApiError(err));
         return false;
       },
     );
@@ -359,6 +375,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         路線
         <select
           aria-label="路線"
+          disabled={adjusting}
           value={vl ?? ""}
           onChange={(e) => {
             setLineId(Number(e.target.value));
@@ -384,7 +401,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       <div className="kr-row">
         <button
           type="button"
-          disabled={view.stations.length < 2}
+          disabled={adjusting || view.stations.length < 2}
           onClick={() => {
             setCreating(true);
             setSelected(null);
@@ -416,6 +433,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             (r) => {
               finish();
               setAdjusting(false);
+              if (!projectOpenRef.current) return;
               putEdited(r.diagram);
               setReport(r.report);
               if (r.report.solved) {
@@ -429,7 +447,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             (e: ApiError) => {
               finish();
               setAdjusting(false);
-              toast.error(formatApiError(e));
+              if (projectOpenRef.current) toast.error(formatApiError(e));
             },
           );
         }}
