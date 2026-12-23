@@ -41,9 +41,12 @@ else()
     set(BUILD_${off} OFF CACHE BOOL "" FORCE)
   endforeach()
   # ほかのソルバは要らない（GPL の GLPK、EPL の COIN-OR を含む）
-  foreach(off COINOR SCIP HIGHS GLPK PDLP CPLEX XPRESS GUROBI BOP)
+  foreach(off COINOR SCIP HIGHS GLPK PDLP CPLEX XPRESS BOP)
     set(USE_${off} OFF CACHE BOOL "" FORCE)
   endforeach()
+  # Gurobi だけは、入っていれば読み込むための OR-Tools のコード（Apache-2.0。Gurobi 本体は含まない）を
+  # model_builder_helper.cc が必ず参照するので、外すと Windows で結べない。CP-SAT からは呼ばれない
+  set(USE_GUROBI ON CACHE BOOL "" FORCE)
 
   include(FetchContent)
   set(FETCHCONTENT_QUIET OFF)
