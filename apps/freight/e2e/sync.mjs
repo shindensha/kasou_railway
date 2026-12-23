@@ -224,6 +224,10 @@ try {
     c0 > 100 && c1 === 0 && spent < 32,
     `全体最適化で 300 本の競合がなくなる（${c0} 件 → ${c1} 件、${spent.toFixed(1)} 秒。${head.join(" ")}）`,
   );
+  // 既定のソルバは CP-SAT（OI-07）。サイドカーを同梱したアプリの試験では、必ず使っていることを確かめる
+  const solver = /（([^（）]+?) を \d+ 回使用）/.exec(head.join(" "))?.[1] ?? "なし";
+  if (process.env.E2E_REQUIRE_CPSAT) check(solver === "CP-SAT", `CP-SAT で最適化した（${solver}）`);
+  else console.log(`参考：最適化のソルバ ${solver}`);
   await browser.saveScreenshot(resolve(shots, "23-global-adjust.png"));
   await (await browser.$("button=元に戻す")).click();
   const undone = await browser

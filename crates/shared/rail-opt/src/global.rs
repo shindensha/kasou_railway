@@ -810,6 +810,47 @@ struct Cols {
 }
 
 impl Sub<'_> {
+    /// この問題に出てくる時刻（`t0` から）と時間の最大公約数 [ms]
+    fn grid_ms(&self, t0: TimeMs) -> TimeMs {
+        fn gcd(a: TimeMs, b: TimeMs) -> TimeMs {
+            if b == 0 {
+                a
+            } else {
+                gcd(b, a % b)
+            }
+        }
+        let p = &self.pb.params;
+        let mut g = [
+            p.h_ms,
+            p.follow_ms,
+            p.stop_loss_ms,
+            p.refuge_loss_ms,
+            p.max_wait_ms,
+        ]
+        .into_iter()
+        .fold(0, |g, x| gcd(g, x.abs()));
+        let mut add = |x: TimeMs| g = gcd(g, x.abs());
+        for &i in self.free {
+            let t = &self.pb.trains[i];
+            add(t.dep_ms - t0);
+            t.run_ms.iter().for_each(|x| add(*x));
+            t.dwell_ms.iter().flatten().for_each(|x| add(*x));
+            for &s in &self.ix.secs[i] {
+                for o in &self.rest.sec[s] {
+                    add(o.e - t0);
+                    add(o.x - t0);
+                }
+            }
+            for &j in &t.stations {
+                for o in &self.rest.st[j] {
+                    add(o.a - t0);
+                    add(o.d - t0);
+                }
+            }
+        }
+        g.max(1)
+    }
+
     fn solve(
         &self,
         solver: &dyn MilpSolver,
@@ -827,6 +868,9 @@ impl Sub<'_> {
             .min()
             .unwrap_or(0);
         let rel = |ms: TimeMs| (ms - t0) as f64 / 1000.0;
+        // 時刻の刻み：先後を決めると残りは「時刻の差 ≥ 定数」だけなので、定数がみな g の倍数なら
+        // 最適な時刻も g の倍数になる
+        let g = self.grid_ms(t0);
         // 遅れの上限：待てる回数 × 上限。J の上限が分かっていればそれでも縛る
         let slack: Vec<f64> = self
             .free
@@ -841,13 +885,16 @@ impl Sub<'_> {
                 let most = sec(p.max_wait_ms) * (waits + 1.0)
                     + waits * (2.0 * sec(p.stop_loss_ms) + sec(p.refuge_loss_ms));
                 if self.ub.is_finite() && self.ix.weight[i] > 1e-6 {
-                    most.min(self.ub / self.ix.weight[i])
+                    // 刻みに切り上げる（big-M の係数にもなる）
+                    let ub = (self.ub / self.ix.weight[i] * 1000.0 / g as f64).ceil() * g as f64;
+                    most.min(ub / 1000.0)
                 } else {
                     most
                 }
             })
             .collect();
         let mut m = MilpModel::new(Sense::Minimize);
+        m.grid = g as f64 / 1000.0;
         let mut cols: Vec<Cols> = Vec::new();
         let mut constant = 0.0;
         let mut refuge_cols: BTreeMap<(usize, usize), usize> = BTreeMap::new();
@@ -1250,6 +1297,8 @@ impl Sub<'_> {
         set: &[usize],
         rel: &dyn Fn(TimeMs) -> f64,
     ) {
+        // 離すときは 1 ミリ秒あけるので、時刻の刻みも 1 ミリ秒に戻す
+        m.grid = 0.001;
         // （着の列か定数, 発の列か定数, 着の最小, 発の最大）
         let at = |i: usize| -> Option<(Option<usize>, Option<usize>, f64, f64)> {
             let k = self.pb.trains[i].stations.iter().position(|s| *s == j)?;
