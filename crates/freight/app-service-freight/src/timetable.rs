@@ -15,6 +15,7 @@
 //! - E-TT-504 経路に駅が見つからない（番線の指定・路線の向きを確かめる）
 //! - E-TT-506 編成が上限を超える（牽引定数・換算両数・停車駅の有効長、FT-304）
 //! - E-TT-507 編成が連結の規則に反する（危険物の隔離・大物車の控車、FT-305）
+//! - E-TT-508 自動調整の計算の間にダイヤ・線路が変わった（T-506、[`crate::adjust`]）
 //! - E-TT-505 編成が入れない区間がある（非電化区間・交直の境界など。付け替える駅と、全区間を走れる
 //!   機関車の形式を案内する、FT-306）
 //!
@@ -77,6 +78,9 @@ pub struct TrainRec {
     pub reverse: bool,
     pub margin: MarginSpec,
     pub stops: Vec<TrainStop>,
+    /// 自動調整で変えない（T-505）
+    #[serde(default)]
+    pub no_auto: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -125,7 +129,7 @@ impl TimetableData {
                     "day_mask": 1, "consist_id": t.consist_id,
                     "via_json": json!({"line_id": t.line_id, "reverse": t.reverse}).to_string(),
                     "margin_json": serde_json::to_string(&t.margin).unwrap_or_default(),
-                    "priority": Json::Null, "no_auto": 0, "is_deadhead": 0,
+                    "priority": Json::Null, "no_auto": i64::from(t.no_auto), "is_deadhead": 0,
                 })),
             );
             for (i, s) in t.stops.iter().enumerate() {
@@ -167,7 +171,7 @@ pub fn load(conn: &Connection) -> ApiResult<TimetableData> {
         d.kinds.insert(k.id, k);
     }
     let mut st = conn
-        .prepare("SELECT id, number, kind_id, name, consist_id, via_json, margin_json FROM train WHERE version_id = 1 ORDER BY id")
+        .prepare("SELECT id, number, kind_id, name, consist_id, via_json, margin_json, no_auto FROM train WHERE version_id = 1 ORDER BY id")
         .map_err(db)?;
     let rows = st
         .query_map([], |r| {
@@ -179,11 +183,12 @@ pub fn load(conn: &Connection) -> ApiResult<TimetableData> {
                 r.get::<_, Option<i64>>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)? != 0,
             ))
         })
         .map_err(db)?;
     for x in rows {
-        let (id, number, kind_id, name, consist_id, via, margin) = x.map_err(db)?;
+        let (id, number, kind_id, name, consist_id, via, margin, no_auto) = x.map_err(db)?;
         let v: Json = serde_json::from_str(&via).map_err(db)?;
         d.trains.insert(
             id,
@@ -197,6 +202,7 @@ pub fn load(conn: &Connection) -> ApiResult<TimetableData> {
                 reverse: v["reverse"].as_bool().unwrap_or(false),
                 margin: serde_json::from_str(&margin).map_err(db)?,
                 stops: Vec::new(),
+                no_auto,
             },
         );
     }
@@ -582,7 +588,7 @@ pub fn conversion_of(stock: &StockData, consist_id: i64) -> f64 {
 
 /// 編成の連結順序の規則を調べる（E-TT-507、FT-305）：危険物の隔離・大物車の控車。
 /// 重量配分の警告は保存を止めない（編成エディタに出す）。
-fn check_order(stock: &StockData, t: &TrainRec) -> ApiResult<()> {
+pub(crate) fn check_order(stock: &StockData, t: &TrainRec) -> ApiResult<()> {
     use freight_world::consist_rules::{check, RuleParams, Severity};
     let Some(c) = t.consist_id.and_then(|id| stock.consists.get(&id)) else {
         return Ok(());
@@ -777,6 +783,9 @@ pub struct TrainInput {
     /// 余裕率（None は 5%）
     #[serde(default)]
     pub margin_rate: Option<f64>,
+    /// 自動調整で変えない（T-505）
+    #[serde(default)]
+    pub no_auto: bool,
     /// 途中駅の指定（なければ種別の既定）
     #[serde(default)]
     pub stops: Vec<StopEdit>,
@@ -912,6 +921,7 @@ pub fn save_train(
             ..MarginSpec::default()
         },
         stops: tr.stops,
+        no_auto: i.no_auto,
     };
     schedule(net, stock, &mut rec)?;
     let label = if i.id.is_some() {
@@ -940,6 +950,7 @@ pub fn input_of(t: &TrainRec) -> TrainInput {
         to_station: t.stops.last().map_or(0, |s| s.station),
         dep_ms: t.stops.first().and_then(|s| s.dep).unwrap_or(0),
         margin_rate: Some(t.margin.rate),
+        no_auto: t.no_auto,
         stops: t
             .stops
             .iter()
@@ -1330,269 +1341,9 @@ pub fn shift_trains(d: &mut TimetableData, ids: &[i64], delta_ms: TimeMs) -> Api
     ))
 }
 
-// ---- 自動調整（局所修復、T-503・T-504） ----
-
-/// 自動調整の結果の説明。
-#[derive(Debug, Clone, Serialize)]
-pub struct AdjustReport {
-    /// 解けたか（局所の案で、駅間の競合がなくなった）
-    pub solved: bool,
-    /// 比べて採った案（日本語）
-    pub steps: Vec<String>,
-    /// 評価関数 J
-    pub j: Option<f64>,
-    /// 変えた列車の数
-    pub changed: usize,
-    pub reason: Option<String>,
-}
-
-/// 路線 `line_id` の駅をすべて連続して通る列車を、駅間の先後を決めて調整する（DES-06 §5）。
-/// 待つ列車は駅で運転停車（2線以上の駅では本線でない番線へ）し、始発では発車を繰り下げる。
-pub fn adjust_line(
-    d: &mut TimetableData,
-    net: &Network,
-    line_id: i64,
-    policy: rail_timetable::repair::Policy,
-) -> ApiResult<(String, AdjustReport)> {
-    adjust_line_inner(d, net, None, line_id, policy)
-}
-
-fn adjust_line_inner(
-    d: &mut TimetableData,
-    net: &Network,
-    stock: Option<&StockData>,
-    line_id: i64,
-    policy: rail_timetable::repair::Policy,
-) -> ApiResult<(String, AdjustReport)> {
-    use rail_timetable::repair::{auto_adjust, Outcome, RSection, RStation, RTrain, RepairParams};
-    let ls = line_stations(net, line_id)?;
-    if ls.len() < 2 {
-        return Err(err(501, "路線に駅が2つ以上必要です"));
-    }
-    let idx: BTreeMap<i64, usize> = ls.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
-    let stations: Vec<RStation> = ls
-        .iter()
-        .map(|s| RStation {
-            id: s.id,
-            tracks: s.tracks.len().min(255) as u8,
-        })
-        .collect();
-    let mut trains = Vec::new();
-    for t in d.trains.values() {
-        let st: Option<Vec<usize>> = t.stops.iter().map(|s| idx.get(&s.station).copied()).collect();
-        let Some(st) = st else { continue };
-        let contiguous = st.windows(2).all(|w| w[0].abs_diff(w[1]) == 1);
-        let mono = st.windows(2).all(|w| w[1] > w[0]) || st.windows(2).all(|w| w[1] < w[0]);
-        if st.len() < 2 || !contiguous || !mono {
-            continue;
-        }
-        let time = |k: usize| {
-            let s = &t.stops[k];
-            (s.arr.or(s.dep), s.dep.or(s.arr))
-        };
-        let mut run = Vec::new();
-        let mut ok = true;
-        for k in 0..st.len() - 1 {
-            match (time(k).1, time(k + 1).0) {
-                (Some(a), Some(b)) if b >= a => run.push(b - a),
-                _ => ok = false,
-            }
-        }
-        if !ok {
-            continue;
-        }
-        let dwell: Vec<Option<TimeMs>> = t
-            .stops
-            .iter()
-            .enumerate()
-            .map(|(k, s)| match (k, s.kind, s.arr, s.dep) {
-                (0, ..) => None,
-                (_, StopKind::Pass, ..) => None,
-                (_, _, Some(a), Some(dp)) if dp >= a => Some(dp - a),
-                _ => None,
-            })
-            .collect();
-        let w = d.kinds.get(&t.kind_id).map_or(1.0, |k| k.priority.max(0.1));
-        trains.push(RTrain {
-            id: t.id,
-            weight: w,
-            down: st[1] > st[0],
-            stations: st,
-            dep_ms: t.stops[0].dep.unwrap_or(0),
-            run_ms: run,
-            dwell_ms: dwell,
-            pinned: t.stops.iter().any(|s| s.time_pinned),
-        });
-    }
-    if trains.is_empty() {
-        return Err(err(501, "この路線の駅を通る列車がありません"));
-    }
-    if let Some(st) = stock {
-        for rt in &trains {
-            if let Some(rec) = d.trains.get(&rt.id) {
-                check_order(st, rec)?;
-            }
-        }
-    }
-    // 路線は1本の線路（複線は平行する別の路線）なので、駅間はすべて単線・駅間1閉塞として扱う
-    let main: BTreeSet<SegmentId> = line_steps(net, line_id, false)
-        .map(|v| v.iter().map(|x| x.seg).collect())
-        .unwrap_or_default();
-    let sections = vec![RSection { single: true }; ls.len() - 1];
-    let p = RepairParams {
-        policy,
-        ..RepairParams::default()
-    };
-    let numbers: BTreeMap<i64, String> = d.trains.iter().map(|(id, t)| (*id, t.number.clone())).collect();
-    let name = |id: i64| numbers.get(&id).cloned().unwrap_or_default();
-    let st_name = |i: usize| ls.get(i).map(|s| s.name.clone()).unwrap_or_default();
-    match auto_adjust(&stations, &sections, &trains, &p) {
-        Outcome::Partial { mut reason, steps } => {
-            for (id, num) in numbers.iter().rev() {
-                reason = reason.replace(&format!("#{id}"), num);
-            }
-            Ok((
-                "自動調整（変更なし）".into(),
-                AdjustReport {
-                    solved: false,
-                    steps: steps
-                        .iter()
-                        .map(|x| {
-                            format!(
-                                "{}–{}：{} を先に",
-                                st_name(x.section),
-                                st_name(x.section + 1),
-                                name(x.chosen.first)
-                            )
-                        })
-                        .collect(),
-                    j: None,
-                    changed: 0,
-                    reason: Some(reason),
-                },
-            ))
-        }
-        Outcome::Solved { schedule, steps } => {
-            let max_t = 48 * rail_timetable::time::HOUR;
-            for rt in &trains {
-                let dep0 = schedule
-                    .times
-                    .get(&rt.id)
-                    .and_then(|tm| tm.dep.first().copied().flatten())
-                    .unwrap_or(0);
-                if !(0..max_t).contains(&dep0) {
-                    return Ok((
-                        "自動調整（変更なし）".into(),
-                        AdjustReport {
-                            solved: false,
-                            steps: Vec::new(),
-                            j: None,
-                            changed: 0,
-                            reason: Some(format!(
-                                "列車 {} の発車時刻が 0:00〜47:59 を外れます",
-                                name(rt.id)
-                            )),
-                        },
-                    ));
-                }
-            }
-            let mut changed = 0;
-            for rt in &trains {
-                let Some(tm) = schedule.times.get(&rt.id) else {
-                    continue;
-                };
-                let Some(rec) = d.trains.get_mut(&rt.id) else {
-                    continue;
-                };
-                let compat = stock.map(|st| train_dyn(st, rec).0);
-                let before = rec.stops.clone();
-                for (k, s) in rec.stops.iter_mut().enumerate() {
-                    let station = &ls[rt.stations[k]];
-                    let loop_track = station
-                        .tracks
-                        .iter()
-                        .map(|x| x.0)
-                        .filter(|x| !main.contains(&SegmentId::new(*x)))
-                        .find(|x| {
-                            compat.as_ref().is_none_or(|c| {
-                                net.effective_attrs(SegmentId::new(*x))
-                                    .is_some_and(|a| a.check(c).is_ok())
-                            })
-                        });
-                    let extended = k > 0
-                        && k + 1 < before.len()
-                        && match (tm.arr[k], tm.dep[k]) {
-                            (Some(a), Some(dp)) => dp - a > rt.dwell_ms[k].unwrap_or(0),
-                            _ => false,
-                        };
-                    if tm.new_stops.contains(&k) {
-                        s.kind = StopKind::OperationalStop;
-                    }
-                    if (tm.new_stops.contains(&k)
-                        || tm.refuge.contains(&k)
-                        || (extended && s.track.is_none()))
-                        && !s.track_pinned
-                    {
-                        s.track = loop_track.or(s.track);
-                    }
-                    if k == 0 {
-                        s.dep = tm.dep[0];
-                    } else if k + 1 == before.len() {
-                        s.arr = tm.arr[k];
-                    } else if s.kind == StopKind::Pass {
-                        s.dep = tm.dep[k];
-                    } else {
-                        s.arr = tm.arr[k];
-                        s.dep = tm.dep[k];
-                        if let (Some(a), Some(dp)) = (s.arr, s.dep) {
-                            s.min_dwell_s = Some(((dp - a) / 1000).max(0) as u32);
-                        }
-                    }
-                }
-                if rec.stops != before {
-                    changed += 1;
-                }
-            }
-            let steps_ja = steps
-                .iter()
-                .map(|x| {
-                    let other = if x.chosen.first == x.trains[0] {
-                        x.trains[1]
-                    } else {
-                        x.trains[0]
-                    };
-                    let opts = x
-                        .options
-                        .iter()
-                        .map(|(f, j)| format!("{} 先 J={j:.1}", name(*f)))
-                        .collect::<Vec<_>>()
-                        .join("、");
-                    format!(
-                        "{}–{}：{} を先に通し、{} が待つ（{opts}）",
-                        st_name(x.section),
-                        st_name(x.section + 1),
-                        name(x.chosen.first),
-                        name(other)
-                    )
-                })
-                .collect();
-            Ok((
-                format!("自動調整（列車 {changed} 本）"),
-                AdjustReport {
-                    solved: true,
-                    steps: steps_ja,
-                    j: Some(schedule.j),
-                    changed,
-                    reason: None,
-                },
-            ))
-        }
-    }
-}
-
 // ---- 競合 ----
 
-fn train_dyn(stock: &StockData, t: &TrainRec) -> (rail_track::VehicleCompat, f64) {
+pub(crate) fn train_dyn(stock: &StockData, t: &TrainRec) -> (rail_track::VehicleCompat, f64) {
     let vt = stock.vehicle_types();
     t.consist_id
         .and_then(|c| stock.consists.get(&c))
@@ -1693,6 +1444,8 @@ pub struct TrainView {
     pub line_id: i64,
     pub reverse: bool,
     pub margin_rate: f64,
+    /// 自動調整で変えない
+    pub no_auto: bool,
     /// 図表で下り（キロ程が増える向き）
     pub down: bool,
     pub stops: Vec<StopView>,
@@ -1871,6 +1624,7 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
                 line_id: t.line_id,
                 reverse: t.reverse,
                 margin_rate: t.margin.rate,
+                no_auto: t.no_auto,
                 down,
                 stops,
                 on_line: on,
@@ -2102,43 +1856,6 @@ pub fn run_delete(w: &crate::Writer, i: IdsInput) -> ApiResult<DiagramView> {
     })
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct AdjustInput {
-    pub line_id: i64,
-    #[serde(default = "default_policy")]
-    pub policy: rail_timetable::repair::Policy,
-}
-
-fn default_policy() -> rail_timetable::repair::Policy {
-    rail_timetable::repair::Policy::ExpressFirst
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AdjustView {
-    pub diagram: DiagramView,
-    pub report: AdjustReport,
-}
-
-/// 路線の列車を自動調整する（元に戻せる1つの操作）。
-pub fn run_adjust(w: &crate::Writer, i: AdjustInput) -> ApiResult<AdjustView> {
-    w.call(move |st| {
-        let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
-        let net = crate::network::load(s.conn())?;
-        let stock = crate::stock::load(s.conn())?;
-        let old = load(s.conn())?;
-        let mut new = old.clone();
-        let (label, report) = adjust_line_inner(&mut new, &net, Some(&stock), i.line_id, i.policy)?;
-        let e = changes(label, &old, &new);
-        if !e.changes.is_empty() {
-            st.history.execute(s, Box::new(e))?;
-        }
-        Ok(AdjustView {
-            diagram: diagram(&net, &stock, &new, Some(i.line_id)),
-            report,
-        })
-    })?
-}
-
 pub fn run_shift(w: &crate::Writer, i: IdsInput) -> ApiResult<DiagramView> {
     edit(w, i.view_line, move |d, _, _| {
         shift_trains(d, &i.ids, i.delta_ms).map(|x| x.0)
@@ -2149,6 +1866,7 @@ pub fn run_shift(w: &crate::Writer, i: IdsInput) -> ApiResult<DiagramView> {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
+    use crate::adjust::AdjustSettings;
     use crate::stock_presets::add_samples;
     use crate::template::tests::{add_station, line_with_station};
     use crate::template::{apply, ApplyTemplateInput};
@@ -2197,6 +1915,7 @@ pub(crate) mod tests {
             to_station: to,
             dep_ms: parse_hms(dep).unwrap(),
             margin_rate: None,
+            no_auto: false,
             stops: vec![],
         }
     }
@@ -2665,6 +2384,7 @@ pub(crate) mod tests {
             line_id: line,
             reverse: false,
             margin_rate: 0.05,
+            no_auto: false,
             down,
             stops: vec![StopView {
                 station: b,
@@ -2701,7 +2421,7 @@ pub(crate) mod tests {
         save_train(&mut d, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();
         assert!(!diagram(&n, &s, &d, Some(line)).conflicts.is_empty());
         let before = d.clone();
-        let (label, r) = adjust_line(&mut d, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        let (label, r) = adjust(&mut d, &n, None, line, &AdjustSettings::default()).unwrap();
         assert!(r.solved, "{r:?}");
         assert!(r.changed >= 1, "{label}");
         assert!(
@@ -2739,7 +2459,7 @@ pub(crate) mod tests {
         );
         // 競合がなければ何も変えない
         let mut d2 = d.clone();
-        let (_, r2) = adjust_line(&mut d2, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        let (_, r2) = adjust(&mut d2, &n, None, line, &AdjustSettings::default()).unwrap();
         assert_eq!(r2.changed, 0);
         assert_eq!(d2, d);
         assert_ne!(before, d);
@@ -2758,7 +2478,7 @@ pub(crate) mod tests {
         }];
         save_train(&mut d3, &n, &s, &stop_down).unwrap();
         save_train(&mut d3, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();
-        let (_, r3) = adjust_line(&mut d3, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        let (_, r3) = adjust(&mut d3, &n, None, line, &AdjustSettings::default()).unwrap();
         assert!(r3.solved, "{r3:?}");
         let v3 = diagram(&n, &s, &d3, Some(line));
         assert!(v3.conflicts.is_empty(), "{:?}", v3.conflicts);
@@ -2767,7 +2487,7 @@ pub(crate) mod tests {
         for t in d4.trains.values_mut() {
             t.stops[0].time_pinned = true;
         }
-        let (_, r4) = adjust_line(&mut d4, &n, line, rail_timetable::repair::Policy::ExpressFirst).unwrap();
+        let (_, r4) = adjust(&mut d4, &n, None, line, &AdjustSettings::default()).unwrap();
         assert!(!r4.solved);
         let reason = r4.reason.unwrap();
         assert!(
@@ -2911,14 +2631,7 @@ pub(crate) mod tests {
         let e = save_train(&mut d, &n, &s, &input("3", line, false, a, c, "11:00", bad)).unwrap_err();
         assert!(e.message_ja.contains("控車"), "{}", e.message_ja);
         // 既存列車の編成を後から規則違反へ変えた場合、自動調整（stock 付き）でも E-TT-507 になる
-        let e = adjust_line_inner(
-            &mut d,
-            &n,
-            Some(&s),
-            line,
-            rail_timetable::repair::Policy::ExpressFirst,
-        )
-        .unwrap_err();
+        let e = adjust(&mut d, &n, Some(&s), line, &AdjustSettings::default()).unwrap_err();
         assert_eq!(e.code, "E-TT-507");
         // コンテナ車に区分 3 と他区分（8）の危険物コンテナが混載されても区分 3 を優先して隔離違反を検出
         let tank_ct = s.container_types.values().find(|t| t.spec.hazmat_ok).unwrap().id;
@@ -3224,5 +2937,242 @@ pub(crate) mod tests {
         w.save().unwrap();
         w.close_project().unwrap();
         std::fs::copy(dir.path().join("big.krf"), out).unwrap();
+    }
+
+    fn adjust(
+        d: &mut TimetableData,
+        n: &Network,
+        s: Option<&StockData>,
+        line: i64,
+        set: &AdjustSettings,
+    ) -> ApiResult<(String, crate::adjust::AdjustReport)> {
+        crate::adjust::adjust_line(d, n, s, line, set, &rail_opt::HighsSolver)
+    }
+
+    /// 全体最適化でも画面の競合がなくなり、設定（T-505）で結果が変わる
+    #[test]
+    fn global_adjust_and_settings() {
+        use crate::adjust::Method;
+        let (n, [a, b, c], s, mut d, cid, line) = setup();
+        let (_, down) =
+            save_train(&mut d, &n, &s, &input("8091", line, false, a, c, "10:00:00", cid)).unwrap();
+        let (_, up) = save_train(&mut d, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();
+        let set = AdjustSettings {
+            method: Method::Global,
+            ..AdjustSettings::default()
+        };
+        let run = |d: &TimetableData, set: &AdjustSettings| {
+            let mut x = d.clone();
+            let r = adjust(&mut x, &n, Some(&s), line, set).unwrap().1;
+            (x, r)
+        };
+        let end = |d: &TimetableData, id: i64| d.trains[&id].stops.last().unwrap().arr.unwrap();
+        let (x, r) = run(&d, &set);
+        assert!(r.solved && r.global && r.optimal, "{r:?}");
+        assert!(r.steps[0].contains("遅れる"), "{:?}", r.steps);
+        assert!(diagram(&n, &s, &x, Some(line)).conflicts.is_empty());
+        let (y, rl) = run(&d, &AdjustSettings::default());
+        assert!(rl.solved && !rl.global);
+        assert!(r.j.unwrap() <= rl.j.unwrap());
+        // 自動調整で変えない列車（no_auto）は動かず、もう片方が待つ
+        for keep in [down, up] {
+            let mut z = d.clone();
+            z.trains.get_mut(&keep).unwrap().no_auto = true;
+            let (q, r) = run(&z, &set);
+            assert!(r.solved);
+            assert_eq!(q.trains[&keep], z.trains[&keep]);
+            assert!(end(&q, down + up - keep) > end(&d, down + up - keep));
+        }
+        // 運転停車の禁止：始発の繰下げだけ。それも禁止なら解けず、何も変えない
+        let mut no_stop = AdjustSettings {
+            allow_new_stops: false,
+            ..set.clone()
+        };
+        let (q, r) = run(&d, &no_stop);
+        assert!(r.solved);
+        assert!(q.trains.values().all(|t| t.stops[1].kind == StopKind::Pass));
+        no_stop.allow_origin_delay = false;
+        let (q, r) = run(&d, &no_stop);
+        assert!(!r.solved && q == d);
+        assert!(r.reason.unwrap().contains("作れません"));
+        // 番線の変更の禁止・番線の固定：B 駅で本線どうしになるので交換できない
+        let keep_track = AdjustSettings {
+            allow_track_change: false,
+            ..AdjustSettings::default()
+        };
+        let (q, r) = run(&d, &keep_track);
+        assert!(r.solved && r.global, "{r:?}");
+        assert!(q.trains.values().all(|t| t.stops[1].track.is_none()));
+        assert!(diagram(&n, &s, &q, Some(line)).conflicts.is_empty());
+        assert!(r.j.unwrap() > rl.j.unwrap());
+        // 待機の上限が短すぎれば解けない
+        let short = AdjustSettings {
+            max_wait_s: 30,
+            ..AdjustSettings::default()
+        };
+        assert!(!run(&d, &short).1.solved);
+        for bad in [
+            AdjustSettings {
+                time_limit_s: 1.0,
+                ..AdjustSettings::default()
+            },
+            AdjustSettings {
+                max_wait_s: -1,
+                ..AdjustSettings::default()
+            },
+        ] {
+            assert_eq!(
+                adjust(&mut d.clone(), &n, None, line, &bad).unwrap_err().code,
+                "E-TT-501"
+            );
+        }
+        let _ = (b, y);
+    }
+
+    /// 書き込みスレッドを通した自動調整：1つの操作で戻せる。計算の間に変わったら使わない。中止なら変えない
+    #[test]
+    fn run_adjust_commits_or_leaves_untouched() {
+        use crate::adjust::{run_adjust, AdjustControl, AdjustInput};
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, _, line) = big_writer(&dir, 12);
+        let ctl = AdjustControl::default();
+        // no_auto は保存される
+        w.call({
+            let id = ids[0];
+            move |st| {
+                let s = st.store.as_mut().unwrap();
+                let old = load(s.conn()).unwrap();
+                let mut new = old.clone();
+                new.trains.get_mut(&id).unwrap().no_auto = true;
+                st.history.execute(s, Box::new(changes("x", &old, &new))).unwrap();
+                assert!(load(s.conn()).unwrap().trains[&id].no_auto);
+            }
+        })
+        .unwrap();
+        let before = view(&w, Some(line)).unwrap();
+        assert!(!before.conflicts.is_empty());
+        let input = AdjustInput {
+            line_id: line,
+            settings: AdjustSettings::default(),
+        };
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, input.clone()).unwrap();
+        assert!(r.report.solved && r.report.changed > 0, "{:?}", r.report);
+        assert!(r.diagram.conflicts.is_empty(), "{:?}", r.diagram.conflicts);
+        assert!(!ctl.progress().running);
+        w.undo().unwrap();
+        let back = view(&w, Some(line)).unwrap();
+        assert_eq!(
+            serde_json::to_string(&back.trains).unwrap(),
+            serde_json::to_string(&before.trains).unwrap()
+        );
+
+        /// 解く間に割り込むソルバ
+        struct Hook<'a>(&'a (dyn Fn() + Sync));
+        impl rail_opt::MilpSolver for Hook<'_> {
+            fn name(&self) -> &'static str {
+                "hook"
+            }
+            fn solve(
+                &self,
+                m: &rail_opt::MilpModel,
+                l: rail_opt::SolveLimits,
+                c: &rail_core::CancelToken,
+            ) -> Result<rail_opt::SolveOutcome, rail_opt::SolverError> {
+                (self.0)();
+                rail_opt::HighsSolver.solve(m, l, c)
+            }
+        }
+        let global = AdjustInput {
+            line_id: line,
+            settings: AdjustSettings {
+                method: crate::adjust::Method::Global,
+                time_limit_s: 5.0,
+                ..AdjustSettings::default()
+            },
+        };
+        // 中止：何も変えない
+        let stop = || {
+            assert!(ctl.progress().running);
+            ctl.stop(false);
+        };
+        let r = run_adjust(&w, &ctl, &Hook(&stop), global.clone()).unwrap();
+        assert!(
+            !r.report.solved && r.report.stopped && r.report.changed == 0,
+            "{:?}",
+            r.report
+        );
+        // 計算の間に列車を動かすと、結果を使わない（読み書きは止まらない）
+        let id = ids[3];
+        let edit = || {
+            run_shift(
+                &w,
+                IdsInput {
+                    view_line: Some(line),
+                    ids: vec![id],
+                    delta_ms: 15_000,
+                },
+            )
+            .unwrap();
+        };
+        let e = run_adjust(&w, &ctl, &Hook(&edit), global.clone()).unwrap_err();
+        assert_eq!(e.code, "E-TT-508");
+        assert!(!ctl.progress().running && !ctl.stop(true));
+        // 計算の間に車両形式・個体が変わった場合も E-TT-508 で結果を使わない
+        let edit_stock = || {
+            w.call(|st| {
+                let s = st.store.as_mut().unwrap();
+                let old = crate::stock::load(s.conn()).unwrap();
+                let mut new = old.clone();
+                if let Some(t) = new.types.values_mut().next() {
+                    t.max_speed_kmh += 1.0;
+                }
+                let ch = crate::stock::changes("stock", &old, &new);
+                st.history.execute(s, Box::new(ch)).unwrap();
+            })
+            .unwrap();
+        };
+        let e = run_adjust(&w, &ctl, &Hook(&edit_stock), global).unwrap_err();
+        assert_eq!(e.code, "E-TT-508");
+        assert!(!ctl.progress().running);
+    }
+
+    /// 列車が多い路線の自動調整にかかる時間（局所修復と全体最適化。計測用）
+    #[test]
+    #[ignore]
+    fn adjust_time() {
+        use crate::adjust::{run_adjust, AdjustControl, AdjustInput, Method};
+        for count in [20, 40, 60, 100, 200, 300] {
+            for method in [Method::Local, Method::Global] {
+                let dir = tempfile::tempdir().unwrap();
+                let (w, _, _, line) = big_writer(&dir, count);
+                let i = AdjustInput {
+                    line_id: line,
+                    settings: AdjustSettings {
+                        method,
+                        ..AdjustSettings::default()
+                    },
+                };
+                let r = run_adjust(&w, &AdjustControl::default(), &rail_opt::HighsSolver, i).unwrap();
+                println!(
+                    "{count} 本 {method:?}：{:.1} s、解けた {}、最適 {}、J {:?}、残る競合 {}、{:?}",
+                    r.report.elapsed_ms as f64 / 1000.0,
+                    r.report.solved,
+                    r.report.optimal,
+                    r.report.j,
+                    r.diagram.conflicts.len(),
+                    r.report.reason
+                );
+                for c in r.diagram.conflicts.iter().take(3) {
+                    println!(
+                        "  {} {:?} {} {} s {}",
+                        c.label,
+                        c.numbers,
+                        c.place,
+                        c.overlap_ms / 1000,
+                        rail_timetable::format_hms(c.start)
+                    );
+                }
+            }
+        }
     }
 }

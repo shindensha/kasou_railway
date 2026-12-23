@@ -6,6 +6,7 @@
 //! trace: T-012
 
 pub mod bench;
+pub mod global;
 pub mod highs_solver;
 pub mod model;
 

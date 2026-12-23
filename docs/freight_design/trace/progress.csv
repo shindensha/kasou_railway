@@ -89,3 +89,5 @@ FT-305,実装済み,2026-12-20,crates/freight/freight-world/src/consist_rules.rs
 T-404,実装済み,2026-12-20,apps/freight/src/diagram/TimetableGrid.tsx; app-service-freight/src/timetable.rs（edit_cell）,時刻表グリッド：キーボードだけで時刻・扱い・列車番号・種別・列車名を入力・修正、途中駅・終着の時刻固定（PR #27）
 T-406,実装済み,2026-12-21,apps/freight/src/diagram/edit.ts; DiagramCanvas.tsx; app-service-freight/src/timetable.rs（drag_stop）,スジのドラッグで平行移動・停車時間の変更・Shift で区間から後、15 秒スナップ（Alt で 1 秒）、ダブルクリックで時刻表（PR #28）
 T-407,実装済み,2026-12-22,apps/freight/src/diagram/sync.ts; windowing.ts; e2e/sync.mjs; app-service-freight/src/timetable.rs,時刻表と図表の双方向同期：300 本で片側の編集から他方の表示まで中央値 100 ms 以内、選択・表示範囲・向きの同期、古い結果を捨てる（PR #29）
+T-505,実装済み,2026-12-22,app-service-freight/src/adjust.rs; rail-timetable/src/repair.rs; apps/freight/src/diagram/AdjustPanel.tsx,自動調整の設定：方針・方法・待機と計算時間の上限・運転停車/始発の繰下げ/番線変更の許可・列車ごとの「変えない」（PR #30）
+T-506,実装中,2026-12-22,crates/shared/rail-opt/src/global.rs; app-service-freight/src/adjust.rs; e2e/sync.mjs,"全体最適化の本体：挿入法＋LNS＋部分 MILP（HiGHS）。M規模 2,000 本で最初の実行可能解 0.07 秒、時間の上限・暫定解・停止（PR #30）。残り：CP-SAT のサイドカー（OI-07）"

@@ -18,7 +18,8 @@ import {
   type Viewport,
 } from "./draw";
 import { TrainForm } from "./TrainForm";
-import { AdjustSummary, ConflictList } from "./useDiagramWorkspace";
+import { AdjustSummary } from "./AdjustPanel";
+import { ConflictList } from "./useDiagramWorkspace";
 
 afterEach(cleanup);
 

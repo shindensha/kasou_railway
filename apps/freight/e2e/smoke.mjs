@@ -8,7 +8,7 @@
 //   Linux  ：WebKitWebDriver（webkit2gtk-driver）
 // 実行：FREIGHT_APP=<アプリの実行ファイル> node e2e/smoke.mjs
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,6 +34,29 @@ const driverArgs = process.env.MSEDGEDRIVER ? ["--native-driver", process.env.MS
 const driver = spawn("tauri-driver", driverArgs, { stdio: ["ignore", "inherit", "inherit"] });
 let browser;
 let failed = 0;
+/** 失敗したときの画面の状態と、アプリのログの終わりを記録に残す（画面写真を見られなくても原因を追えるように） */
+async function printState(b) {
+  const st = await b
+    .execute(() => ({
+      url: window.location.href,
+      root: document.getElementById("root")?.innerHTML.length ?? -1,
+      dialog: document.querySelector('[role="alertdialog"],[role="dialog"]')?.textContent ?? null,
+      text: document.body.innerText.replace(/\s+/g, " ").slice(0, 800),
+    }))
+    .catch((e) => ({ 取得できません: String(e) }));
+  console.error("失敗したときの画面:", JSON.stringify(st));
+  const base = process.env.LOCALAPPDATA ?? resolve(process.env.HOME ?? "", ".local/state");
+  const dir = resolve(base, "kasou_railway/freight/logs");
+  if (!existsSync(dir)) return;
+  const last = readdirSync(dir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .sort()
+    .at(-1);
+  if (last) {
+    const lines = readFileSync(resolve(dir, last), "utf8").trimEnd().split("\n");
+    console.error(`アプリのログ（${last} の終わり）:\n${lines.slice(-25).join("\n")}`);
+  }
+}
 const check = (ok, label) => {
   console.log(`${ok ? "合格" : "不合格"}: ${label}`);
   if (!ok) failed++;
@@ -980,6 +1003,7 @@ try {
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);
+  if (browser) await printState(browser);
   failed++;
 } finally {
   if (browser) await browser.deleteSession().catch(() => undefined);
