@@ -19,7 +19,7 @@ highs = "2"
 # サイドカーの代わりをする試験用の子プロセス（tests/cpsat.rs）
 [[bin]]
 name = "fake-ortools-sidecar"
-path = "tests/fake_sidecar/main.rs"
+path = "tests/support/fake_sidecar.rs"
 test = false
 doc = false
 

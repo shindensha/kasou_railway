@@ -24,6 +24,7 @@ pub fn single_track(case: SingleTrackCase) -> MilpModel {
     let horizon = 4.0 * 3600.0;
     let big_m = horizon * 2.0;
     let mut m = MilpModel::new(Sense::Minimize);
+    m.grid = 1.0; // 時間はすべて整数の秒
     // 列車 t の向き：偶数＝下り（区間 0→S-1）、奇数＝上り
     let mut dep = vec![vec![0usize; s]; n]; // dep[t][k] = 区間 k に入る時刻（向きに沿った順番の k）
     let mut planned_end = vec![0.0; n];

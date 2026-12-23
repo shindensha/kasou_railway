@@ -43,19 +43,23 @@ impl Enc {
     }
 }
 
-/// `SatParameters`
-pub fn encode_params(l: &SolveLimits) -> Vec<u8> {
+/// `SatParameters`。`fine`：時刻の刻みが 1 ミリ秒のモデル
+pub fn encode_params(l: &SolveLimits, fine: bool) -> Vec<u8> {
     let mut e = Enc::default();
     e.int(31, (l.seed % i32::MAX as u64) as i64); // random_seed
-    if let Some(t) = l.time_limit_s {
-        e.double(36, t.max(0.0)); // max_time_in_seconds
-    }
+    e.double(36, l.time_limit_s.unwrap_or(super::NO_LIMIT_S).max(0.0)); // max_time_in_seconds
     if let Some(n) = l.node_limit {
         e.int(37, n.min(i64::MAX as u64) as i64); // max_number_of_conflicts
     }
     // binary_search_num_conflicts：目的関数の値の範囲を二分して探す。既定（少しずつ良くする）だと、
     // 時刻がミリ秒の刻みなので 1 ミリ秒ずつの改善を何万回も続け、10 変数の問題でも終わらないことがある
     e.int(99, 10);
+    if fine {
+        // 刻みが細かいと、それでも（乱数の種しだいで）終わらない問題がある。短い間隔でやり直す探索
+        // （search_branching = PORTFOLIO_WITH_QUICK_RESTART_SEARCH）なら終わる。大きい問題では
+        // 既定の探索の方が良い解を出すので、細かいときだけ使う
+        e.int(82, 5);
+    }
     e.double(160, l.mip_rel_gap); // relative_gap_limit
     e.int(206, l.threads.clamp(1, 64) as i64); // num_workers
     e.0

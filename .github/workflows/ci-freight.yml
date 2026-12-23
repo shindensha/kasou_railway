@@ -83,6 +83,7 @@ jobs:
         run: pnpm --filter @kasou/freight tauri build --config src-tauri/tauri.cpsat.conf.json
       - name: CP-SAT での最適化のテスト（AC-02-5：HiGHS と同じテストを通す）と、ソルバの比較（T-012）
         shell: pwsh
+        timeout-minutes: 20
         run: |
           $env:KASOU_ORTOOLS_SIDECAR = "$PWD\sidecar-out\ortools-sidecar.exe"
           cargo test --release -p rail-opt

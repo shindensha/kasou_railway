@@ -33,6 +33,8 @@ const PROTOCOL: u32 = 1;
 const HELLO_WAIT: Duration = Duration::from_secs(20);
 /// 計算時間の上限を過ぎてから、答えを待つ時間
 const GRACE: Duration = Duration::from_secs(10);
+/// 時間の上限なしで頼まれたときの、念のための上限 [s]（反復の上限では止まらない探索があるため）
+const NO_LIMIT_S: f64 = 120.0;
 /// 中断を確かめる間隔
 const POLL: Duration = Duration::from_millis(20);
 const MAX_FRAME: u32 = 256 << 20;
@@ -185,7 +187,7 @@ impl CpSatSolver {
         &self,
         params: &[u8],
         model: &[u8],
-        limit: Option<f64>,
+        limit: f64,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>, SolverError> {
         let backend = |s: &str| SolverError::Backend(s.into());
@@ -203,8 +205,7 @@ impl CpSatSolver {
         };
         p.send([params, model])
             .map_err(|e| SolverError::Backend(format!("サイドカーに送れません（{e}）")))?;
-        let deadline =
-            limit.map(|t| Instant::now() + Duration::from_secs_f64(t.clamp(0.0, 86_400.0)) + self.grace);
+        let deadline = Instant::now() + Duration::from_secs_f64(limit.clamp(0.0, 86_400.0)) + self.grace;
         loop {
             match p.replies.recv_timeout(POLL) {
                 Ok(r) => {
@@ -218,7 +219,7 @@ impl CpSatSolver {
                     if cancel.is_cancelled() {
                         return Err(SolverError::Cancelled);
                     }
-                    if deadline.is_some_and(|d| Instant::now() > d) {
+                    if Instant::now() > deadline {
                         return Err(backend("サイドカーが時間の上限を過ぎても答えません"));
                     }
                 }
@@ -253,9 +254,9 @@ impl MilpSolver for CpSatSolver {
             return Ok(none(SolveStatus::Infeasible));
         }
         let reply = self.ask(
-            &wire::encode_params(&limits),
+            &wire::encode_params(&limits, m.grid <= 0.001),
             &wire::encode_model(&cp),
-            limits.time_limit_s,
+            limits.time_limit_s.unwrap_or(NO_LIMIT_S),
             cancel,
         )?;
         let r = wire::decode_response(&reply)
