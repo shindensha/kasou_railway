@@ -29,6 +29,7 @@
 - **Rustからの利用**：公式のRustバインディングはない。`cp_sat` crate など非公式バインディングは OR-Tools のインストールとC++コンパイラを前提としており、保守状況にばらつきがある。
 - **推奨構成**：OR-Tools を使う場合は、CP-SATを呼ぶ小さなC++実行ファイル `ortools-sidecar.exe` を作り、Tauriの `externalBin`（サイドカー）として同梱する。モデルは protobuf（`CpModelProto`）で標準入力に渡し、結果を標準出力で受け取る。プロセス分離により、ソルバのクラッシュがアプリ全体を落とさない。
 - **結論**：プロトタイプの既定ソルバは HiGHS（MIT、Rustに静的リンク）とし、`Solver` トレイトの裏で OR-Tools サイドカーを差し替え可能にする。T-012（技術スパイク）で両方式の速度・解の質・配布サイズを比較し、最終決定する（[17_open_issues.md](17_open_issues.md) OI-07）。
+- **決定（2026-12-08、2026-12-23 実装）**：既定は OR-Tools CP-SAT のサイドカー、HiGHS は予備。公式の Windows 版は EPL-2.0 の部品を含むので、CP-SAT に要る部品だけをソースから作って静的に結ぶ（`tools/ortools-sidecar`、VC++ のランタイムも不要）。
 
 | 観点 | HiGHS（静的リンク） | OR-Tools CP-SAT（サイドカー） |
 |---|---|---|

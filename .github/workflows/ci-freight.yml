@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   ortools-sidecar:
-    # CP-SAT のサイドカー（OI-07、T-506）。OR-Tools をソースから作るので初回は1時間ほどかかる。
+    # CP-SAT のサイドカー（OI-07、T-506）。OR-Tools をソースから作るので初回は 35 分ほどかかる。
     # tools/ortools-sidecar のソースが変わらなければ、キャッシュした exe を使う
     runs-on: windows-latest
     timeout-minutes: 180

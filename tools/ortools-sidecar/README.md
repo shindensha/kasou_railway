@@ -13,7 +13,7 @@
 公式の Windows 版の `ortools.dll` には CBC・CLP（EPL-2.0）が入っていて、13章 §2 の許可リストに合わないため。
 CI（`ci-freight` の `ortools-sidecar`）が作り、このフォルダが変わらない間はキャッシュを使う。
 
-Windows（「x64 Native Tools Command Prompt for VS」で。1時間ほど、空き 10 GB）:
+Windows（「x64 Native Tools Command Prompt for VS」で。35 分ほど、空き 10 GB）:
 
 ```bat
 cmake -S tools\ortools-sidecar -B C:\ob -G Ninja -DCMAKE_BUILD_TYPE=Release

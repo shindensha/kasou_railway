@@ -117,6 +117,17 @@ pub struct GlobalResult {
 
 // ---- 駅の容量 ----
 
+fn gcd(a: TimeMs, b: TimeMs) -> TimeMs {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+/// 通過列車が番線を使う時間。これがほかの列車の時刻を決めることがあるので、端数の出ない 1 秒にする
+const PASS_MS: TimeMs = 1_000;
+
 /// 駅の滞在。`[a, d]`（通過は a = d）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Stay {
@@ -127,9 +138,9 @@ struct Stay {
 }
 
 impl Stay {
-    /// 通過も一瞬は番線を使う
+    /// 通過も [`PASS_MS`] は番線を使う
     fn end(&self) -> TimeMs {
-        self.d.max(self.a + 1)
+        self.d.max(self.a + PASS_MS)
     }
     fn hits(&self, o: &Stay) -> bool {
         self.a < o.end() && o.a < self.end()
@@ -812,13 +823,6 @@ struct Cols {
 impl Sub<'_> {
     /// この問題に出てくる時刻（`t0` から）と時間の最大公約数 [ms]
     fn grid_ms(&self, t0: TimeMs) -> TimeMs {
-        fn gcd(a: TimeMs, b: TimeMs) -> TimeMs {
-            if b == 0 {
-                a
-            } else {
-                gcd(b, a % b)
-            }
-        }
         let p = &self.pb.params;
         let mut g = [
             p.h_ms,
@@ -1297,8 +1301,9 @@ impl Sub<'_> {
         set: &[usize],
         rel: &dyn Fn(TimeMs) -> f64,
     ) {
-        // 離すときは 1 ミリ秒あけるので、時刻の刻みも 1 ミリ秒に戻す
-        m.grid = 0.001;
+        // 通過列車の後は PASS_MS あけるので、時刻の刻みもその約数にする
+        let pass = PASS_MS as f64 / 1000.0;
+        m.grid = gcd((m.grid * 1000.0).round() as TimeMs, PASS_MS) as f64 / 1000.0;
         // （着の列か定数, 発の列か定数, 着の最小, 発の最大）
         let at = |i: usize| -> Option<(Option<usize>, Option<usize>, f64, f64)> {
             let k = self.pb.trains[i].stations.iter().position(|s| *s == j)?;
@@ -1310,7 +1315,7 @@ impl Sub<'_> {
             } else {
                 let p = self.rest.paths[i].as_ref()?;
                 let a = if k == 0 { p.enter[0] } else { p.exit[k - 1] };
-                let d = p.enter.get(k).copied().unwrap_or(a).max(a + 1);
+                let d = p.enter.get(k).copied().unwrap_or(a).max(a + PASS_MS);
                 Some((None, None, rel(a), rel(d)))
             }
         };
@@ -1322,20 +1327,24 @@ impl Sub<'_> {
                 if x == y || (a.1.is_none() && b.0.is_none()) {
                     continue;
                 }
-                // w = 1：a が出てから b が着く（a の発 ≤ b の着）
-                let big = (a.3 - b.2).max(0.0) + 0.001;
+                // w = 1：a が出てから b が着く。a の発 ≤ b の着、通過でも a の着 ＋ PASS_MS ≤ b の着
+                let big = (a.3 - b.2).max(0.0) + pass;
                 let w = m.add_var("sep", VarKind::Binary, 0.0, 1.0, 0.0);
-                let mut terms = vec![(w, big)];
-                let mut ub = big - 0.001;
-                match a.1 {
-                    Some(c) => terms.push((c, 1.0)),
-                    None => ub -= a.3,
+                // 動かさない列車の発（a.3）には PASS_MS が入っている
+                for (col, gap) in [(a.1, 0.0), (a.0.filter(|_| a.1.is_some()), pass)] {
+                    let mut terms = vec![(w, big)];
+                    let mut ub = big - gap;
+                    match col {
+                        Some(c) => terms.push((c, 1.0)),
+                        None if gap > 0.0 => continue,
+                        None => ub -= a.3,
+                    }
+                    match b.0 {
+                        Some(c) => terms.push((c, -1.0)),
+                        None => ub += b.2,
+                    }
+                    m.add_row("sep", f64::NEG_INFINITY, ub, terms);
                 }
-                match b.0 {
-                    Some(c) => terms.push((c, -1.0)),
-                    None => ub += b.2,
-                }
-                m.add_row("sep", f64::NEG_INFINITY, ub, terms);
                 any.push((w, 1.0));
             }
         }
