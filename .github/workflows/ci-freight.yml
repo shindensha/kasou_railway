@@ -14,7 +14,7 @@ concurrency:
 jobs:
   ortools-sidecar:
     # CP-SAT のサイドカー（OI-07、T-506）。OR-Tools をソースから作るので初回は1時間ほどかかる。
-    # tools/ortools-sidecar が変わらなければ、キャッシュした exe を使う
+    # tools/ortools-sidecar のソースが変わらなければ、キャッシュした exe を使う
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: sidecar-out
-          key: ortools-sidecar-win-${{ hashFiles('tools/ortools-sidecar/**') }}
+          key: ortools-sidecar-win-${{ hashFiles('tools/ortools-sidecar/CMakeLists.txt', 'tools/ortools-sidecar/main.cc') }}
       - name: ビルド（MSVC、Ninja）
         if: steps.cache.outputs.cache-hit != 'true'
         shell: cmd
