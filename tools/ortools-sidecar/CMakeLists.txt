@@ -66,6 +66,7 @@ else()
     ortools
     URL "https://github.com/google/or-tools/archive/refs/tags/v${ORTOOLS_VERSION}.tar.gz"
     URL_HASH SHA256=6395a00a97ff30af878ee8d7fd5ad0ab1c7844f7219182c6d71acbee1b5f3026
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/static_deps.cmake"
     EXCLUDE_FROM_ALL SYSTEM)
   FetchContent_MakeAvailable(ortools)
 endif()

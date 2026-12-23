@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: sidecar-out
-          key: ortools-sidecar-win-${{ hashFiles('tools/ortools-sidecar/CMakeLists.txt', 'tools/ortools-sidecar/main.cc') }}
+          key: ortools-sidecar-win-${{ hashFiles('tools/ortools-sidecar/CMakeLists.txt', 'tools/ortools-sidecar/*.cmake', 'tools/ortools-sidecar/main.cc') }}
       - name: ビルド（MSVC、Ninja）
         if: steps.cache.outputs.cache-hit != 'true'
         shell: cmd
