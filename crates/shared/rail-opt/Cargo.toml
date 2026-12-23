@@ -1,6 +1,7 @@
 [package]
 name = "rail-opt"
-description = "共有コア：最適化（MILP ソルバの抽象と HiGHS 実装）。M1 は技術スパイク（T-012）"
+description = "共有コア：最適化（MILP ソルバの抽象、CP-SAT のサイドカーと HiGHS、ダイヤの全体最適化）"
+autobins = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +15,13 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 highs = "2"
+
+# サイドカーの代わりをする試験用の子プロセス（tests/cpsat.rs）
+[[bin]]
+name = "fake-ortools-sidecar"
+path = "tests/support/fake_sidecar.rs"
+test = false
+doc = false
 
 [lints]
 workspace = true

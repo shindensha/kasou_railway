@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS: AdjustSettings = {
   time_limit_s: 30,
 };
 
+/** ソルバの名前（既定は CP-SAT。HiGHS は CP-SAT が使えないときの予備、OI-07） */
+const SOLVERS: Record<string, string> = { "cp-sat": "CP-SAT ", highs: "予備の HiGHS " };
+
 /** 秒を「3分20秒」に */
 export function fmtSec(s: number): string {
   const n = Math.max(0, Math.round(Number.isFinite(s) ? s : 0));
@@ -195,7 +198,9 @@ export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) 
       {r.solved && r.delay_s != null ? (
         <p className="kr-small">
           遅れの合計 {fmtSec(r.delay_s)}・最大 {fmtSec(r.max_delay_s ?? 0)}、計算{" "}
-          {((r.elapsed_ms ?? 0) / 1000).toFixed(1)} 秒{r.stopped ? "（途中で止めた時点の案）" : ""}
+          {((r.elapsed_ms ?? 0) / 1000).toFixed(1)} 秒
+          {r.solver ? `（${SOLVERS[r.solver] ?? r.solver}を ${r.milps ?? 0} 回使用）` : ""}
+          {r.stopped ? "（途中で止めた時点の案）" : ""}
         </p>
       ) : null}
       {r.reason ? <p className="kr-warn">{r.reason}</p> : null}

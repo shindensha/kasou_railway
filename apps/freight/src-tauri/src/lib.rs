@@ -24,7 +24,7 @@ pub struct AppState {
     pub route_ctl: Arc<app_service_freight::route::RouteControl>,
     /// 自動調整の進み具合と停止（T-506）
     pub adjust_ctl: Arc<app_service_freight::adjust::AdjustControl>,
-    /// ダイヤの最適化に使うソルバ（いまは HiGHS。CP-SAT のサイドカーに差し替えられる）
+    /// ダイヤの最適化に使うソルバ（CP-SAT のサイドカー。なければ・使えなければ HiGHS、OI-07）
     pub solver: Arc<dyn rail_opt::MilpSolver>,
     /// 同梱の下絵DB（港データ、FT-212）。なければ None
     pub underlay: Option<std::path::PathBuf>,
@@ -41,6 +41,25 @@ fn underlay_path() -> Option<std::path::PathBuf> {
         .join("data")
         .join("underlay.sqlite");
     p.exists().then_some(p)
+}
+
+/// ダイヤの最適化のソルバ（OI-07）：アプリと同じ場所にサイドカーがあれば CP-SAT を使い、使えなければ HiGHS。
+fn dia_solver() -> Arc<dyn rail_opt::MilpSolver> {
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    match dir.and_then(|d| rail_opt::CpSatSolver::beside(&d)) {
+        Some(s) => {
+            tracing::info!("ダイヤの最適化：CP-SAT（サイドカー）を使います");
+            Arc::new(rail_opt::FallbackSolver::new(s, rail_opt::HighsSolver, |why| {
+                tracing::warn!(reason = why, "CP-SAT が使えないので HiGHS で解きます");
+            }))
+        }
+        None => {
+            tracing::info!("ダイヤの最適化：サイドカーがないので HiGHS を使います");
+            Arc::new(rail_opt::HighsSolver)
+        }
+    }
 }
 
 /// panic を画面に知らせるための通知内容。
@@ -133,7 +152,7 @@ pub fn run() {
         .manage(AppState {
             route_ctl: Arc::new(app_service_freight::route::RouteControl::default()),
             adjust_ctl: Arc::default(),
-            solver: Arc::new(rail_opt::HighsSolver),
+            solver: dia_solver(),
             writer: Arc::new(writer),
             terrain,
             calc: CalcPool::new(),

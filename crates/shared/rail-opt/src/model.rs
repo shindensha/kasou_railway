@@ -37,6 +37,9 @@ pub struct MilpModel {
     pub sense: Sense,
     pub vars: Vec<Var>,
     pub rows: Vec<Row>,
+    /// 連続変数の刻み：この倍数だけに限っても最適値が変わらないことを、モデルを作る側が保証する。
+    /// 整数だけを扱うソルバ（CP-SAT）が使い、粗いほど速い。既定は 0.001（秒の変数ならミリ秒）
+    pub grid: f64,
 }
 
 impl MilpModel {
@@ -45,6 +48,7 @@ impl MilpModel {
             sense,
             vars: Vec::new(),
             rows: Vec::new(),
+            grid: 0.001,
         }
     }
     pub fn add_var(&mut self, name: impl Into<String>, kind: VarKind, lb: f64, ub: f64, obj: f64) -> usize {

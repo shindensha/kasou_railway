@@ -16,3 +16,4 @@ reports/
 junit.xml
 run1.json
 run2.json
+/apps/*/src-tauri/binaries/

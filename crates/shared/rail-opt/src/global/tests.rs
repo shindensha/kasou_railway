@@ -1,5 +1,5 @@
 use super::*;
-use crate::HighsSolver;
+use crate::{CpSatSolver, HighsSolver};
 use rail_timetable::parse_hms;
 
 fn t(s: &str) -> TimeMs {
@@ -48,8 +48,19 @@ fn fixed_rounds() -> GlobalLimits {
     }
 }
 
+/// 使うソルバ。環境変数 KASOU_ORTOOLS_SIDECAR にサイドカーの場所があれば CP-SAT、なければ HiGHS。
+/// 同じテストを両方で通す（AC-02-5）
+fn solver() -> &'static dyn MilpSolver {
+    static S: std::sync::OnceLock<Box<dyn MilpSolver>> = std::sync::OnceLock::new();
+    S.get_or_init(|| match std::env::var_os("KASOU_ORTOOLS_SIDECAR") {
+        Some(p) => Box::new(CpSatSolver::new(p)),
+        None => Box::new(HighsSolver),
+    })
+    .as_ref()
+}
+
 fn solve(pb: &Problem) -> GlobalResult {
-    optimize(pb, &HighsSolver, fixed_rounds(), &CancelToken::new(), &mut |_| {})
+    optimize(pb, solver(), fixed_rounds(), &CancelToken::new(), &mut |_| {})
 }
 
 fn example2() -> Problem {
@@ -416,7 +427,7 @@ fn time_limit_progress_and_cancel() {
         ..GlobalLimits::default()
     };
     let t0 = Instant::now();
-    let r = optimize(&pb, &HighsSolver, lim, &CancelToken::new(), &mut |x| seen.push(x));
+    let r = optimize(&pb, solver(), lim, &CancelToken::new(), &mut |x| seen.push(x));
     assert!(t0.elapsed().as_secs_f64() < 1.5 + 2.0, "{:?}", t0.elapsed());
     assert_eq!(r.status, GlobalStatus::Feasible);
     assert!(verify(&pb, r.best.as_ref().unwrap()).is_empty());
@@ -432,7 +443,7 @@ fn time_limit_progress_and_cancel() {
         ..lim
     };
     let t0 = Instant::now();
-    let r = optimize(&pb, &HighsSolver, lim, &c, &mut |x| {
+    let r = optimize(&pb, solver(), lim, &c, &mut |x| {
         if x.unplaced == 0 {
             c2.cancel();
         }
@@ -449,7 +460,7 @@ fn deterministic_with_round_limit() {
         max_rounds: 800,
         ..fixed_rounds()
     };
-    let run = |l: GlobalLimits| optimize(&pb, &HighsSolver, l, &CancelToken::new(), &mut |_| {}).best;
+    let run = |l: GlobalLimits| optimize(&pb, solver(), l, &CancelToken::new(), &mut |_| {}).best;
     assert_eq!(run(lim), run(lim));
 }
 
@@ -463,7 +474,7 @@ fn m_scale_bench() {
     let t0 = Instant::now();
     let r = optimize(
         &pb,
-        &HighsSolver,
+        solver(),
         GlobalLimits::default(),
         &CancelToken::new(),
         &mut |x| {

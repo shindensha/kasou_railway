@@ -115,6 +115,9 @@ pub struct AdjustReport {
     pub elapsed_ms: u64,
     /// 途中で止めた
     pub stopped: bool,
+    /// MILP を解いたソルバ（`cp-sat`・`highs`）と回数。全体最適化で MILP を使わなければ None・0
+    pub solver: Option<&'static str>,
+    pub milps: u64,
 }
 
 // ---- 進み具合と停止 ----
@@ -429,6 +432,8 @@ fn global(
         optimal: g.status == GlobalStatus::Optimal,
         elapsed_ms: g.elapsed_ms,
         stopped: g.cancelled,
+        solver: (g.milps > 0).then(|| solver.name()),
+        milps: g.milps,
         ..AdjustReport::default()
     };
     match &g.best {

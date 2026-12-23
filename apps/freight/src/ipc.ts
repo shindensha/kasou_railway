@@ -962,6 +962,9 @@ export interface AdjustReport {
   elapsed_ms?: number;
   /** 途中で止めた */
   stopped?: boolean;
+  /** MILP を解いたソルバと回数（使わなければ null・0） */
+  solver?: string | null;
+  milps?: number;
 }
 
 export interface AdjustView {

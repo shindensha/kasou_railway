@@ -12,7 +12,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ortools-sidecar:
+    # CP-SAT のサイドカー（OI-07、T-506）。OR-Tools をソースから作るので初回は 35 分ほどかかる。
+    # tools/ortools-sidecar のソースが変わらなければ、キャッシュした exe を使う
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: sidecar-out
+          key: ortools-sidecar-win-${{ hashFiles('tools/ortools-sidecar/CMakeLists.txt', 'tools/ortools-sidecar/*.cmake', 'tools/ortools-sidecar/main.cc') }}
+      - name: ビルド（MSVC、Ninja）
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: cmd
+        # パスが長くなりすぎないよう、C ドライブの直下で作る
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          cmake -S tools\ortools-sidecar -B C:\ob -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl || exit /b 1
+          cmake --build C:\ob --target ortools-sidecar || exit /b 1
+          mkdir sidecar-out
+          copy C:\ob\out\ortools-sidecar.exe sidecar-out\ || exit /b 1
+          copy C:\ob\out\ORTOOLS_LICENSES.txt sidecar-out\ || exit /b 1
+          dumpbin /nologo /dependents sidecar-out\ortools-sidecar.exe > sidecar-out\dependents.txt
+      - name: 単体で動くか（システムの DLL だけに頼っているか）
+        shell: pwsh
+        run: |
+          $dlls = Select-String -Path sidecar-out\dependents.txt -Pattern '^\s+(\S+\.dll)' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() }
+          Write-Host "使う DLL：$($dlls -join ', ')"
+          $bad = $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|ortools|abseil|libprotobuf|re2|zlib|bz2|highs|libscip)' }
+          if ($bad) { throw "同梱していない DLL が要ります：$($bad -join ', ')" }
+          & sidecar-out\ortools-sidecar.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "起動できません" }
+          Get-Item sidecar-out\ortools-sidecar.exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ortools-sidecar-windows
+          path: sidecar-out/
+
   build:
+    needs: ortools-sidecar
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -25,21 +68,43 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: アプリのビルド（NSIS インストーラ）
-        run: pnpm --filter @kasou/freight tauri build
+      - uses: actions/download-artifact@v4
+        with:
+          name: ortools-sidecar-windows
+          path: sidecar-out
+      - name: サイドカーを同梱の場所に置く
+        shell: pwsh
+        run: |
+          $d = "apps\freight\src-tauri\binaries"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item sidecar-out\ortools-sidecar.exe "$d\ortools-sidecar-x86_64-pc-windows-msvc.exe"
+          Copy-Item sidecar-out\ORTOOLS_LICENSES.txt $d
+      - name: アプリのビルド（NSIS インストーラ、CP-SAT のサイドカーつき）
+        run: pnpm --filter @kasou/freight tauri build --config src-tauri/tauri.cpsat.conf.json
+      - name: CP-SAT での最適化のテスト（AC-02-5：HiGHS と同じテストを通す）と、ソルバの比較（T-012）
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $env:KASOU_ORTOOLS_SIDECAR = "$PWD\sidecar-out\ortools-sidecar.exe"
+          cargo test --release -p rail-opt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo test --release -p rail-opt --lib -- --ignored --nocapture --test-threads 1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:SPIKE_TIME_LIMIT = "15"
+          cargo run -q --release -p rail-opt --example solver_spike
       - uses: actions/upload-artifact@v4
         with:
           name: freight-windows
           path: |
             target/release/sozo-freight.exe
+            target/release/ortools-sidecar.exe
             target/release/bundle/nsis/*.exe
 
   e2e-smoke:
     # 起動スモーク：WebDriver（tauri-driver + Microsoft Edge Driver）でトップ画面を開き、画面写真を保存する。
-    # 初回は環境合わせが必要になりやすいので、安定するまで失敗してもCI全体は止めない。
+    # 失敗したら CI 全体も失敗にする（2026-12-23 までは continue-on-error で、失敗が隠れていた）。
     needs: build
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +138,8 @@ jobs:
         run: pnpm --filter @kasou/freight e2e
         env:
           FREIGHT_APP: ${{ github.workspace }}\target\release\sozo-freight.exe
+          # CP-SAT のサイドカーを同梱したアプリなので、HiGHS に切り替わっていたら失敗にする
+          E2E_REQUIRE_CPSAT: "1"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
