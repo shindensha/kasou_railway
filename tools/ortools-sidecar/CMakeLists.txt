@@ -41,12 +41,9 @@ else()
     set(BUILD_${off} OFF CACHE BOOL "" FORCE)
   endforeach()
   # ほかのソルバは要らない（GPL の GLPK、EPL の COIN-OR を含む）
-  foreach(off COINOR SCIP HIGHS GLPK PDLP CPLEX XPRESS BOP)
+  foreach(off COINOR SCIP HIGHS GLPK PDLP CPLEX XPRESS GUROBI BOP)
     set(USE_${off} OFF CACHE BOOL "" FORCE)
   endforeach()
-  # Gurobi だけは、入っていれば読み込むための OR-Tools のコード（Apache-2.0。Gurobi 本体は含まない）を
-  # model_builder_helper.cc が必ず参照するので、外すと Windows で結べない。CP-SAT からは呼ばれない
-  set(USE_GUROBI ON CACHE BOOL "" FORCE)
 
   include(FetchContent)
   set(FETCHCONTENT_QUIET OFF)
@@ -69,7 +66,7 @@ else()
     ortools
     URL "https://github.com/google/or-tools/archive/refs/tags/v${ORTOOLS_VERSION}.tar.gz"
     URL_HASH SHA256=6395a00a97ff30af878ee8d7fd5ad0ab1c7844f7219182c6d71acbee1b5f3026
-    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/static_deps.cmake"
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/patch_ortools.cmake"
     EXCLUDE_FROM_ALL SYSTEM)
   FetchContent_MakeAvailable(ortools)
 endif()
