@@ -1,6 +1,7 @@
 use super::*;
 use crate::global::tests::{busy_line, exhaustive, problem, random_small, solver, t, train};
 use crate::global::{verify, Rng};
+use rail_timetable::repair::RSection;
 
 fn run(pb: &Problem) -> Diagnosis {
     run_with(pb, &[], &[])
