@@ -1057,17 +1057,30 @@ impl Sub<'_> {
                 // 動かさない列車
                 for o in &self.rest.sec[s] {
                     let same = o.down == ti.down;
+                    if !single && !same {
+                        continue;
+                    }
                     let (oe, ox) = (rel(o.e), rel(o.x));
-                    if ox + h <= ei0 || xi0 + slack[f] + h <= oe {
+                    let gap = if single { h } else { fol };
+                    if ox + gap <= ei0 || xi0 + slack[f] + gap <= oe {
                         continue;
                     }
                     let y = m.add_var("y", VarKind::Binary, 0.0, 1.0, 0.0);
                     bins += 1;
                     // y = 1：i が先
-                    let m1 = xi0 + slack[f] + h - oe;
-                    m.add_row("io", -inf, oe - h + m1, vec![(xi, 1.0), (y, m1)]);
-                    let m2 = ox + h - ei0;
-                    m.add_row("oi", ox + h, inf, vec![(ei, 1.0), (y, m2)]);
+                    if single {
+                        let m1 = xi0 + slack[f] + h - oe;
+                        m.add_row("io", -inf, oe - h + m1, vec![(xi, 1.0), (y, m1)]);
+                        let m2 = ox + h - ei0;
+                        m.add_row("oi", ox + h, inf, vec![(ei, 1.0), (y, m2)]);
+                    } else {
+                        for (vi, ov, i0) in [(ei, oe, ei0), (xi, ox, xi0)] {
+                            let m1 = (i0 + slack[f] + fol - ov).max(0.0);
+                            m.add_row("io", -inf, ov - fol + m1, vec![(vi, 1.0), (y, m1)]);
+                            let m2 = (ov + fol - i0).max(0.0);
+                            m.add_row("oi", ov + fol, inf, vec![(vi, 1.0), (y, m2)]);
+                        }
+                    }
                     if same {
                         if p.policy == Policy::FirstCome && o.plan_e != self.ix.enter[i][k] {
                             let v = if self.ix.enter[i][k] < o.plan_e { 1.0 } else { 0.0 };
@@ -1200,7 +1213,7 @@ impl Sub<'_> {
                 let n = v.partition_point(|o| o.e < e);
                 let near = 4 * p.max_wait_ms;
                 for (q, o) in v.iter().enumerate() {
-                    if o.x + near < e || o.e > e + near {
+                    if (!single && o.down != self.pb.trains[i].down) || o.x + near < e || o.e > e + near {
                         continue;
                     }
                     push(self.pb.trains[o.idx].id, q < n);

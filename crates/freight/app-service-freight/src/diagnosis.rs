@@ -200,6 +200,14 @@ impl Words<'_> {
         let st = l
             .station
             .map_or_else(|| "信号場".to_string(), |j| self.lp.station(j));
+        if l.dep_delay_ms == 0 {
+            return format!(
+                "列車 {} が{st}に {} 着（{} 遅れ）",
+                self.lp.number(l.train),
+                format_hms(l.dep_ms),
+                hm(l.end_delay_ms)
+            );
+        }
         let end = if l.end_delay_ms == l.dep_delay_ms {
             String::new()
         } else {
@@ -238,10 +246,22 @@ impl Words<'_> {
     fn conflict(&self, c: &Contradiction, set: &AdjustSettings) -> ConflictView {
         let single = |s: usize| self.lp.pb.sections.get(s).is_some_and(|x| x.single);
         let in_section = c.causes.iter().any(|x| matches!(x, Cause::Single { .. }));
-        let station = c.causes.iter().find_map(|x| match x {
-            Cause::Tracks { station } => Some(self.lp.station(*station)),
-            _ => None,
-        });
+        let station = c
+            .causes
+            .iter()
+            .find_map(|x| match x {
+                Cause::Tracks { station } => Some(self.lp.station(*station)),
+                _ => None,
+            })
+            .or_else(|| {
+                c.causes.iter().find_map(|x| match x {
+                    Cause::TrackPinned { train, at } => {
+                        let st = self.track(*train, *at).0;
+                        (!st.is_empty()).then_some(st)
+                    }
+                    _ => None,
+                })
+            });
         // 場所：単線が原因ならその駅間、駅の線路の数が原因ならその駅
         let place = match (c.section, station) {
             (Some(s), None) => format!("{}{}", self.between(s), if single(s) { "（単線）" } else { "" }),

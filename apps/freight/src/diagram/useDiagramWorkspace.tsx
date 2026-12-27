@@ -590,6 +590,10 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     const target = view.trains.find((x) => x.id === id);
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
+      setReport(null);
+      setReveal(null);
+    } else if (dockTab === "grid") {
+      setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
     }
     const span = win ? win[1] - win[0] : 60 * MINUTE;
     setWin([t - span / 2, t + span / 2]);

@@ -3139,6 +3139,36 @@ pub(crate) mod tests {
             .fixes
             .iter()
             .any(|f| f.text == "始発の発車を遅らせてよいことにする"));
+
+        // 2線駅で同じ番線に固定された2列車は、場所が駅名になり時刻も付く
+        let mut d = TimetableData {
+            kinds: d.kinds.clone(),
+            ..TimetableData::default()
+        };
+        let b_track = line_stations(&n, line).unwrap()[1].tracks[0].0;
+        let (_, t1) = save_train(&mut d, &n, &s, &input("501", line, false, a, c, "10:00:00", cid)).unwrap();
+        let (_, t2) = save_train(&mut d, &n, &s, &input("502", line, true, c, a, "10:00:00", cid)).unwrap();
+        let b_arr = d.trains[&t1].stops[1].dep.unwrap();
+        for id in [t1, t2] {
+            let tr = d.trains.get_mut(&id).unwrap();
+            tr.no_auto = true;
+            tr.stops[1].kind = StopKind::Stop;
+            tr.stops[1].arr = Some(b_arr);
+            tr.stops[1].dep = Some(b_arr + 120_000);
+            tr.stops[1].track = Some(b_track);
+            tr.stops[1].track_pinned = true;
+            if let Some(last) = tr.stops.get_mut(2) {
+                if let Some(a) = last.arr {
+                    last.arr = Some(a + 120_000);
+                }
+            }
+        }
+        let r = adjust(&mut d.clone(), &n, Some(&s), line, &AdjustSettings::default())
+            .unwrap()
+            .1;
+        let q = &r.diagnosis.unwrap().conflicts[0];
+        assert_eq!(q.place, "B駅");
+        assert_eq!(q.at_ms, Some(b_arr));
     }
 
     /// 書き込みスレッドを通した自動調整：1つの操作で戻せる。計算の間に変わったら使わない。中止なら変えない

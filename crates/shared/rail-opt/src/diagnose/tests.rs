@@ -176,6 +176,7 @@ fn station_tracks_and_track_pins() {
     pb.stations[1].tracks = 1;
     let d = run(&pb);
     let c = &d.conflicts[0];
+    assert_eq!(c.at_ms, Some(t("10:05:00")));
     assert!(c.causes.contains(&Cause::Tracks { station: 1 }));
     find(c, &Action::AddTracks { station: 1, count: 1 });
     // 2線あっても、同じ番線に固定していればだめ
@@ -183,6 +184,7 @@ fn station_tracks_and_track_pins() {
     pb.tracks = vec![(1, 1, 7), (2, 1, 7)];
     let d = run_with(&pb, &[(1, 1), (2, 1)], &[]);
     let c = &d.conflicts[0];
+    assert_eq!(c.at_ms, Some(t("10:05:00")));
     assert!(
         c.causes.contains(&Cause::TrackPinned { train: 1, at: 1 }),
         "{c:?}"
@@ -322,4 +324,125 @@ fn cancel_and_time_limit_stop_early() {
     };
     let d = diagnose(&example5(), &hard, &[], solver(), lim, &CancelToken::new());
     assert!(d.conflicts.is_empty() && !d.solvable);
+    for bad_lim in [
+        DiagnoseLimits {
+            time_limit_s: f64::NAN,
+            ..DiagnoseLimits::default()
+        },
+        DiagnoseLimits {
+            time_limit_s: -1.0,
+            ..DiagnoseLimits::default()
+        },
+        DiagnoseLimits {
+            time_limit_s: 0.0,
+            check_s: f64::NAN,
+            ..DiagnoseLimits::default()
+        },
+    ] {
+        let d = diagnose(&example5(), &hard, &[], solver(), bad_lim, &CancelToken::new());
+        assert!(d.conflicts.is_empty() && !d.solvable && d.checks == 0);
+    }
+}
+
+/// 信号場と待機上限の組み合わせでも、待機上限は 120 分ではなく最小の値に絞られる
+#[test]
+fn passing_loop_with_max_wait_minimizes_wait() {
+    let mut a = train(1, 0, 1, t("10:00:00"), 600);
+    let mut b = train(2, 0, 1, t("10:06:00"), 600);
+    let c = train(3, 1, 0, t("09:59:00"), 600);
+    a.pinned = true;
+    b.pinned = true;
+    let mut pb = problem(2, 2, vec![a, b, c]);
+    pb.params.allow_origin_delay = false;
+    pb.params.max_wait_ms = 30_000;
+    let hard = BTreeSet::new();
+    let cancel = CancelToken::new();
+    let mut doc = Doctor {
+        pb: &pb,
+        hard: &hard,
+        solver: solver(),
+        limits: DiagnoseLimits::default(),
+        cancel: &cancel,
+        t0: Instant::now(),
+        checks: 0,
+        unsure: false,
+    };
+    let fixes = doc.carry_out(&pb, &[Cause::MaxWait, Cause::Single { section: 0 }]);
+    let lp = fixes
+        .iter()
+        .find(|f| f.actions.iter().any(|x| matches!(x, Action::PassingLoop { .. })))
+        .unwrap_or_else(|| panic!("信号場の対策がない：{fixes:#?}"));
+    let ms = lp
+        .actions
+        .iter()
+        .find_map(|x| match x {
+            Action::MaxWait { ms } => Some(*ms),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("MaxWait がない：{lp:#?}"));
+    assert!(ms > 30_000 && ms < 900_000, "最小化されていない待機上限：{ms}");
+    let mut less = lp.actions.clone();
+    for x in &mut less {
+        if let Action::MaxWait { ms: m } = x {
+            *m = ms - WAIT_STEP_MS;
+        }
+    }
+    assert_eq!(doc.feasible(&doc.apply_all(&pb, &less)), Some(false));
+    assert_eq!(doc.feasible(&doc.apply_all(&pb, &lp.actions)), Some(true));
+}
+
+/// 通過本線（pb.main）が原因で駅の着発線不足になったとき、AddTracks の対策が正しく出る
+#[test]
+fn add_tracks_clears_main_for_passing_trains() {
+    let mut a = train(1, 0, 2, t("10:00:00"), 300);
+    let mut b = train(2, 2, 0, t("10:00:00"), 300);
+    a.pinned = true;
+    b.pinned = true;
+    let mut pb = problem(3, 2, vec![a, b]);
+    pb.sections = vec![RSection { single: false }; 2];
+    pb.main = vec![None, Some(10), None];
+    let d = run(&pb);
+    assert_eq!(d.conflicts.len(), 1);
+    let c = &d.conflicts[0];
+    assert!(c.causes.contains(&Cause::Tracks { station: 1 }), "{c:?}");
+    let f = find(c, &Action::AddTracks { station: 1, count: 1 });
+    assert_eq!(f.j, 0.0);
+}
+
+/// 複線化で発車は定刻のまま終着到着だけ遅れる場合でも、late に記録される
+#[test]
+fn arrival_only_delay_is_reported_in_late() {
+    let mut slow = train(1, 0, 1, t("10:00:00"), 600);
+    let fast = train(2, 0, 1, t("10:02:00"), 240);
+    slow.pinned = true;
+    let mut pb = problem(2, 2, vec![slow, fast]);
+    pb.params.allow_origin_delay = false;
+    let d = run(&pb);
+    assert_eq!(d.conflicts.len(), 1);
+    let f = find(&d.conflicts[0], &Action::Double { section: 0 });
+    assert!(f.j > 0.0);
+    assert_eq!(f.late.len(), 1, "{f:?}");
+    assert_eq!(f.late[0].train, 2);
+    assert_eq!(f.late[0].dep_delay_ms, 0);
+    assert!(f.late[0].end_delay_ms > 0);
+}
+
+/// 列車の多い路線でも、駅容量の固定矛盾を駅間重複なしで検出できる
+#[test]
+fn station_overlap_is_found_on_big_line() {
+    let mut pb = busy_line(100, 11, None);
+    pb.stations[40].tracks = 1;
+    let mut a = train(9_100, 39, 41, t("23:30:00"), 300);
+    let mut b = train(9_101, 41, 39, t("23:30:00"), 300);
+    a.dwell_ms[1] = Some(120_000);
+    b.dwell_ms[1] = Some(120_000);
+    a.pinned = true;
+    b.pinned = true;
+    pb.trains.extend([a, b]);
+    let d = run(&pb);
+    assert!(
+        d.conflicts.iter().any(|c| c.trains == vec![9_100, 9_101]),
+        "{:?}",
+        d.conflicts
+    );
 }

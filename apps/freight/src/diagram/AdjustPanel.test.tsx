@@ -78,9 +78,13 @@ describe("計算中の表示（T-506）", () => {
     expect(text).toContain("遅れの合計 3分20秒");
     expect(text).toContain("J = 213.0");
     expect(text).toContain("上限 30 秒");
+    expect(keep().disabled).toBe(false);
     now = { ...now, diagnosing: true };
     await tick(300);
     expect(screen.getByRole("status").textContent).toContain("原因と対策を調べています");
+    expect(keep().disabled).toBe(true);
+    now = { ...now, diagnosing: false };
+    await tick(300);
     fireEvent.click(keep());
     expect(stop).toHaveBeenCalledWith(true);
     expect(keep().disabled).toBe(true);

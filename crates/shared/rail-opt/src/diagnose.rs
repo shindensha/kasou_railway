@@ -250,7 +250,12 @@ impl Doctor<'_> {
         if self.cancel.is_cancelled() {
             return 0.0;
         }
-        self.limits.time_limit_s - self.t0.elapsed().as_secs_f64()
+        let rem = self.limits.time_limit_s - self.t0.elapsed().as_secs_f64();
+        if !rem.is_finite() || rem <= 0.0 {
+            0.0
+        } else {
+            rem
+        }
     }
 
     /// 解けるか。時間内に分からなければ None。
@@ -383,7 +388,18 @@ impl Doctor<'_> {
     fn find(&mut self, pb: &Problem, hint: &[i64]) -> Option<Vec<i64>> {
         // 固定どうしの重なりは、それだけで解がない
         for (a, b, ..) in overlaps(pb, true) {
+            if self.left() <= 0.0 {
+                return None;
+            }
             let v = vec![a, b];
+            if self.bad(&only(pb, &v)) {
+                return Some(v);
+            }
+        }
+        for (v, ..) in station_overlaps(pb, true) {
+            if self.left() <= 0.0 {
+                return None;
+            }
             if self.bad(&only(pb, &v)) {
                 return Some(v);
             }
@@ -401,6 +417,18 @@ impl Doctor<'_> {
             }
             if seeds.len() >= 8 {
                 break;
+            }
+        }
+        if seeds.len() < 8 {
+            for (ids, ..) in station_overlaps(pb, false) {
+                for x in ids {
+                    if !seeds.contains(&x) {
+                        seeds.push(x);
+                    }
+                }
+                if seeds.len() >= 8 {
+                    break;
+                }
             }
         }
         seeds.truncate(8);
@@ -489,6 +517,7 @@ impl Doctor<'_> {
         let causes = self.core(&sub);
         let minimal = !self.unsure;
         let first = overlaps(&sub, false).into_iter().next();
+        let st_first = station_overlaps(&sub, false).into_iter().next();
         let section = causes
             .iter()
             .find_map(|c| match c {
@@ -502,7 +531,7 @@ impl Doctor<'_> {
             causes,
             minimal,
             section,
-            at_ms: first.map(|x| x.3),
+            at_ms: first.map(|x| x.3).or(st_first.map(|x| x.2)),
             fixes,
         }
     }
@@ -532,8 +561,12 @@ impl Doctor<'_> {
             Action::AllowTrackChange => self.relaxed(pb, &[Cause::NoTrackChange]),
             Action::AddTracks { station, count } => {
                 let mut q = pb.clone();
-                let s = &mut q.stations[*station];
-                s.tracks = s.tracks.saturating_add(*count);
+                if let Some(s) = q.stations.get_mut(*station) {
+                    s.tracks = s.tracks.saturating_add(*count);
+                }
+                if let Some(m) = q.main.get_mut(*station) {
+                    *m = None;
+                }
                 q
             }
             Action::Double { section } => self.relaxed(pb, &[Cause::Single { section: *section }]),
@@ -564,20 +597,35 @@ impl Doctor<'_> {
                 let tm = s.times.get(&t.id)?;
                 let end = *s.delay_ms.get(&t.id)?;
                 let plan = planned(t).0;
-                let k = (0..plan.len()).find(|&k| tm.dep[k].is_some_and(|d| d > plan[k]))?;
-                let dep = tm.dep[k]?;
-                let j = t.stations[k];
-                Some(Late {
-                    train: t.id,
-                    station: match new {
-                        Some(x) if j == x => None,
-                        Some(x) if j > x => Some(j - 1),
-                        _ => Some(j),
-                    },
-                    dep_ms: dep,
-                    dep_delay_ms: dep - plan[k],
-                    end_delay_ms: end,
-                })
+                let map_station = |j: usize| match new {
+                    Some(x) if j == x => None,
+                    Some(x) if j > x => Some(j - 1),
+                    _ => Some(j),
+                };
+                if let Some(k) = (0..plan.len()).find(|&k| tm.dep[k].is_some_and(|d| d > plan[k])) {
+                    let dep = tm.dep[k]?;
+                    let j = t.stations[k];
+                    return Some(Late {
+                        train: t.id,
+                        station: map_station(j),
+                        dep_ms: dep,
+                        dep_delay_ms: dep - plan[k],
+                        end_delay_ms: end,
+                    });
+                }
+                // 発車は定刻だが終着到着だけ遅れる場合（複線の最終駅間での続行減速など）
+                if end > 0 {
+                    let last = t.stations.len().checked_sub(1)?;
+                    let arr = tm.arr.get(last).copied().flatten()?;
+                    return Some(Late {
+                        train: t.id,
+                        station: map_station(t.stations[last]),
+                        dep_ms: arr,
+                        dep_delay_ms: 0,
+                        end_delay_ms: end,
+                    });
+                }
+                None
             })
             .collect();
         late.sort_by_key(|l| (-l.end_delay_ms, l.train));
@@ -592,7 +640,11 @@ impl Doctor<'_> {
     fn fixes(&mut self, sub: &Problem, causes: &[Cause]) -> Vec<Fix> {
         let mut out: Vec<Fix> = Vec::new();
         for set in self.corrections(sub, causes) {
-            out.extend(self.carry_out(sub, &set));
+            for f in self.carry_out(sub, &set) {
+                if !out.iter().any(|x| x.actions == f.actions) {
+                    out.push(f);
+                }
+            }
         }
         // 建設の要らないもの、影響の小さいものを先に
         let key = |f: &Fix| (f.actions.iter().any(Action::builds), f.j);
@@ -665,8 +717,32 @@ impl Doctor<'_> {
                 }
             }
             if let (Some(section), Some(false)) = (single, double) {
-                most(&mut a);
-                out.extend(self.passing_loop(sub, &a, section));
+                if !wait {
+                    out.extend(self.passing_loop(sub, &a, section));
+                    continue;
+                }
+                // 信号場と待機の上限を合わせる場合も、上限を最小の値に絞る
+                let mut with_cap = a.clone();
+                with_cap.push(Action::MaxWait { ms: WAIT_CAP_MS });
+                if let Some(found) = self.passing_loop(sub, &with_cap, section) {
+                    if let Some(loop_act) = found
+                        .actions
+                        .into_iter()
+                        .find(|x| matches!(x, Action::PassingLoop { .. }))
+                    {
+                        let mut base_acts = a.clone();
+                        base_acts.push(loop_act.clone());
+                        let q = self.apply_all(sub, &base_acts);
+                        if self.feasible(&q) == Some(true) {
+                            out.extend(self.fix(sub, base_acts));
+                        } else if let Some(ms) = self.min_wait(&q) {
+                            let mut min_acts = a;
+                            min_acts.push(Action::MaxWait { ms });
+                            min_acts.push(loop_act);
+                            out.extend(self.fix(sub, min_acts));
+                        }
+                    }
+                }
                 continue;
             }
             if wait {
@@ -683,7 +759,7 @@ impl Doctor<'_> {
 
     /// 解ける最も短い待機の上限
     fn min_wait(&mut self, sub: &Problem) -> Option<TimeMs> {
-        let cur = sub.params.max_wait_ms;
+        let cur = sub.params.max_wait_ms.max(0);
         let ok = |d: &mut Self, ms: TimeMs| {
             let mut q = sub.clone();
             q.params.max_wait_ms = ms;
@@ -762,11 +838,70 @@ fn overlaps(pb: &Problem, pinned_only: bool) -> Vec<(i64, i64, usize, TimeMs)> {
         v.sort_unstable();
         for (i, a) in v.iter().enumerate() {
             for b in v[i + 1..].iter().take_while(|b| b.0 < a.1 + pb.params.h_ms) {
-                out.push((a.2, b.2, s, b.0));
+                if a.2 != b.2 {
+                    out.push((a.2, b.2, s, b.0));
+                }
             }
         }
     }
     out.sort_by_key(|x| (x.3, x.0, x.1));
+    out
+}
+
+/// 計画の時刻で駅の着発線数または番線の固定が重なる列車の組：（列車群, 駅, 重なりの始まり）を時刻の順に。
+fn station_overlaps(pb: &Problem, pinned_only: bool) -> Vec<(Vec<i64>, usize, TimeMs)> {
+    const PASS_MS: TimeMs = 1_000;
+    let mut stays: Vec<Vec<(TimeMs, TimeMs, i64, Option<i64>)>> = vec![Vec::new(); pb.stations.len()];
+    for t in pb.trains.iter().filter(|t| t.pinned || !pinned_only) {
+        let (enter, exit) = planned(t);
+        let n = t.stations.len();
+        for (k, &j) in t.stations.iter().enumerate() {
+            let a = if k == 0 { enter[0] } else { exit[k - 1] };
+            let d = if k + 1 == n { a } else { enter[k] };
+            let end = d.max(a + PASS_MS);
+            let req = pb
+                .tracks
+                .iter()
+                .find(|x| x.0 == t.id && x.1 == k)
+                .map(|x| x.2)
+                .or_else(|| {
+                    let passes = k > 0 && k + 1 < n && t.dwell_ms[k].is_none();
+                    if passes {
+                        pb.main.get(j).copied().flatten()
+                    } else {
+                        None
+                    }
+                });
+            stays[j].push((a, end, t.id, req));
+        }
+    }
+    let mut out = Vec::new();
+    for (j, v) in stays.iter_mut().enumerate() {
+        let cap = usize::from(pb.stations[j].tracks.max(1));
+        v.sort_unstable();
+        for (i, a) in v.iter().enumerate() {
+            let mut active = vec![a.2];
+            for b in &v[..i] {
+                if b.1 > a.0 && b.2 != a.2 {
+                    if a.3.is_some() && a.3 == b.3 {
+                        let mut pair = vec![b.2, a.2];
+                        pair.sort_unstable();
+                        out.push((pair, j, a.0));
+                    }
+                    if !active.contains(&b.2) {
+                        active.push(b.2);
+                    }
+                }
+            }
+            if active.len() > cap {
+                active.sort_unstable();
+                active.truncate(cap + 1);
+                out.push((active, j, a.0));
+            }
+        }
+    }
+    out.sort_by_key(|x| (x.2, x.1, x.0.clone()));
+    out.dedup();
     out
 }
 
@@ -816,6 +951,20 @@ pub fn diagnose(
     limits: DiagnoseLimits,
     cancel: &CancelToken,
 ) -> Diagnosis {
+    let def = DiagnoseLimits::default();
+    let limits = DiagnoseLimits {
+        time_limit_s: if !limits.time_limit_s.is_finite() || limits.time_limit_s <= 0.0 {
+            0.0
+        } else {
+            limits.time_limit_s
+        },
+        check_s: if !limits.check_s.is_finite() || limits.check_s <= 0.0 {
+            def.check_s
+        } else {
+            limits.check_s
+        },
+        max_conflicts: limits.max_conflicts,
+    };
     let mut d = Doctor {
         pb,
         hard,

@@ -198,6 +198,7 @@ impl AdjustControl {
     fn diagnosing(&self) {
         if let Some(r) = self.lock().as_mut() {
             r.diagnosing = true;
+            r.best = None;
         }
     }
     fn discarded(&self) -> bool {

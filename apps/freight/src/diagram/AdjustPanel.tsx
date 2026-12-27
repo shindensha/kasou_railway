@@ -174,7 +174,7 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
       <div className="kr-row">
         <button
           type="button"
-          disabled={stopping || b == null || b.unplaced > 0}
+          disabled={stopping || now?.diagnosing || b == null || b.unplaced > 0}
           onClick={() => stop(true)}
         >
           ここまでの案を使う
@@ -208,8 +208,8 @@ function Diagnosis(p: { d: AdjustDiagnosis; onPick?: (train: number, at: number 
               : "次の条件の中に原因があります（時間内に絞り切れず、関係のないものも混じっています）："}
           </p>
           <ul>
-            {c.causes.map((x) => (
-              <li key={x}>{x}</li>
+            {c.causes.map((x, j) => (
+              <li key={`${j}-${x}`}>{x}</li>
             ))}
           </ul>
           {c.fixes.length > 0 ? (

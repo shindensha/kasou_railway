@@ -502,3 +502,51 @@ fn m_scale_bench() {
     assert!(t0.elapsed().as_secs_f64() <= 32.0);
     assert!(verify(&pb, s.unwrap()).is_empty());
 }
+
+/// 複線の部分 MILP で「動かさない列車」がいるとき、逆向きは邪魔せず、同向きは follow_ms を守る
+#[test]
+fn sub_milp_respects_double_track_rest_trains() {
+    let lead = train(1, 0, 1, t("10:00:00"), 360);
+    let opp = train(2, 1, 0, t("10:00:00"), 360);
+    let follow = train(3, 0, 1, t("10:02:00"), 240);
+    let mut pb = problem(2, 2, vec![lead, opp, follow]);
+    pb.sections = vec![RSection { single: false }];
+    pb.params.allow_origin_delay = false;
+    let ix = Index::new(&pb);
+    let mut rest = State::new(&pb, &ix);
+    rest.place(
+        0,
+        Path {
+            enter: vec![t("10:00:00")],
+            exit: vec![t("10:06:00")],
+            new_stops: Vec::new(),
+            refuge: Vec::new(),
+            cost: 0.0,
+        },
+    );
+    rest.place(
+        1,
+        Path {
+            enter: vec![t("10:00:00")],
+            exit: vec![t("10:06:00")],
+            new_stops: Vec::new(),
+            refuge: Vec::new(),
+            cost: 0.0,
+        },
+    );
+    let free = [2usize];
+    let sub = Sub {
+        pb: &pb,
+        ix: &ix,
+        rest: &rest,
+        free: &free,
+        ub: f64::INFINITY,
+    };
+    let Milp::Better { paths, .. } = sub.solve(solver(), SolveLimits::default(), 100, &CancelToken::new())
+    else {
+        panic!("複線の動かさない列車に対して解けるはず");
+    };
+    let p = &paths[0].1;
+    assert_eq!(p.enter[0], t("10:02:00"));
+    assert_eq!(p.exit[0], t("10:07:30"));
+}
