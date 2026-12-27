@@ -851,7 +851,8 @@ fn overlaps(pb: &Problem, pinned_only: bool) -> Vec<(i64, i64, usize, TimeMs)> {
 /// 計画の時刻で駅の着発線数または番線の固定が重なる列車の組：（列車群, 駅, 重なりの始まり）を時刻の順に。
 fn station_overlaps(pb: &Problem, pinned_only: bool) -> Vec<(Vec<i64>, usize, TimeMs)> {
     const PASS_MS: TimeMs = 1_000;
-    let mut stays: Vec<Vec<(TimeMs, TimeMs, i64, Option<i64>)>> = vec![Vec::new(); pb.stations.len()];
+    type Stay = (TimeMs, TimeMs, i64, Option<i64>);
+    let mut stays: Vec<Vec<Stay>> = vec![Vec::new(); pb.stations.len()];
     for t in pb.trains.iter().filter(|t| t.pinned || !pinned_only) {
         let (enter, exit) = planned(t);
         let n = t.stations.len();
