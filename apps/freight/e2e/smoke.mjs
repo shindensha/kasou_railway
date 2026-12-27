@@ -594,6 +594,31 @@ try {
     opposing,
     `上り 8092 を作ると競合が出る（${(await dock()).split("\n").slice(0, 2).join(" ")}）`,
   );
+  // 解けない設定（始発の発車を遅らせない）にすると、原因と対策の候補が出て、ダイヤは変わらない（T-507）
+  {
+    await browser.execute((el) => el.click(), await browser.$("summary=調整の設定"));
+    const origin = await browser.$("label*=始発の発車を遅らせてよい");
+    await origin.waitForExist({ timeout: 5000 });
+    await browser.execute((el) => el.click(), origin);
+    await browser.execute((el) => el.click(), await browser.$("button=自動調整"));
+    const box = await browser.$('section[aria-label="解決できない競合 1"]');
+    const shown = await box.waitForExist({ timeout: 30000 }).then(
+      () => true,
+      () => false,
+    );
+    const text = shown ? await box.getText() : "";
+    check(
+      shown &&
+        text.includes("始発の発車を遅らせない設定") &&
+        text.includes("始発の発車を遅らせてよいことにする") &&
+        text.includes("8092") &&
+        !(await dock()).includes("競合はありません"),
+      `解けない競合の原因と対策の候補が出る（${text.split("\n").slice(0, 8).join(" ")}）`,
+    );
+    await browser.saveScreenshot(resolve(shots, "13h-diagnosis.png"));
+    await browser.execute((el) => el.click(), origin);
+    await browser.execute((el) => el.click(), await browser.$("summary=調整の設定"));
+  }
   await browser.execute((el) => el.click(), await browser.$("button=自動調整"));
   const adjusted = await browser
     .waitUntil(

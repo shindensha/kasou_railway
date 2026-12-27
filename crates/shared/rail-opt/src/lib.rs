@@ -7,6 +7,7 @@
 
 pub mod bench;
 pub mod cpsat;
+pub mod diagnose;
 pub mod global;
 pub mod highs_solver;
 pub mod model;

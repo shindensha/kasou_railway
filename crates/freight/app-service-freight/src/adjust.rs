@@ -6,10 +6,12 @@
 //! - 計算は書き込みスレッドの外で行う（長い計算の間も画面の読み書きを止めない）。計算の間にダイヤか
 //!   線路が変わっていたら、書き戻さずに E-TT-508
 //! - 進み具合（暫定解）の読み取りと、途中で止める操作は [`AdjustControl`]
+//! - 解けなければ、続けて原因と対策を調べる（[`crate::diagnosis`]、T-507）
 //!
-//! trace: T-503, T-504, T-505, T-506
+//! trace: T-503, T-504, T-505, T-506, T-507
 
 use crate::api::ApiResult;
+use crate::diagnosis::{explain, DiagnosisView};
 use crate::network::Network;
 use crate::runpath::line_steps;
 use crate::stock::StockData;
@@ -118,6 +120,8 @@ pub struct AdjustReport {
     /// MILP を解いたソルバ（`cp-sat`・`highs`）と回数。全体最適化で MILP を使わなければ None・0
     pub solver: Option<&'static str>,
     pub milps: u64,
+    /// 解けなかったときの原因と対策の候補
+    pub diagnosis: Option<DiagnosisView>,
 }
 
 // ---- 進み具合と停止 ----
@@ -129,10 +133,13 @@ pub struct AdjustProgress {
     /// 全体最適化の暫定解（局所修復の間は None）
     pub best: Option<Incumbent>,
     pub time_limit_s: f64,
+    /// 解けなかったので、原因を調べている
+    pub diagnosing: bool,
 }
 
 #[derive(Default)]
 struct Running {
+    diagnosing: bool,
     cancel: CancelToken,
     discard: bool,
     best: Option<Incumbent>,
@@ -156,6 +163,7 @@ impl AdjustControl {
             running: g.is_some(),
             best: g.as_ref().and_then(|r| r.best),
             time_limit_s: g.as_ref().map_or(0.0, |r| r.time_limit_s),
+            diagnosing: g.as_ref().is_some_and(|r| r.diagnosing),
         }
     }
     /// 止める。`keep` ならそこまでの最も良い案を使い、そうでなければ何も変えない。
@@ -187,6 +195,11 @@ impl AdjustControl {
             r.best = Some(x);
         }
     }
+    fn diagnosing(&self) {
+        if let Some(r) = self.lock().as_mut() {
+            r.diagnosing = true;
+        }
+    }
     fn discarded(&self) -> bool {
         self.lock().as_ref().is_some_and(|r| r.discard)
     }
@@ -202,21 +215,23 @@ impl Drop for Finish<'_> {
 
 // ---- 問題に直す ----
 
-struct LineProblem {
-    pb: Problem,
-    ls: Vec<LineStation>,
+pub(crate) struct LineProblem {
+    pub(crate) pb: Problem,
+    pub(crate) ls: Vec<LineStation>,
     /// 駅ごとの本線の線路（番線として代表する1本）
     main: Vec<Option<i64>>,
     /// 駅ごとの本線でない番線
     loops: Vec<Vec<i64>>,
     numbers: BTreeMap<i64, String>,
+    /// 人が番線を固定した停車（列車, 駅の並びでの位置）
+    pub(crate) hard: BTreeSet<(i64, usize)>,
 }
 
 impl LineProblem {
-    fn number(&self, id: i64) -> String {
+    pub(crate) fn number(&self, id: i64) -> String {
         self.numbers.get(&id).cloned().unwrap_or_default()
     }
-    fn station(&self, i: usize) -> String {
+    pub(crate) fn station(&self, i: usize) -> String {
         self.ls.get(i).map(|s| s.name.clone()).unwrap_or_default()
     }
 }
@@ -258,6 +273,7 @@ fn line_problem(
     let idx: BTreeMap<i64, usize> = ls.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
     let mut trains = Vec::new();
     let mut tracks = Vec::new();
+    let mut hard = BTreeSet::new();
     for t in d.trains.values() {
         let st: Option<Vec<usize>> = t.stops.iter().map(|s| idx.get(&s.station).copied()).collect();
         let Some(st) = st else { continue };
@@ -290,6 +306,7 @@ fn line_problem(
             .collect();
         for (k, s) in t.stops.iter().enumerate() {
             let fixed = if s.track_pinned {
+                hard.insert((t.id, k));
                 s.track
             } else if set.allow_track_change {
                 None
@@ -340,6 +357,7 @@ fn line_problem(
         ls,
         main,
         loops,
+        hard,
     })
 }
 
@@ -348,6 +366,34 @@ fn line_problem(
 struct Solved {
     schedule: Option<Schedule>,
     report: AdjustReport,
+    /// 全体最適化で入らなかった列車
+    unplaced: Vec<i64>,
+    /// 全体最適化に切り替えたときの、局所修復で解けなかった所
+    first: Option<String>,
+}
+
+impl Solved {
+    /// 解けていなければ、原因と対策を調べて足す。
+    fn explain(
+        &mut self,
+        d: &TimetableData,
+        lp: &LineProblem,
+        set: &AdjustSettings,
+        solver: &dyn MilpSolver,
+        cancel: &CancelToken,
+    ) {
+        if self.schedule.is_some() {
+            return;
+        }
+        let g = explain(d, lp, set, &self.unplaced, solver, cancel);
+        // 矛盾が分かったら、局所修復がつまずいた所は要らない
+        if g.as_ref().is_none_or(|g| g.conflicts.is_empty()) {
+            if let (Some(r), Some(why)) = (&mut self.report.reason, &self.first) {
+                *r = format!("{r}（はじめに解けなかった所：{why}）");
+            }
+        }
+        self.report.diagnosis = g;
+    }
 }
 
 fn local(lp: &LineProblem) -> Solved {
@@ -373,6 +419,8 @@ fn local(lp: &LineProblem) -> Solved {
             Solved {
                 schedule: None,
                 report: r,
+                unplaced: Vec::new(),
+                first: None,
             }
         }
         Outcome::Solved { schedule, steps } => {
@@ -402,6 +450,8 @@ fn local(lp: &LineProblem) -> Solved {
             Solved {
                 schedule: Some(schedule),
                 report: r,
+                unplaced: Vec::new(),
+                first: None,
             }
         }
     }
@@ -478,10 +528,12 @@ fn global(
     Solved {
         schedule: g.best,
         report: r,
+        unplaced: g.unplaced,
+        first: None,
     }
 }
 
-fn hm(ms: TimeMs) -> String {
+pub(crate) fn hm(ms: TimeMs) -> String {
     let s = ms / 1000;
     if s < 60 {
         format!("{s} 秒")
@@ -515,13 +567,12 @@ fn solve(
         match why {
             Some(why) if set.method == Method::Auto && !cancel.is_cancelled() => {
                 let mut b = global(lp, set, solver, cancel, on_better);
-                match &mut b.report.reason {
-                    Some(r) => *r = format!("{r}（はじめに解けなかった所：{why}）"),
-                    None => b
-                        .report
+                if b.schedule.is_some() {
+                    b.report
                         .steps
-                        .insert(0, format!("局所修復では解けず、全体最適化に切り替え（{why}）")),
+                        .insert(0, format!("局所修復では解けず、全体最適化に切り替え（{why}）"));
                 }
+                b.first = Some(why);
                 b
             }
             _ => a,
@@ -676,7 +727,9 @@ pub fn adjust_line(
 ) -> ApiResult<(String, AdjustReport)> {
     set.check()?;
     let lp = line_problem(d, net, stock, line_id, set)?;
-    let s = solve(&lp, set, solver, &CancelToken::new(), &mut |_| {});
+    let cancel = CancelToken::new();
+    let mut s = solve(&lp, set, solver, &cancel, &mut |_| {});
+    s.explain(d, &lp, set, solver, &cancel);
     Ok(commit(d, net, stock, &lp, s))
 }
 
@@ -743,8 +796,14 @@ pub fn run_adjust(
     })??;
     let lp = line_problem(&old, &net, Some(&stock), i.line_id, &i.settings)?;
     let mut solved = solve(&lp, &i.settings, solver, &cancel, &mut |x| ctl.better(x));
+    if solved.schedule.is_none() && !cancel.is_cancelled() {
+        ctl.diagnosing();
+        solved.explain(&old, &lp, &i.settings, solver, &cancel);
+    }
     if ctl.discarded() {
         solved = Solved {
+            unplaced: Vec::new(),
+            first: None,
             schedule: None,
             report: AdjustReport {
                 reason: Some("中止しました（ダイヤは変えていません）".into()),

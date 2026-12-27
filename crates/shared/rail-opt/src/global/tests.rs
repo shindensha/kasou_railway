@@ -2,11 +2,11 @@ use super::*;
 use crate::{CpSatSolver, HighsSolver};
 use rail_timetable::parse_hms;
 
-fn t(s: &str) -> TimeMs {
+pub(crate) fn t(s: &str) -> TimeMs {
     parse_hms(s).unwrap()
 }
 
-fn problem(n: usize, tracks: u8, trains: Vec<RTrain>) -> Problem {
+pub(crate) fn problem(n: usize, tracks: u8, trains: Vec<RTrain>) -> Problem {
     Problem {
         stations: (0..n).map(|i| RStation { id: i as i64, tracks }).collect(),
         sections: vec![RSection { single: true }; n - 1],
@@ -18,7 +18,7 @@ fn problem(n: usize, tracks: u8, trains: Vec<RTrain>) -> Problem {
 }
 
 /// 駅 `from` から `to` まで、駅間 `run` 秒・全駅通過
-fn train(id: i64, from: usize, to: usize, dep: TimeMs, run: i64) -> RTrain {
+pub(crate) fn train(id: i64, from: usize, to: usize, dep: TimeMs, run: i64) -> RTrain {
     let down = to > from;
     let stations: Vec<usize> = if down {
         (from..=to).collect()
@@ -50,7 +50,7 @@ fn fixed_rounds() -> GlobalLimits {
 
 /// 使うソルバ。環境変数 KASOU_ORTOOLS_SIDECAR にサイドカーの場所があれば CP-SAT、なければ HiGHS。
 /// 同じテストを両方で通す（AC-02-5）
-fn solver() -> &'static dyn MilpSolver {
+pub(crate) fn solver() -> &'static dyn MilpSolver {
     static S: std::sync::OnceLock<Box<dyn MilpSolver>> = std::sync::OnceLock::new();
     S.get_or_init(|| match std::env::var_os("KASOU_ORTOOLS_SIDECAR") {
         Some(p) => Box::new(CpSatSolver::new(p)),
@@ -77,7 +77,7 @@ fn example2() -> Problem {
 }
 
 /// 駅間ごとの通過順の全組合せで、駅の容量も守る最も小さい J（小さい問題の答え合わせ）
-fn exhaustive(pb: &Problem) -> Option<f64> {
+pub(crate) fn exhaustive(pb: &Problem) -> Option<f64> {
     let users: Vec<Vec<i64>> = (0..pb.sections.len())
         .map(|s| {
             pb.trains
@@ -166,7 +166,8 @@ fn examples_1_and_2_are_proven_optimal() {
     assert!(s.j < local && s.delay_ms.values().sum::<i64>() < 620_000);
 }
 
-/// 例題3（複線の追越し）：急行優先は 201 が待避（J = 273）、先着優先は続行（J = 120）
+/// 例題3（複線の追越し）：急行優先は 201 が待避（始発を動かさなければ設計の表と同じ J = 273。始発で待つ案も
+/// 比べると、Q での停車が短くなって J = 265）、先着優先は続行（J = 120）
 #[test]
 fn example_3_overtake_on_double_track() {
     let mut local = train(201, 0, 2, t("10:00:00"), 0);
@@ -179,7 +180,12 @@ fn example_3_overtake_on_double_track() {
     pb.sections = vec![RSection { single: false }; 2];
     let r = solve(&pb);
     assert_eq!(r.status, GlobalStatus::Optimal);
+    assert!((r.best.as_ref().unwrap().j - 265.0).abs() < 1e-6, "{:?}", r.best);
+    assert_eq!(r.best.unwrap().delay_ms[&201], 240_000);
+    pb.params.allow_origin_delay = false;
+    let r = solve(&pb);
     assert!((r.best.as_ref().unwrap().j - 273.0).abs() < 1e-6, "{:?}", r.best);
+    pb.params.allow_origin_delay = true;
     pb.params.policy = Policy::FirstCome;
     let r = solve(&pb);
     assert!((r.best.as_ref().unwrap().j - 120.0).abs() < 1e-6, "{:?}", r.best);
@@ -201,7 +207,7 @@ fn example_5_is_infeasible() {
     assert_eq!(r.best.unwrap().delay_ms[&402], 180_000);
 }
 
-fn random_small(seed: u64) -> Problem {
+pub(crate) fn random_small(seed: u64) -> Problem {
     let mut r = Rng(seed);
     let n = 3 + r.below(2);
     let m = 2 + r.below(3);
@@ -382,7 +388,7 @@ fn m_scale() -> Problem {
 }
 
 /// 80 駅の線路1本を、短い区間を走る `trains` 本が使う（`dir` がなければ上下が混ざる単線）
-fn busy_line(trains: usize, seed: u64, dir: Option<bool>) -> Problem {
+pub(crate) fn busy_line(trains: usize, seed: u64, dir: Option<bool>) -> Problem {
     let mut r = Rng(seed);
     let list = (0..trains)
         .map(|i| {

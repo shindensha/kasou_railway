@@ -2482,17 +2482,21 @@ pub(crate) mod tests {
         assert!(r3.solved, "{r3:?}");
         let v3 = diagram(&n, &s, &d3, Some(line));
         assert!(v3.conflicts.is_empty(), "{:?}", v3.conflicts);
-        // 両列車を時刻固定して解けない場合、理由に内部 ID でなく列車番号が出る
+        // 両列車を時刻固定して解けない場合、原因に内部 ID でなく列車番号が出る
         let mut d4 = before.clone();
         for t in d4.trains.values_mut() {
             t.stops[0].time_pinned = true;
         }
         let (_, r4) = adjust(&mut d4, &n, None, line, &AdjustSettings::default()).unwrap();
         assert!(!r4.solved);
-        let reason = r4.reason.unwrap();
+        let text = format!(
+            "{}{:?}",
+            r4.reason.unwrap(),
+            r4.diagnosis.unwrap().conflicts[0].causes
+        );
         assert!(
-            reason.contains("8091") && reason.contains("8092") && !reason.contains('#'),
-            "{reason}"
+            text.contains("8091") && text.contains("8092") && !text.contains('#'),
+            "{text}"
         );
     }
 
@@ -3027,6 +3031,114 @@ pub(crate) mod tests {
             );
         }
         let _ = (b, y);
+    }
+
+    /// 解けない競合の原因と対策（T-507、DES-06 §8 例題5）
+    #[test]
+    fn unsolvable_adjust_explains_causes_and_fixes() {
+        use crate::adjust::Method;
+        let (n, [a, b, c], s, mut d, cid, line) = setup();
+        let (_, down) =
+            save_train(&mut d, &n, &s, &input("401", line, false, a, b, "10:00:00", cid)).unwrap();
+        let (_, up) = save_train(&mut d, &n, &s, &input("402", line, true, b, a, "10:02:00", cid)).unwrap();
+        for id in [down, up] {
+            d.trains.get_mut(&id).unwrap().stops[0].time_pinned = true;
+        }
+        for method in [Method::Auto, Method::Local, Method::Global] {
+            let set = AdjustSettings {
+                method,
+                ..AdjustSettings::default()
+            };
+            let mut x = d.clone();
+            let r = adjust(&mut x, &n, Some(&s), line, &set).unwrap().1;
+            assert!(!r.solved && x == d);
+            let g = r.diagnosis.unwrap();
+            assert!(g.note.is_none(), "{:?}", g.note);
+            assert_eq!(g.conflicts.len(), 1);
+            let q = &g.conflicts[0];
+            assert_eq!(q.place, "A駅–B駅 間（単線）");
+            assert_eq!(
+                q.trains.iter().map(|t| t.number.as_str()).collect::<Vec<_>>(),
+                ["401", "402"]
+            );
+            assert!(q.minimal);
+            assert_eq!(
+                q.causes,
+                [
+                    "列車 401 の時刻の固定（A駅 10:00:00 発）",
+                    "列車 402 の時刻の固定（B駅 10:02:00 発）",
+                    "A駅–B駅 間は単線で、途中に交換できる所がない"
+                ]
+            );
+            let f = &q.fixes[0];
+            assert_eq!(f.text, "列車 402 の時刻の固定を外す");
+            assert!(
+                f.effect.starts_with("列車 402 がB駅を 10:0") && f.effect.contains("遅れ"),
+                "{}",
+                f.effect
+            );
+            assert!(!f.builds && f.solves_all == Some(true));
+            assert_eq!(q.fixes[1].text, "列車 401 の時刻の固定を外す");
+            assert!(q.fixes[1].j > f.j);
+            let double = q
+                .fixes
+                .iter()
+                .find(|f| f.text == "A駅–B駅 間を複線にする")
+                .unwrap();
+            assert!(double.builds && double.j == 0.0 && double.effect == "遅れる列車はありません");
+            assert!(q
+                .fixes
+                .iter()
+                .any(|f| f.text.contains("km 付近に信号場（交換設備）を作り、列車 40")));
+            // 出した対策を実際に行うと、そのとおりに解ける
+            let mut y = d.clone();
+            y.trains.get_mut(&up).unwrap().stops[0].time_pinned = false;
+            let r = adjust(&mut y, &n, Some(&s), line, &set).unwrap().1;
+            assert!(r.solved && r.diagnosis.is_none());
+            assert!((r.j.unwrap() - f.j).abs() < 1e-6, "{:?} {}", r.j, f.j);
+        }
+        // 「自動調整で変えない」が原因なら、そう書く
+        d.trains.get_mut(&down).unwrap().no_auto = true;
+        let r = adjust(&mut d.clone(), &n, Some(&s), line, &AdjustSettings::default())
+            .unwrap()
+            .1;
+        let q = &r.diagnosis.unwrap().conflicts[0];
+        assert_eq!(q.causes[0], "列車 401 は「自動調整で変えない」");
+        assert!(q
+            .fixes
+            .iter()
+            .any(|f| f.text == "列車 401 の「自動調整で変えない」を外す"));
+
+        // 局所修復だけでは解けないが、全体最適化なら解ける
+        let mut d = TimetableData {
+            kinds: d.kinds.clone(),
+            ..TimetableData::default()
+        };
+        save_train(&mut d, &n, &s, &input("8091", line, false, a, c, "10:00:00", cid)).unwrap();
+        save_train(&mut d, &n, &s, &input("8092", line, true, c, a, "10:02:00", cid)).unwrap();
+        let set = AdjustSettings {
+            method: Method::Local,
+            max_wait_s: 90,
+            ..AdjustSettings::default()
+        };
+        let r = adjust(&mut d.clone(), &n, Some(&s), line, &set).unwrap().1;
+        assert!(!r.solved);
+        let g = r.diagnosis.unwrap();
+        assert!(g.conflicts.is_empty() && g.note.unwrap().contains("全体最適化なら解けます"));
+        // 変更の許可を全部切る：設定が原因として出て、許せば解ける
+        let set = AdjustSettings {
+            allow_new_stops: false,
+            allow_origin_delay: false,
+            ..AdjustSettings::default()
+        };
+        let r = adjust(&mut d.clone(), &n, Some(&s), line, &set).unwrap().1;
+        let g = r.diagnosis.unwrap();
+        let q = &g.conflicts[0];
+        assert!(q.causes.iter().any(|c| c == "運転停車を足さない設定"));
+        assert!(q
+            .fixes
+            .iter()
+            .any(|f| f.text == "始発の発車を遅らせてよいことにする"));
     }
 
     /// 書き込みスレッドを通した自動調整：1つの操作で戻せる。計算の間に変わったら使わない。中止なら変えない

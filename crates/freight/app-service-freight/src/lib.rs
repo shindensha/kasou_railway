@@ -31,6 +31,7 @@ pub mod api;
 pub mod blocks;
 pub mod calc;
 pub mod containers;
+pub mod diagnosis;
 pub mod industry;
 pub mod interlocking;
 pub mod netedit;

@@ -1,4 +1,4 @@
-// trace: T-505, T-506
+// trace: T-505, T-506, T-507
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustProgress } from "../ipc";
@@ -78,6 +78,9 @@ describe("計算中の表示（T-506）", () => {
     expect(text).toContain("遅れの合計 3分20秒");
     expect(text).toContain("J = 213.0");
     expect(text).toContain("上限 30 秒");
+    now = { ...now, diagnosing: true };
+    await tick(300);
+    expect(screen.getByRole("status").textContent).toContain("原因と対策を調べています");
     fireEvent.click(keep());
     expect(stop).toHaveBeenCalledWith(true);
     expect(keep().disabled).toBe(true);
@@ -157,4 +160,72 @@ it("scrollIntoView が Promise を返すブラウザー（WebView2）でも、�
   } finally {
     Element.prototype.scrollIntoView = orig;
   }
+});
+
+it("解けないとき：原因と対策の候補を出し、列車を押すと選べる（T-507）", () => {
+  const onPick = vi.fn();
+  render(
+    <AdjustSummary
+      report={{
+        solved: false,
+        steps: [],
+        j: null,
+        changed: 0,
+        reason: "いまの固定・待機の上限・変更の許可では、競合のないダイヤは作れません",
+        global: true,
+        diagnosis: {
+          note: "ここに出したもののほかにも、解けない所があるかもしれません。",
+          elapsed_ms: 12,
+          conflicts: [
+            {
+              place: "A駅–B駅 間（単線）",
+              at_ms: 36_120_000,
+              trains: [
+                { id: 1, number: "401" },
+                { id: 2, number: "402" },
+              ],
+              causes: [
+                "列車 401 の時刻の固定（A駅 10:00:00 発）",
+                "列車 402 の時刻の固定（B駅 10:02:00 発）",
+                "A駅–B駅 間は単線で、途中に交換できる所がない",
+              ],
+              minimal: true,
+              fixes: [
+                {
+                  text: "列車 402 の時刻の固定を外す",
+                  effect: "列車 402 がB駅を 10:05:00 発（3 分 遅れ）",
+                  j: 180,
+                  builds: false,
+                  solves_all: true,
+                },
+                {
+                  text: "A駅–B駅 間を複線にする",
+                  effect: "遅れる列車はありません",
+                  j: 0,
+                  builds: true,
+                  solves_all: false,
+                },
+              ],
+            },
+          ],
+        },
+      }}
+      onClose={vi.fn()}
+      onPick={onPick}
+    />,
+  );
+  const box = screen.getByLabelText("解決できない競合 1");
+  expect(box.textContent).toContain("解決できない競合：A駅–B駅 間（単線）");
+  const [causes, fixes] = [box.querySelectorAll("ul li"), box.querySelectorAll("ol li")];
+  expect(causes).toHaveLength(3);
+  expect(fixes[0]!.textContent).toBe(
+    "列車 402 の時刻の固定を外す → 列車 402 がB駅を 10:05:00 発（3 分 遅れ）（J = 180.0）",
+  );
+  expect(fixes[1]!.textContent).toContain("建設が必要");
+  expect(fixes[1]!.textContent).toContain("ほかの所にも対策が要ります");
+  const all = screen.getByLabelText("自動調整の結果").textContent!;
+  expect(all).toContain("ほかにも、解けない所があるかもしれません");
+  expect(all).toContain("ダイヤは変えていません");
+  fireEvent.click(screen.getByRole("button", { name: "402" }));
+  expect(onPick).toHaveBeenCalledWith(2, 36_120_000);
 });

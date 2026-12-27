@@ -61,6 +61,8 @@ pub struct GlobalLimits {
     pub mip_rel_gap: f64,
     /// 1回の MILP の 0-1 変数の上限
     pub max_binaries: usize,
+    /// 最初の実行可能解で止める（解けるかどうかだけを知りたいとき。T-507 の診断）
+    pub first_feasible: bool,
 }
 
 impl Default for GlobalLimits {
@@ -72,6 +74,7 @@ impl Default for GlobalLimits {
             seed: 1,
             mip_rel_gap: 0.02,
             max_binaries: 500,
+            first_feasible: false,
         }
     }
 }
@@ -814,10 +817,16 @@ struct Sub<'a> {
     ub: f64,
 }
 
+/// 複線の駅間の運転時分：（動かす列車の番号, 駅間の位置, 運転時分, 式）
+type Slow = (usize, usize, f64, Vec<(usize, f64)>);
+
 /// 0-1 変数・連続変数の番号（列車ごと）
 struct Cols {
     arr: Vec<usize>,
     dep: Vec<usize>,
+    /// 運転停車・待避線に入る 0-1 変数（駅ごと）
+    stop: Vec<Option<usize>>,
+    refuge: Vec<Option<usize>>,
 }
 
 impl Sub<'_> {
@@ -902,6 +911,7 @@ impl Sub<'_> {
         let mut cols: Vec<Cols> = Vec::new();
         let mut constant = 0.0;
         let mut refuge_cols: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut slow: Vec<Slow> = Vec::new();
         for (f, &i) in self.free.iter().enumerate() {
             let t = &self.pb.trains[i];
             let n = t.stations.len();
@@ -916,6 +926,8 @@ impl Sub<'_> {
             let mut c = Cols {
                 arr: Vec::new(),
                 dep: Vec::new(),
+                stop: Vec::new(),
+                refuge: Vec::new(),
             };
             let mut stop_col: Vec<Option<usize>> = vec![None; n];
             for k in 0..n {
@@ -980,8 +992,13 @@ impl Sub<'_> {
                 }
                 let run = sec(t.run_ms[k]);
                 let single = self.pb.sections[self.ix.secs[i][k]].single;
+                if !single {
+                    slow.push((f, k, run, terms.clone()));
+                }
                 m.add_row("run", run, if single { run } else { inf }, terms);
             }
+            c.refuge = (0..n).map(|k| refuge_cols.get(&(f, k)).copied()).collect();
+            c.stop = stop_col;
             cols.push(c);
         }
         // 駅間の先後
@@ -1063,6 +1080,18 @@ impl Sub<'_> {
         }
         if bins > max_bin {
             return Milp::Unknown;
+        }
+        // 複線の駅間で運転時分を延ばせる（前の列車に続いて速度を落とす）のは、先に入った同じ向きの列車が
+        // あるときだけ。これがないと、待てない駅の手前の駅間でゆっくり走って待つ解を作ってしまう
+        for (f, k, run, mut terms) in slow {
+            let mut ub = run;
+            for ((f2, _, k2), (y, c, c0)) in &ahead {
+                if *f2 == f && *k2 == k {
+                    terms.push((*y, -slack[f] * c));
+                    ub += slack[f] * c0;
+                }
+            }
+            m.add_row("follow", -inf, ub, terms);
         }
         // 追越される駅では待避線に入る：駅の後の駅間で相手が先、前の駅間では自分が先
         for ((f, k), r) in &refuge_cols {
@@ -1237,23 +1266,23 @@ impl Sub<'_> {
             let legs = self.ix.secs[i].len();
             let enter: Vec<TimeMs> = (0..legs).map(|k| at(cols[f].dep[k])).collect::<Option<_>>()?;
             let exit: Vec<TimeMs> = (0..legs).map(|k| at(cols[f].arr[k + 1])).collect::<Option<_>>()?;
-            // 通過の駅の停車の有無・待避は、運転時分の延びから読む
-            let mut new_stops = Vec::new();
-            let mut refuge = Vec::new();
-            let mut accel = false;
+            let on = |v: &[Option<usize>]| -> Vec<usize> {
+                let yes = |c: &Option<usize>| c.and_then(|c| x.get(c)).is_some_and(|v| *v > 0.5);
+                (0..v.len()).filter(|&k| yes(&v[k])).collect()
+            };
+            let new_stops = on(&cols[f].stop);
+            let refuge = on(&cols[f].refuge);
             for k in 0..legs {
-                let extra = exit[k] - enter[k] - t.run_ms[k] - if accel { p.stop_loss_ms } else { 0 };
-                accel = false;
-                if extra == 0 {
-                    continue;
-                }
-                let mid = k + 1 < legs;
-                if mid && t.dwell_ms[k + 1].is_none() && extra == p.stop_loss_ms {
-                    new_stops.push(k + 1);
-                    accel = true;
-                } else if mid && t.dwell_ms[k + 1].is_some() && extra == p.refuge_loss_ms {
-                    refuge.push(k + 1);
-                } else {
+                let stops = [k, k + 1].iter().filter(|q| new_stops.contains(q)).count() as TimeMs;
+                let loss = stops * p.stop_loss_ms
+                    + if refuge.contains(&(k + 1)) {
+                        p.refuge_loss_ms
+                    } else {
+                        0
+                    };
+                // 複線の駅間では、前の列車に続いて遅く走ることがある
+                let extra = exit[k] - enter[k] - t.run_ms[k] - loss;
+                if extra < 0 || (extra > 0 && self.pb.sections[self.ix.secs[i][k]].single) {
                     return None;
                 }
             }
@@ -1264,7 +1293,19 @@ impl Sub<'_> {
                 refuge,
                 cost: 0.0,
             };
-            if (0..legs).any(|k| !st.free(i, k, path.enter[k], path.exit[k])) {
+            let clear = |k: usize| {
+                let s = self.ix.secs[i][k];
+                let (e, x) = (path.enter[k], path.exit[k]);
+                if self.pb.sections[s].single {
+                    return st.free(i, k, e, x);
+                }
+                // 複線：同じ向きの列車とだけ、入る・出る時刻の両方を同じ順であける
+                st.sec[s].iter().filter(|o| o.down == t.down).all(|o| {
+                    (e >= o.e + p.follow_ms && x >= o.x + p.follow_ms)
+                        || (o.e >= e + p.follow_ms && o.x >= x + p.follow_ms)
+                })
+            };
+            if (0..legs).any(|k| !clear(k)) {
                 return None;
             }
             let one: BTreeMap<i64, RTimes> = [(t.id, path.times(t))].into();
@@ -1360,7 +1401,7 @@ impl Sub<'_> {
 // ---- 全体 ----
 
 /// 決まった順の擬似乱数（SplitMix64）。
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -1369,7 +1410,7 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
     fn unit(&mut self) -> f64 {
@@ -1452,7 +1493,8 @@ pub fn optimize(
     let all: Vec<usize> = (0..n).collect();
     let empty = State::new(pb, &ix);
     let feasible = single && st.unplaced() == 0;
-    if n <= 64 && !stop() && !(feasible && best_key.1 < 1e-9) {
+    let enough = feasible && limits.first_feasible;
+    if n <= 64 && !stop() && !enough && !(feasible && best_key.1 < 1e-9) {
         let r = Sub {
             pb,
             ix: &ix,
@@ -1465,7 +1507,8 @@ pub fn optimize(
             SolveLimits {
                 time_limit_s: left().map(|l| if single { l / 2.0 } else { l }),
                 node_limit: limits.time_limit_s.is_none().then_some(20_000),
-                mip_rel_gap: 0.0,
+                // 最初の解でよいときは、どんな解でも「最適」とみなして止める
+                mip_rel_gap: if limits.first_feasible { 1e6 } else { 0.0 },
                 seed: limits.seed,
                 threads: 1,
             },
@@ -1485,7 +1528,7 @@ pub fn optimize(
                     best = Some(st.paths.clone());
                     report(&st, 0);
                 }
-                res.status = if proven {
+                res.status = if proven && !limits.first_feasible {
                     GlobalStatus::Optimal
                 } else {
                     GlobalStatus::Feasible
@@ -1515,6 +1558,7 @@ pub fn optimize(
             && (stall < limits.stall_rounds || best_key.0 > 0)
             && !stop()
             && best_key != (0, 0.0)
+            && !(limits.first_feasible && best_key.0 == 0)
         {
             res.rounds += 1;
             stall += 1;
@@ -1656,4 +1700,4 @@ pub fn optimize(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests;
+pub(crate) mod tests;
