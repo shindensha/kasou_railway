@@ -781,6 +781,9 @@ input[type="text"] {
 .kr-shell:has(.kr-diagnosis) {
   grid-template-rows: 40px 1fr 320px 26px;
 }
+body:has(.kr-diagnosis) .kr-toasts {
+  bottom: 380px;
+}
 .kr-diagnosis h3 {
   margin: 8px 0 4px;
   font-size: 1em;
