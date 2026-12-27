@@ -945,6 +945,33 @@ export interface AdjustProgress {
     elapsed_ms: number;
   } | null;
   time_limit_s: number;
+  /** 解けなかったので、原因を調べている（T-507） */
+  diagnosing?: boolean;
+}
+
+/** 解けない競合の、原因と対策の候補（T-507） */
+export interface AdjustConflict {
+  place: string;
+  at_ms: number | null;
+  trains: { id: number; number: string }[];
+  causes: string[];
+  /** 原因がこれ以上減らせないと確かめた */
+  minimal: boolean;
+  fixes: {
+    text: string;
+    effect: string;
+    j: number;
+    /** 線路の工事が要る */
+    builds: boolean;
+    /** この対策だけで路線全体が解けるか（分からなければ null） */
+    solves_all: boolean | null;
+  }[];
+}
+
+export interface AdjustDiagnosis {
+  conflicts: AdjustConflict[];
+  note: string | null;
+  elapsed_ms: number;
 }
 
 export interface AdjustReport {
@@ -965,6 +992,8 @@ export interface AdjustReport {
   /** MILP を解いたソルバと回数（使わなければ null・0） */
   solver?: string | null;
   milps?: number;
+  /** 解けなかったときの原因と対策 */
+  diagnosis?: AdjustDiagnosis | null;
 }
 
 export interface AdjustView {

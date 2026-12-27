@@ -440,6 +440,8 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
                 toast.success(`自動調整：列車 ${r.report.changed} 本を変えました`);
               } else if (r.report.stopped) {
                 toast.info(r.report.reason ?? "自動調整をやめました");
+              } else if (r.report.diagnosis) {
+                toast.warn("自動調整できません。原因と対策の候補を下に出しました");
               } else {
                 toast.error(`自動調整できません：${r.report.reason ?? ""}`);
               }
@@ -581,10 +583,32 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       </div>
     );
 
+  /** 列車を選び、時刻 `t` の辺りを図表に出す（競合の一覧・解けない競合の説明から） */
+  const pickAt = (id: number, t: number) => {
+    setSelected(id);
+    setCreating(false);
+    const target = view.trains.find((x) => x.id === id);
+    if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
+      setLineId(target.line_id);
+      setReport(null);
+      setReveal(null);
+    } else if (dockTab === "grid") {
+      setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
+    }
+    const span = win ? win[1] - win[0] : 60 * MINUTE;
+    setWin([t - span / 2, t + span / 2]);
+  };
+
   const dock = hasProject ? (
     <>
       {adjusting ? <AdjustRunning /> : null}
-      {report ? <AdjustSummary report={report} onClose={() => setReport(null)} /> : null}
+      {report ? (
+        <AdjustSummary
+          report={report}
+          onClose={() => setReport(null)}
+          onPick={(id, t) => (t == null ? selectTrain(id) : pickAt(id, t))}
+        />
+      ) : null}
       <div className="kr-seg" role="tablist" aria-label="下ドックの表示">
         {(
           [
@@ -621,23 +645,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onEdit={editCell}
         />
       ) : (
-        <ConflictList
-          view={view}
-          onPick={(id, t) => {
-            setSelected(id);
-            setCreating(false);
-            const target = view.trains.find((x) => x.id === id);
-            if (
-              target &&
-              target.line_id !== vl &&
-              view.lines.some((l) => l.id === target.line_id)
-            ) {
-              setLineId(target.line_id);
-            }
-            const span = win ? win[1] - win[0] : 60 * MINUTE;
-            setWin([t - span / 2, t + span / 2]);
-          }}
-        />
+        <ConflictList view={view} onPick={pickAt} />
       )}
     </>
   ) : null;

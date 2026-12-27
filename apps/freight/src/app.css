@@ -777,6 +777,31 @@ input[type="text"] {
 }
 
 /* 自動調整の設定（T-505） */
+/* 解けない競合の説明は長いので、出ている間は下ドックを高くする */
+.kr-shell:has(.kr-diagnosis) {
+  grid-template-rows: 40px 1fr 320px 26px;
+}
+body:has(.kr-diagnosis) .kr-toasts {
+  bottom: 380px;
+}
+.kr-diagnosis h3 {
+  margin: 8px 0 4px;
+  font-size: 1em;
+}
+.kr-diagnosis p {
+  margin: 4px 0;
+}
+.kr-diagnosis button {
+  margin-right: 4px;
+}
+.kr-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
 .kr-adjust-set {
   margin: 4px 0 8px;
 }

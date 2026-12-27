@@ -43,10 +43,13 @@ button:disabled { opacity: .5; cursor: default; }
 .kr-status { grid-area: status; display: flex; justify-content: space-between; align-items: center; padding: 0 10px; font-size: 12px; background: #eceff2; border-top: 1px solid var(--kr-line); }
 .kr-attribution { color: var(--kr-muted); }
 
-.kr-toasts { position: fixed; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 6px; z-index: 50; }
-.kr-toast { display: flex; gap: 10px; align-items: center; min-width: 260px; padding: 8px 10px; background: var(--kr-panel); border: 1px solid var(--kr-line); border-left-width: 5px; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+.kr-toasts { position: fixed; right: 16px; bottom: 40px; width: 300px; display: flex; flex-direction: column; gap: 6px; z-index: 50; pointer-events: none; }
+/* ワークスペースでは、右の欄と下ドックの操作を隠さないよう、中央の図の右下（出典の表示の上）に出す。
+   エラーは閉じるまで残るので、通知の下の図も操作できるようにする（押せるのは × だけ） */
+body:has(.kr-shell) .kr-toasts { right: 312px; bottom: 220px; }
+.kr-toast { display: flex; gap: 10px; align-items: center; padding: 8px 10px; overflow-wrap: anywhere; background: var(--kr-panel); border: 1px solid var(--kr-line); border-left-width: 5px; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
 .kr-toast > span { flex: 1; }
-.kr-toast button { border: none; padding: 0 4px; }
+.kr-toast button { border: none; padding: 0 4px; pointer-events: auto; }
 .kr-toast-info { border-left-color: var(--kr-accent); }
 .kr-toast-success { border-left-color: var(--kr-ok); }
 .kr-toast-warn { border-left-color: var(--kr-warn); }

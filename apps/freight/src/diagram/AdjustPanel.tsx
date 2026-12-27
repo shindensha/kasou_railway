@@ -1,7 +1,14 @@
-// 自動調整の操作（T-503〜T-506）：方針・方法・変更の許可・上限の設定、計算中の暫定解の表示と停止、結果。
-// trace: T-505, T-506
+// 自動調整の操作（T-503〜T-507）：方針・方法・変更の許可・上限の設定、計算中の暫定解の表示と停止、結果、
+// 解けなかったときの原因と対策の候補。
+// trace: T-505, T-506, T-507
 import { useEffect, useRef, useState } from "react";
-import { api, type AdjustProgress, type AdjustReport, type AdjustSettings } from "../ipc";
+import {
+  api,
+  type AdjustDiagnosis,
+  type AdjustProgress,
+  type AdjustReport,
+  type AdjustSettings,
+} from "../ipc";
 
 export const DEFAULT_SETTINGS: AdjustSettings = {
   policy: "express_first",
@@ -153,7 +160,9 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
         自動調整を計算しています（{Math.floor(sec)} 秒
         {now?.time_limit_s ? `／上限 ${now.time_limit_s} 秒` : ""}）
       </h2>
-      {b == null ? (
+      {now?.diagnosing ? (
+        <p>競合のないダイヤが見つからないので、原因と対策を調べています。</p>
+      ) : b == null ? (
         <p>競合を順に調べています。</p>
       ) : b.unplaced > 0 ? (
         <p>まだ {b.unplaced} 本の列車が入りません。</p>
@@ -165,7 +174,7 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
       <div className="kr-row">
         <button
           type="button"
-          disabled={stopping || b == null || b.unplaced > 0}
+          disabled={stopping || now?.diagnosing || b == null || b.unplaced > 0}
           onClick={() => stop(true)}
         >
           ここまでの案を使う
@@ -178,8 +187,65 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
   );
 }
 
-/** 自動調整の結果：採った案と J、解けなければ理由。 */
-export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) {
+/** 解けない競合の説明：場所・矛盾している制約・対策の候補（T-507、DES-06 §7） */
+function Diagnosis(p: { d: AdjustDiagnosis; onPick?: (train: number, at: number | null) => void }) {
+  return (
+    <div className="kr-diagnosis">
+      {p.d.conflicts.map((c, i) => (
+        <section key={i} aria-label={`解決できない競合 ${i + 1}`}>
+          <h3>解決できない競合：{c.place}</h3>
+          <p>
+            関係する列車：
+            {c.trains.map((t) => (
+              <button key={t.id} type="button" onClick={() => p.onPick?.(t.id, c.at_ms)}>
+                {t.number}
+              </button>
+            ))}
+          </p>
+          <p>
+            {c.minimal
+              ? "次の条件が重なっているので、競合をなくせません："
+              : "次の条件の中に原因があります（時間内に絞り切れず、関係のないものも混じっています）："}
+          </p>
+          <ul>
+            {c.causes.map((x, j) => (
+              <li key={`${j}-${x}`}>{x}</li>
+            ))}
+          </ul>
+          {c.fixes.length > 0 ? (
+            <>
+              <p>対策の候補（どれか1つ。J は影響の大きさで、小さいほど良い）：</p>
+              <ol>
+                {c.fixes.map((f, k) => (
+                  <li key={k}>
+                    {f.text} → {f.effect}（J = {f.j.toFixed(1)}）
+                    {f.builds ? <span className="kr-tag">建設が必要</span> : null}
+                    {f.solves_all === true ? null : (
+                      <span className="kr-small">
+                        {f.solves_all === false
+                          ? " ほかの所にも対策が要ります"
+                          : " 路線全体で解けるかは、時間内に確かめられませんでした"}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </>
+          ) : null}
+        </section>
+      ))}
+      {p.d.note ? <p className="kr-warn">{p.d.note}</p> : null}
+    </div>
+  );
+}
+
+/** 自動調整の結果：採った案と J、解けなければ理由と、原因・対策の候補。 */
+export function AdjustSummary(p: {
+  report: AdjustReport;
+  onClose: () => void;
+  /** 原因の列車を押した（`at` は競合の時刻） */
+  onPick?: (train: number, at: number | null) => void;
+}) {
   const r = p.report;
   const how = r.global ? "全体最適化" : "自動調整";
   const box = useRef<HTMLElement>(null);
@@ -204,6 +270,7 @@ export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) 
         </p>
       ) : null}
       {r.reason ? <p className="kr-warn">{r.reason}</p> : null}
+      {r.diagnosis ? <Diagnosis d={r.diagnosis} onPick={p.onPick} /> : null}
       {r.steps.length > 0 ? (
         <ol>
           {r.steps.map((s, i) => (
@@ -211,7 +278,9 @@ export function AdjustSummary(p: { report: AdjustReport; onClose: () => void }) 
           ))}
         </ol>
       ) : null}
-      <p className="kr-small">「元に戻す」で調整の前に戻せます。</p>
+      <p className="kr-small">
+        {r.solved ? "「元に戻す」で調整の前に戻せます。" : "ダイヤは変えていません。"}
+      </p>
       <button type="button" onClick={p.onClose}>
         閉じる
       </button>
