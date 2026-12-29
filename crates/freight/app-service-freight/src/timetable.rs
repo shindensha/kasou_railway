@@ -2943,9 +2943,14 @@ pub(crate) mod tests {
         to_c.stops = vec![b_stop];
         let e = save_train(&mut d, &n, &s, &to_c).unwrap_err();
         assert_eq!(e.code, "E-TT-505");
-        assert!(e.message_ja.contains("高さが建築限界を超えます"), "{}", e.message_ja);
         assert!(
-            e.message_ja.contains("コキB 9 に積んだ 40ft 背高 コンテナ MC-0001"),
+            e.message_ja.contains("高さが建築限界を超えます"),
+            "{}",
+            e.message_ja
+        );
+        assert!(
+            e.message_ja
+                .contains("コキB 9 に積んだ 40ft 背高 コンテナ MC-0001"),
             "{}",
             e.message_ja
         );
@@ -2960,7 +2965,10 @@ pub(crate) mod tests {
             is_102 && w.contains("高さが建築限界を超えます") && w.contains("MC-0001")
         });
         assert!(has_height_warn, "{:?}", v.warnings);
-        let has_conflict = v.conflicts.iter().any(|c| c.numbers.iter().any(|num| num == "102"));
+        let has_conflict = v
+            .conflicts
+            .iter()
+            .any(|c| c.numbers.iter().any(|num| num == "102"));
         assert!(has_conflict, "{:?}", v.conflicts);
     }
 
