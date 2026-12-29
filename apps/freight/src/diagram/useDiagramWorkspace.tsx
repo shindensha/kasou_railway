@@ -4,14 +4,18 @@
 // データを見るので、セルを直すと図表も描き直す。図表ではスジのドラッグで平行移動・停車時間の
 // 変更（T-406）、ダブルクリックで時刻表を開く。
 // 図表と時刻表の同期（T-407）：どちらの編集も結果のデータ1つを両方が描く。選んだ列車も両方で合わせる。
-// trace: T-405, T-502, T-401, T-402, T-404, T-406, T-407
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+// 自動調整の結果は変更案として下ドックで比べ、採用したときにはじめてダイヤが変わる（T-508）。
+// trace: T-405, T-502, T-401, T-402, T-404, T-406, T-407, T-508
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
+  type AdjustRelax,
   type AdjustReport,
+  type AdjustSettings,
   type CellEdit,
   type DiagramView,
+  type Proposal,
   type TrainInput,
   type TrainView,
 } from "../ipc";
@@ -20,6 +24,8 @@ import { fitWindow, fmtTime, MINUTE } from "./draw";
 import { isStale, markSync, shareTrains, windowFor } from "./sync";
 import { TimetableGrid } from "./TimetableGrid";
 import { AdjustControls, AdjustRunning, AdjustSummary } from "./AdjustPanel";
+import { overlay, sameTrains } from "./proposal";
+import { ProposalPanel } from "./ProposalPanel";
 import { TrainForm } from "./TrainForm";
 import { scrollFor, useScroll, visibleRange } from "./windowing";
 
@@ -193,10 +199,31 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   adjustingRef.current = adjusting;
   const projectOpenRef = useRef(hasProject);
   projectOpenRef.current = hasProject;
-  const [report, setReport] = useState<AdjustReport | null>(null);
-  const [dockTab, setDockTab] = useState<"conflicts" | "grid">("conflicts");
+  /** 案ができなかったときの説明と、そのときに当てていた対策 */
+  const [report, setReport] = useState<{ r: AdjustReport; relaxed: string[] } | null>(null);
+  /** 最後に実行した自動調整の設定と対策（対策を足してもう一度計算するのに使う） */
+  const lastRun = useRef<{ set: AdjustSettings; relax: AdjustRelax[] } | null>(null);
+  /** 変更案と、案を作ったときの列車 */
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [baseTrains, setBaseTrains] = useState<TrainView[]>([]);
+  const [current, setCurrent] = useState<number | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  const [compare, setCompare] = useState(true);
+  const [dockTab, setDockTab] = useState<"conflicts" | "grid" | "proposals">("conflicts");
   const [reveal, setReveal] = useState<{ id: number; seq: number } | null>(null);
   const refresh = useCallback(() => setTick((x) => x + 1), []);
+  /** 案の一覧を入れ替え、`id` の案を見る */
+  const showProposals = (list: Proposal[], id: number | null) => {
+    const c = list.find((x) => x.id === id) ?? list[0];
+    setProposals(list);
+    setCurrent(c?.id ?? null);
+    setPicked(new Set(c?.trains.map((t) => t.id)));
+    if (!c) setDockTab((t) => (t === "proposals" ? "conflicts" : t));
+  };
+  const clearResult = () => {
+    setReport(null);
+    showProposals([], null);
+  };
   const shown = useRef(view);
   /** 結果を待っている編集を送った時刻 */
   const sentAt = useRef<number | null>(null);
@@ -245,7 +272,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
         setSelected(null);
         setCreating(false);
         setWin(null);
-        setReport(null);
+        clearResult();
         setReveal(null);
       }
       return;
@@ -345,7 +372,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
       setWin(null);
-      setReport(null);
+      clearResult();
       setReveal(null);
       return;
     }
@@ -367,6 +394,96 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       t.id == null ? `列車 ${t.number} を作りました` : `列車 ${t.number} を保存しました`,
     );
 
+  const cur = proposals.find((p) => p.id === current) ?? null;
+  const stale = useMemo(
+    () => proposals.length > 0 && !sameTrains(baseTrains, view.trains),
+    [proposals, baseTrains, view.trains],
+  );
+  const shownOver = compare && !stale && dockTab === "proposals" ? cur : null;
+  const over = useMemo(
+    () => (shownOver ? overlay(view, shownOver, picked) : null),
+    [view, shownOver, picked],
+  );
+
+  /** 自動調整を計算し、変更案を並べる。ダイヤは変えない */
+  const runAdjust = (set: AdjustSettings, relax: AdjustRelax[]) => {
+    if (vl == null || !begin()) return;
+    const base = shown.current.trains;
+    lastRun.current = { set, relax };
+    setAdjusting(true);
+    setReport(null);
+    api.trainsAdjust({ line_id: vl, relax, ...set }).then(
+      (r) => {
+        finish();
+        setAdjusting(false);
+        if (!projectOpenRef.current) return;
+        // 待つ間に別の路線の列車を選んでいたら、その路線の図表のままにする
+        if (lineRef.current != null && lineRef.current !== vl) return;
+        if (r.proposals.length > 0) setBaseTrains(base);
+        showProposals(r.proposals, r.pick ?? current);
+        if (r.pick != null) {
+          setDockTab("proposals");
+          setCompare(true);
+          toast.success(
+            `変更案を ${r.proposals.length} 件並べました。採用するまでダイヤは変わりません`,
+          );
+          return;
+        }
+        setReport({ r: r.report, relaxed: r.relaxed });
+        if (r.report.solved) {
+          toast.info("自動調整で変える列車はありませんでした");
+        } else if (r.report.stopped) {
+          toast.info(r.report.reason ?? "自動調整をやめました");
+        } else if (r.report.diagnosis) {
+          toast.warn("自動調整できません。原因と対策の候補を下に出しました");
+        } else {
+          toast.error(`自動調整できません：${r.report.reason ?? ""}`);
+        }
+      },
+      (e: ApiError) => {
+        finish();
+        setAdjusting(false);
+        if (projectOpenRef.current) toast.error(formatApiError(e));
+      },
+    );
+  };
+  const accept = (p: Proposal, trains: number[] | null) => {
+    if (!begin()) return;
+    api.proposalAccept({ id: p.id, trains }).then(
+      (v) => {
+        finish();
+        if (!projectOpenRef.current) return;
+        putEdited(v);
+        clearResult();
+        const n = trains?.length ?? p.trains.length;
+        const rest =
+          v.conflicts.length > 0
+            ? `競合が ${v.conflicts.length} 件残っています`
+            : "競合はありません";
+        toast.success(`変更案を採用し、列車 ${n} 本を変えました。${rest}`);
+      },
+      (e: ApiError) => {
+        finish();
+        if (projectOpenRef.current) toast.error(formatApiError(e));
+      },
+    );
+  };
+  const reject = (id: number | null) => {
+    if (!begin()) return;
+    api.proposalReject(id).then(
+      (list) => {
+        finish();
+        if (!projectOpenRef.current) return;
+        showProposals(list, current);
+        toast.info("変更案を却下しました。ダイヤは変えていません");
+      },
+      (e: ApiError) => {
+        finish();
+        if (projectOpenRef.current) toast.error(formatApiError(e));
+      },
+    );
+  };
+
   const right = !hasProject ? (
     <p className="kr-muted">プロジェクトを開くと、ダイヤを作れます。</p>
   ) : (
@@ -380,7 +497,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onChange={(e) => {
             setLineId(Number(e.target.value));
             setWin(null);
-            setReport(null);
+            clearResult();
             setReveal(null);
           }}
         >
@@ -425,34 +542,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           view.conflicts.length === 0 ||
           view.trains.filter((t) => t.on_line).length < 2
         }
-        onRun={(set) => {
-          if (vl == null || !begin()) return;
-          setAdjusting(true);
-          setReport(null);
-          api.trainsAdjust({ line_id: vl, ...set }).then(
-            (r) => {
-              finish();
-              setAdjusting(false);
-              if (!projectOpenRef.current) return;
-              putEdited(r.diagram);
-              setReport(r.report);
-              if (r.report.solved) {
-                toast.success(`自動調整：列車 ${r.report.changed} 本を変えました`);
-              } else if (r.report.stopped) {
-                toast.info(r.report.reason ?? "自動調整をやめました");
-              } else if (r.report.diagnosis) {
-                toast.warn("自動調整できません。原因と対策の候補を下に出しました");
-              } else {
-                toast.error(`自動調整できません：${r.report.reason ?? ""}`);
-              }
-            },
-            (e: ApiError) => {
-              finish();
-              setAdjusting(false);
-              if (projectOpenRef.current) toast.error(formatApiError(e));
-            },
-          );
-        }}
+        onRun={(set) => runAdjust(set, [])}
       />
       {creating ? (
         <TrainForm
@@ -545,7 +635,8 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
   const center =
     hasProject && view.stations.length >= 2 ? (
       <DiagramCanvas
-        view={view}
+        view={over?.view ?? view}
+        ghosts={over?.ghosts}
         window={win ?? fitWindow(view)}
         onWindow={setWin}
         selected={selected}
@@ -557,11 +648,18 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           // 開いている時刻表も、その列車の向き（上り・下り）に合わせる
           if (dockTab === "grid") setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
         }}
-        onShift={(train, dt) =>
-          applyView(() => api.trainsShift({ view_line: vl, ids: [train], delta_ms: dt }))
+        // 変更案を重ねている間は、スジをつかめない（今のダイヤの編集と紛れるため）
+        onShift={
+          over
+            ? undefined
+            : (train, dt) =>
+                applyView(() => api.trainsShift({ view_line: vl, ids: [train], delta_ms: dt }))
         }
-        onDragStop={(train, station, dep) =>
-          applyView(() => api.trainDragStop({ view_line: vl, train, station, dep_ms: dep }))
+        onDragStop={
+          over
+            ? undefined
+            : (train, station, dep) =>
+                applyView(() => api.trainDragStop({ view_line: vl, train, station, dep_ms: dep }))
         }
         onOpen={(id) => {
           setSelected(id);
@@ -590,7 +688,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     const target = view.trains.find((x) => x.id === id);
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
-      setReport(null);
+      clearResult();
       setReveal(null);
     } else if (dockTab === "grid") {
       setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
@@ -604,7 +702,13 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
       {adjusting ? <AdjustRunning /> : null}
       {report ? (
         <AdjustSummary
-          report={report}
+          report={report.r}
+          relaxed={report.relaxed}
+          busy={busy || adjusting}
+          onFix={(more) => {
+            const last = lastRun.current;
+            if (last) runAdjust(last.set, [...last.relax, ...more]);
+          }}
           onClose={() => setReport(null)}
           onPick={(id, t) => (t == null ? selectTrain(id) : pickAt(id, t))}
         />
@@ -614,6 +718,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           [
             ["conflicts", `競合（${view.conflicts.length}）`],
             ["grid", "時刻表"],
+            ...(cur ? [["proposals", `変更案（${proposals.length}）`] as const] : []),
           ] as const
         ).map(([id, label]) => (
           <button
@@ -643,6 +748,22 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
             showTrain(id);
           }}
           onEdit={editCell}
+        />
+      ) : dockTab === "proposals" && cur ? (
+        <ProposalPanel
+          view={view}
+          proposals={proposals}
+          current={cur}
+          picked={picked}
+          compare={compare}
+          stale={stale}
+          busy={busy || adjusting}
+          onCurrent={(id) => showProposals(proposals, id)}
+          onPicked={setPicked}
+          onCompare={setCompare}
+          onAccept={(ids) => accept(cur, ids)}
+          onReject={reject}
+          onTrain={selectTrain}
         />
       ) : (
         <ConflictList view={view} onPick={pickAt} />

@@ -3,22 +3,21 @@
 //!
 //! - 方法は「自動」（局所修復で解き、解けない・駅に入りきらないときだけ全体最適化）・「局所だけ」・
 //!   「全体最適化」（[`Method`]）
-//! - 計算は書き込みスレッドの外で行う（長い計算の間も画面の読み書きを止めない）。計算の間にダイヤか
-//!   線路が変わっていたら、書き戻さずに E-TT-508
+//! - 計算は書き込みスレッドの外で行う（長い計算の間も画面の読み書きを止めない）。結果は書き込まず、
+//!   変更案（[`crate::proposal`]、T-508）にする。計算の間にダイヤか線路が変わっていたら E-TT-508
+//! - 局所修復がすぐ解けたら、ほかの方針の案も作って並べる
 //! - 進み具合（暫定解）の読み取りと、途中で止める操作は [`AdjustControl`]
 //! - 解けなければ、続けて原因と対策を調べる（[`crate::diagnosis`]、T-507）
 //!
-//! trace: T-503, T-504, T-505, T-506, T-507
+//! trace: T-503, T-504, T-505, T-506, T-507, T-508
 
 use crate::api::ApiResult;
-use crate::diagnosis::{explain, DiagnosisView};
+use crate::diagnosis::{explain, relax_texts, DiagnosisView};
 use crate::network::Network;
+use crate::proposal::{relax, Base, Draft, ProposalView, Proposals, Relax};
 use crate::runpath::line_steps;
 use crate::stock::StockData;
-use crate::timetable::{
-    changes, check_order, diagram, err, line_stations, load, train_dyn, DiagramView, LineStation,
-    TimetableData,
-};
+use crate::timetable::{check_order, err, line_stations, train_dyn, LineStation, TimetableData};
 use rail_core::CancelToken;
 use rail_opt::global::{optimize, station_overloads, GlobalLimits, GlobalStatus, Incumbent, Problem};
 use rail_opt::MilpSolver;
@@ -29,7 +28,7 @@ use rail_timetable::{StopKind, TimeMs};
 use rail_track::SegmentId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// 解き方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,13 +145,22 @@ struct Running {
     time_limit_s: f64,
 }
 
-/// 実行中の調整（同時に1つだけ）。
+/// 実行中の調整（同時に1つだけ）と、できた変更案。
 #[derive(Default)]
-pub struct AdjustControl(Mutex<Option<Running>>);
+pub struct AdjustControl {
+    run: Mutex<Option<Running>>,
+    proposals: Mutex<Proposals>,
+}
 
 impl AdjustControl {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
-        match self.0.lock() {
+        match self.run.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+    pub(crate) fn proposals(&self) -> std::sync::MutexGuard<'_, Proposals> {
+        match self.proposals.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         }
@@ -216,6 +224,7 @@ impl Drop for Finish<'_> {
 
 // ---- 問題に直す ----
 
+#[derive(Clone)]
 pub(crate) struct LineProblem {
     pub(crate) pb: Problem,
     pub(crate) ls: Vec<LineStation>,
@@ -595,6 +604,55 @@ const LOCAL_MAX: usize = 200;
 
 // ---- 書き戻す ----
 
+/// 番線を選ぶ停車：着・発と、試す順の番線
+struct Berth {
+    id: i64,
+    k: usize,
+    arr: TimeMs,
+    dep: TimeMs,
+    order: Vec<i64>,
+}
+
+impl Berth {
+    /// 番線 `x` が、前後に `gap` をあけて空いているか
+    fn clear(&self, x: i64, taken: &[(i64, TimeMs, TimeMs)], gap: TimeMs) -> bool {
+        !taken
+            .iter()
+            .any(|&(y, a, d)| y == x && self.arr < d.max(a + 1) + gap && a < self.dep.max(self.arr + 1) + gap)
+    }
+}
+
+/// 番線の選び直しで試す回数の上限（在線が重なるひとまとまりごと）
+const TRIES: usize = 20_000;
+
+/// 在線が重なるひとまとまりの列車の番線を、どれも重ならないように選ぶ（好みの順に試し、行き詰まったら
+/// 前の列車を選び直す）。`taken` には、選べたときだけ足す。
+fn assign(list: &[Berth], taken: &mut Vec<(i64, TimeMs, TimeMs)>, gap: TimeMs) -> Option<Vec<i64>> {
+    let base = taken.len();
+    let mut next = vec![0_usize; list.len()];
+    let mut i = 0;
+    for _ in 0..TRIES {
+        let Some(b) = list.get(i) else {
+            return Some(taken[base..].iter().map(|x| x.0).collect());
+        };
+        let found = (next[i]..b.order.len()).find(|&n| b.clear(b.order[n], taken, gap));
+        if let Some(n) = found {
+            taken.push((b.order[n], b.arr, b.dep));
+            next[i] = n + 1;
+            i += 1;
+        } else {
+            next[i] = 0;
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+            taken.pop();
+        }
+    }
+    taken.truncate(base);
+    None
+}
+
 /// 番線を選び直す停車：（着, 列車, 位置, 発, 待つか）
 type Choice = (TimeMs, i64, usize, TimeMs, bool);
 
@@ -658,7 +716,9 @@ fn apply(
                 continue;
             };
             let middle = k > 0 && k + 1 < n;
-            if middle && s.kind != StopKind::Pass && !s.track_pinned && lp.pb.params.allow_track_change {
+            // 「自動調整で変えない」列車は、番線も変えない（ほかの列車がよける。AC-06-5）
+            let movable = !rec.no_auto && !s.track_pinned && lp.pb.params.allow_track_change;
+            if middle && s.kind != StopKind::Pass && movable {
                 let waits = tm.new_stops.contains(&k)
                     || tm.refuge.contains(&k)
                     || (dp - a > rt.dwell_ms[k].unwrap_or(0) && s.track.is_none());
@@ -672,7 +732,8 @@ fn apply(
         list.sort_unstable();
         let taken = used.entry(j).or_default();
         let main = lp.main[j];
-        for (a, id, k, dp, waits) in list {
+        let mut berths = Vec::new();
+        for (arr, id, k, dep, waits) in list {
             let Some(rec) = d.trains.get(&id) else { continue };
             let compat = stock.map(|st| train_dyn(st, rec).0);
             let fits = |x: i64| {
@@ -684,28 +745,59 @@ fn apply(
             let cur = rec.stops[k].track.or(main);
             let loops = lp.loops[j].iter().copied();
             // 待つ列車は本線でない番線から、ほかは今の番線から探す（空きがなければ本線も候補にする）
-            let order: Vec<i64> = if waits {
+            let all: Vec<i64> = if waits {
                 loops.chain(cur).chain(main).collect()
             } else {
                 cur.into_iter().chain(loops).chain(main).collect()
             };
-            let order: Vec<i64> = order.into_iter().filter(|&x| Some(x) == cur || fits(x)).collect();
-            let clear = |x: i64, gap: TimeMs| {
-                !taken
-                    .iter()
-                    .any(|(y, a2, d2)| *y == x && a < d2.max(&(a2 + 1)) + gap && *a2 < dp.max(a + 1) + gap)
-            };
-            let pick = order
+            let mut order: Vec<i64> = Vec::new();
+            for x in all {
+                if !order.contains(&x) && (Some(x) == cur || fits(x)) {
+                    order.push(x);
+                }
+            }
+            if !order.is_empty() {
+                berths.push(Berth {
+                    id,
+                    k,
+                    arr,
+                    dep,
+                    order,
+                });
+            }
+        }
+        // 在線の時間が離れている所で分けて、まとまりごとに選ぶ
+        let mut rest = berths.as_slice();
+        while !rest.is_empty() {
+            let mut end = TimeMs::MIN;
+            let n = rest
                 .iter()
-                .find(|x| clear(**x, TRACK_GAP_MS))
-                .or_else(|| order.iter().find(|x| clear(**x, 0)))
-                .or(order.first())
-                .copied();
-            let Some(x) = pick else { continue };
-            taken.push((x, a, dp));
-            if let Some(rec) = d.trains.get_mut(&id) {
-                if Some(x) != cur {
-                    rec.stops[k].track = Some(x);
+                .position(|b| {
+                    let split = end != TimeMs::MIN && b.arr >= end + TRACK_GAP_MS;
+                    end = end.max(b.dep).max(b.arr + 1);
+                    split
+                })
+                .unwrap_or(rest.len());
+            let (group, tail) = rest.split_at(n);
+            rest = tail;
+            let picked = assign(group, taken, TRACK_GAP_MS)
+                .or_else(|| assign(group, taken, 0))
+                .unwrap_or_else(|| {
+                    // 重ならない選び方がない：列車ごとに、空いている番線か好みのはじめの番線
+                    let mut out = Vec::new();
+                    for b in group {
+                        let x = b.order.iter().copied().find(|&x| b.clear(x, taken, 0));
+                        let x = x.unwrap_or(b.order[0]);
+                        taken.push((x, b.arr, b.dep));
+                        out.push(x);
+                    }
+                    out
+                });
+            for (b, x) in group.iter().zip(picked) {
+                if let Some(s) = d.trains.get_mut(&b.id).and_then(|t| t.stops.get_mut(b.k)) {
+                    if Some(x) != s.track.or(main) {
+                        s.track = Some(x);
+                    }
                 }
             }
         }
@@ -716,8 +808,7 @@ fn apply(
         .count())
 }
 
-/// 路線 `line_id` の駅を連続して通る列車を調整する（計算と書き込みを続けて行う。計算の結果だけを使う
-/// 場合は [`run_adjust`]）。
+/// 路線 `line_id` の駅を連続して通る列車を調整し、`d` に当てる（変更案として作る場合は [`run_adjust`]）。
 pub fn adjust_line(
     d: &mut TimetableData,
     net: &Network,
@@ -764,20 +855,74 @@ fn commit(
     ("自動調整（変更なし）".into(), r)
 }
 
+// ---- 変更案を作る ----
+
+/// 局所修復がこれより早く解けたら、ほかの方針の案も作る [ms]
+const ALT_MS: u64 = 2_000;
+
+fn policy_name(p: Policy) -> &'static str {
+    match p {
+        Policy::ExpressFirst => "急行列車優先",
+        Policy::FirstCome => "先着列車優先",
+        Policy::MinDelay => "遅れの合計を最小に",
+    }
+}
+
+/// ほかの方針での局所修復の案（駅に入りきらないものは除く）。
+fn alternatives(
+    lp: &LineProblem,
+    set: &AdjustSettings,
+    main: &Solved,
+    solver: &dyn MilpSolver,
+    cancel: &CancelToken,
+) -> Vec<(AdjustSettings, LineProblem, Solved)> {
+    if main.schedule.is_none() || main.report.global || main.report.elapsed_ms > ALT_MS {
+        return Vec::new();
+    }
+    [Policy::ExpressFirst, Policy::FirstCome, Policy::MinDelay]
+        .into_iter()
+        .filter(|p| *p != set.policy && !cancel.is_cancelled())
+        .filter_map(|policy| {
+            let alt = AdjustSettings {
+                policy,
+                method: Method::Local,
+                ..set.clone()
+            };
+            let mut lp = lp.clone();
+            lp.pb.params = alt.params();
+            let s = solve(&lp, &alt, solver, cancel, &mut |_| {});
+            let fits = s
+                .schedule
+                .as_ref()
+                .is_some_and(|x| station_overloads(&lp.pb, x).is_empty());
+            fits.then_some((alt, lp, s))
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AdjustInput {
     pub line_id: i64,
     #[serde(flatten)]
     pub settings: AdjustSettings,
+    /// 先に当てる対策（解けなかったときの候補から選んだもの）
+    #[serde(default)]
+    pub relax: Vec<Relax>,
 }
 
+/// 自動調整の結果。ダイヤはまだ変えていない。
 #[derive(Debug, Clone, Serialize)]
 pub struct AdjustView {
-    pub diagram: DiagramView,
     pub report: AdjustReport,
+    /// 並べて比べる変更案（良い順。前の実行の案も、ダイヤが同じなら残る）
+    pub proposals: Vec<ProposalView>,
+    /// 今回の設定での案
+    pub pick: Option<u64>,
+    /// 当てた対策
+    pub relaxed: Vec<String>,
 }
 
-/// 自動調整をして、元に戻せる1つの操作で書き込む。計算の間、書き込みスレッドは空いている。
+/// 自動調整を計算し、変更案を作る。プロジェクトには書き込まない（採用は [`crate::proposal::run_accept`]）。
 pub fn run_adjust(
     w: &crate::Writer,
     ctl: &AdjustControl,
@@ -787,57 +932,113 @@ pub fn run_adjust(
     i.settings.check()?;
     let cancel = ctl.begin(i.settings.time_limit_s)?;
     let _finish = Finish(ctl);
-    let (net, stock, old) = w.call(|st| {
-        let s = st.store.as_ref().ok_or_else(crate::writer::no_project)?;
-        ApiResult::Ok((
-            crate::network::load(s.conn())?,
-            crate::stock::load(s.conn())?,
-            load(s.conn())?,
-        ))
-    })??;
-    let lp = line_problem(&old, &net, Some(&stock), i.line_id, &i.settings)?;
-    let mut solved = solve(&lp, &i.settings, solver, &cancel, &mut |x| ctl.better(x));
+    let base = Arc::new(w.call(|st| Base::load(st))??);
+    ctl.proposals().keep_only(&base, i.line_id);
+    let (mut from, mut set) = (base.old.clone(), i.settings.clone());
+    relax(&mut from, &mut set, &i.relax)?;
+    if !i.relax.is_empty() && set.method == Method::Auto {
+        // 対策の候補は最も良い待ち方の J を出しているので、それと同じ解き方にする
+        set.method = Method::Global;
+    }
+    set.check()?;
+    let (net, stock) = (&base.net, Some(&base.stock));
+    let lp = line_problem(&from, net, stock, i.line_id, &set)?;
+    let relaxed = relax_texts(&base.old, &lp, &i.relax);
+    let mut solved = solve(&lp, &set, solver, &cancel, &mut |x| ctl.better(x));
     if solved.schedule.is_none() && !cancel.is_cancelled() {
         ctl.diagnosing();
-        solved.explain(&old, &lp, &i.settings, solver, &cancel);
+        solved.explain(&from, &lp, &set, solver, &cancel);
     }
+    let others = alternatives(&lp, &set, &solved, solver, &cancel);
+    let mut drafts = Vec::new();
+    let mut report = None;
     if ctl.discarded() {
-        solved = Solved {
-            unplaced: Vec::new(),
-            first: None,
-            schedule: None,
-            report: AdjustReport {
-                reason: Some("中止しました（ダイヤは変えていません）".into()),
-                stopped: true,
-                ..AdjustReport::default()
-            },
-        };
-    }
-    w.call(move |st| {
-        let s = st.store.as_mut().ok_or_else(crate::writer::no_project)?;
-        let now_net = crate::network::load(s.conn())?;
-        let now_stock = crate::stock::load(s.conn())?;
-        let now = load(s.conn())?;
-        let mut new = now.clone();
-        if solved.schedule.is_some() {
-            let same = now == old
-                && crate::netmodel::to_rows(&now_net) == crate::netmodel::to_rows(&net)
-                && now_stock == stock;
-            if !same {
-                return Err(err(
-                    508,
-                    "自動調整の計算の間にダイヤ・線路・編成が変わったので、結果を使いませんでした。もう一度実行してください",
-                ));
+        report = Some(AdjustReport {
+            reason: Some("中止しました（ダイヤは変えていません）".into()),
+            stopped: true,
+            ..AdjustReport::default()
+        });
+    } else {
+        for (set, lp, s) in std::iter::once((set.clone(), lp, solved)).chain(others) {
+            let mut new = from.clone();
+            let schedule = s.schedule.clone();
+            let mut r = commit(&mut new, net, stock, &lp, s).1;
+            r.changed = (base.old.trains.iter())
+                .filter(|(id, t)| new.trains.get(id) != Some(t))
+                .count();
+            report.get_or_insert_with(|| r.clone());
+            if let (Some(schedule), true) = (schedule, r.solved) {
+                let how = if r.global {
+                    "全体最適化"
+                } else {
+                    "局所修復"
+                };
+                drafts.push(Draft {
+                    title: format!("{}・{how}", policy_name(set.policy)),
+                    relaxed: relaxed.clone(),
+                    new,
+                    plan: lp.pb.trains,
+                    schedule,
+                    report: r,
+                });
             }
         }
-        let (label, report) = commit(&mut new, &net, Some(&stock), &lp, solved);
-        let e = changes(label, &now, &new);
-        if !e.changes.is_empty() {
-            st.history.execute(s, Box::new(e))?;
+    }
+    let mut pick = None;
+    if !drafts.is_empty() {
+        let mine = base.clone();
+        if !w.call(move |st| ApiResult::Ok(Base::load(st)?.same(&mine)))?? {
+            return Err(err(
+                508,
+                "自動調整の計算の間にダイヤ・線路・編成が変わったので、結果を使いませんでした。もう一度実行してください",
+            ));
         }
-        Ok(AdjustView {
-            diagram: diagram(&now_net, &now_stock, &new, Some(i.line_id)),
-            report,
-        })
-    })?
+        let mut g = ctl.proposals();
+        // はじめの案が、今回の設定での案
+        for (k, x) in drafts.into_iter().enumerate() {
+            let main = report.as_ref().is_some_and(|r| r.solved) && k == 0;
+            let id = g.add(&base, i.line_id, x);
+            if main {
+                pick = id;
+            }
+        }
+        g.rank(&set.params(), pick);
+    }
+    let proposals = ctl.proposals().views();
+    Ok(AdjustView {
+        report: report.unwrap_or_default(),
+        proposals,
+        pick,
+        relaxed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn berth(id: i64, arr: TimeMs, dep: TimeMs, order: &[i64]) -> Berth {
+        Berth {
+            id,
+            k: 1,
+            arr,
+            dep,
+            order: order.to_vec(),
+        }
+    }
+
+    /// 後の列車が動かせない列車とぶつかるなら、前の列車の番線を選び直す
+    #[test]
+    fn assign_goes_back_when_stuck() {
+        // 番線1には 200 から動かせない列車がいる。2本目は番線2しか使えないので、1本目は好みの2を譲る
+        let list = [berth(1, 0, 150, &[2, 1]), berth(2, 100, 300, &[1, 2])];
+        let mut taken = vec![(1, 200, 400)];
+        assert_eq!(assign(&list, &mut taken, 0), Some(vec![1, 2]));
+        assert_eq!(taken.len(), 3);
+        // 選び方がなければ、何も足さない
+        let list = [berth(1, 0, 250, &[2, 1]), berth(2, 100, 300, &[1, 2])];
+        let mut taken = vec![(1, 200, 400)];
+        assert_eq!(assign(&list, &mut taken, 0), None);
+        assert_eq!(taken, [(1, 200, 400)]);
+    }
 }

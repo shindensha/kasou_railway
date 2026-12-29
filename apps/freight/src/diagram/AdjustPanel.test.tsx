@@ -1,4 +1,4 @@
-// trace: T-505, T-506, T-507
+// trace: T-505, T-506, T-507, T-508
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdjustProgress } from "../ipc";
@@ -43,9 +43,16 @@ describe("自動調整の設定（T-505）", () => {
       allow_track_change: false,
       time_limit_s: 60,
     });
+    // Ctrl+Shift+A でも実行できる
+    onRun.mockClear();
+    fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    expect(onRun).toHaveBeenCalledTimes(1);
     // 範囲の外の上限では押せない
     fireEvent.change(screen.getByLabelText("計算時間の上限"), { target: { value: "3" } });
     expect((run as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "A", ctrlKey: true, shiftKey: true });
+    expect(onRun).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/5〜600 秒/)).toBeTruthy();
   });
 });
@@ -108,32 +115,7 @@ describe("計算中の表示（T-506）", () => {
   });
 });
 
-it("全体最適化の結果：最適・遅れ・止めた時点の案", () => {
-  render(
-    <AdjustSummary
-      report={{
-        solved: true,
-        steps: ["列車 8091：終着が 2 分 50 秒 遅れる"],
-        j: 206,
-        changed: 2,
-        reason: null,
-        global: true,
-        optimal: true,
-        delay_s: 170,
-        max_delay_s: 170,
-        elapsed_ms: 1234,
-        stopped: true,
-        solver: "cp-sat",
-        milps: 12,
-      }}
-      onClose={vi.fn()}
-    />,
-  );
-  const t = screen.getByLabelText("自動調整の結果").textContent!;
-  expect(t).toContain("全体最適化：列車 2 本を変更（J = 206.0、最適）");
-  expect(t).toContain(
-    "遅れの合計 2分50秒・最大 2分50秒、計算 1.2 秒（CP-SAT を 12 回使用）（途中で止めた時点の案）",
-  );
+it("秒の表示", () => {
   expect(fmtSec(59.6)).toBe("1分");
   expect(fmtSec(-5)).toBe("0秒");
   expect(fmtSec(Number.NaN)).toBe("0秒");
@@ -158,8 +140,8 @@ it("scrollIntoView が Promise を返すブラウザー（WebView2）でも、�
     };
     const v = render(<AdjustSummary report={report} onClose={vi.fn()} />);
     // 次の結果に替わるとき・消えるときに後片付けが走る
-    v.rerender(<AdjustSummary report={{ ...report, changed: 2 }} onClose={vi.fn()} />);
-    expect(screen.getByLabelText("自動調整の結果").textContent).toContain("2 本を変更");
+    v.rerender(<AdjustSummary report={{ ...report, solved: false }} onClose={vi.fn()} />);
+    expect(screen.getByLabelText("自動調整の結果").textContent).toContain("解けませんでした");
     expect(() => v.unmount()).not.toThrow();
   } finally {
     Element.prototype.scrollIntoView = orig;
@@ -168,6 +150,7 @@ it("scrollIntoView が Promise を返すブラウザー（WebView2）でも、�
 
 it("解けないとき：原因と対策の候補を出し、列車を押すと選べる（T-507）", () => {
   const onPick = vi.fn();
+  const onFix = vi.fn();
   render(
     <AdjustSummary
       report={{
@@ -201,6 +184,7 @@ it("解けないとき：原因と対策の候補を出し、列車を押すと�
                   j: 180,
                   builds: false,
                   solves_all: true,
+                  apply: [{ kind: "unpin", train: 2 }],
                 },
                 {
                   text: "A駅–B駅 間を複線にする",
@@ -208,6 +192,7 @@ it("解けないとき：原因と対策の候補を出し、列車を押すと�
                   j: 0,
                   builds: true,
                   solves_all: false,
+                  apply: null,
                 },
               ],
             },
@@ -216,6 +201,8 @@ it("解けないとき：原因と対策の候補を出し、列車を押すと�
       }}
       onClose={vi.fn()}
       onPick={onPick}
+      onFix={onFix}
+      relaxed={["待機の上限を 12 分にする"]}
     />,
   );
   const box = screen.getByLabelText("解決できない競合 1");
@@ -223,7 +210,7 @@ it("解けないとき：原因と対策の候補を出し、列車を押すと�
   const [causes, fixes] = [box.querySelectorAll("ul li"), box.querySelectorAll("ol li")];
   expect(causes).toHaveLength(3);
   expect(fixes[0]!.textContent).toBe(
-    "列車 402 の時刻の固定を外す → 列車 402 がB駅を 10:05:00 発（3 分 遅れ）（J = 180.0）",
+    "列車 402 の時刻の固定を外す → 列車 402 がB駅を 10:05:00 発（3 分 遅れ）（J = 180.0）この対策で案を作る",
   );
   expect(fixes[1]!.textContent).toContain("建設が必要");
   expect(fixes[1]!.textContent).toContain("ほかの所にも対策が要ります");
@@ -232,4 +219,10 @@ it("解けないとき：原因と対策の候補を出し、列車を押すと�
   expect(all).toContain("ダイヤは変えていません");
   fireEvent.click(screen.getByRole("button", { name: "402" }));
   expect(onPick).toHaveBeenCalledWith(2, 36_120_000);
+  // 工事の要らない対策だけ、ボタンで当てられる（T-508）
+  expect(all).toContain("当てた対策：待機の上限を 12 分にする（まだ足りません");
+  const fix = screen.getAllByRole("button", { name: "この対策で案を作る" });
+  expect(fix).toHaveLength(1);
+  fireEvent.click(fix[0]!);
+  expect(onFix).toHaveBeenCalledWith([{ kind: "unpin", train: 2 }]);
 });

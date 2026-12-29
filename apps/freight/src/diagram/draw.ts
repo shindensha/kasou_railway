@@ -186,7 +186,12 @@ function drawConflict(ctx: Ctx, L: Layout, vp: Viewport, c: ConflictView) {
   ctx.stroke();
 }
 
-export type DrawOptions = { selected?: number | null; showLabels?: boolean };
+export type DrawOptions = {
+  selected?: number | null;
+  showLabels?: boolean;
+  /** 変更案と比べるときの、変わる前のスジ。灰色で先に描く（T-508） */
+  ghosts?: TrainView[];
+};
 
 /** 図表を描く。描いた列車の数を返す。 */
 export function drawDiagram(
@@ -242,6 +247,20 @@ export function drawDiagram(
       Math.max(1, vp.height - MARGIN.top - MARGIN.bottom),
     );
     ctx.clip!();
+  }
+  if (o.ghosts?.length) {
+    ctx.strokeStyle = "#9e9e9e";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([]);
+    for (const t of o.ghosts) {
+      const pts = trainPoints(t);
+      if (!t.on_line || pts.length < 2) continue;
+      ctx.beginPath();
+      pts.forEach(([tt, km], i) =>
+        i === 0 ? ctx.moveTo(L.x(tt), L.y(km)) : ctx.lineTo(L.x(tt), L.y(km)),
+      );
+      ctx.stroke();
+    }
   }
   const trains = visibleTrains(view, vp);
   const labels = o.showLabels ?? trains.length <= 400;

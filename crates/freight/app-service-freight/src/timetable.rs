@@ -3107,7 +3107,7 @@ pub(crate) mod tests {
         assert!(q
             .fixes
             .iter()
-            .any(|f| f.text == "列車 401 の「自動調整で変えない」を外す"));
+            .any(|f| f.text == "列車 401 の「自動調整で変えない」と時刻の固定を外す"));
 
         // 局所修復だけでは解けないが、全体最適化なら解ける
         let mut d = TimetableData {
@@ -3171,12 +3171,45 @@ pub(crate) mod tests {
         assert_eq!(q.at_ms, Some(b_arr));
     }
 
-    /// 書き込みスレッドを通した自動調整：1つの操作で戻せる。計算の間に変わったら使わない。中止なら変えない
+    fn hash(w: &crate::Writer) -> String {
+        w.call(|st| st.store.as_ref().unwrap().content_hash().unwrap())
+            .unwrap()
+    }
+
+    fn adjust_input(line_id: i64) -> crate::adjust::AdjustInput {
+        crate::adjust::AdjustInput {
+            line_id,
+            settings: AdjustSettings::default(),
+            relax: Vec::new(),
+        }
+    }
+
+    /// 解く間に割り込むソルバ
+    struct Hook<'a>(&'a (dyn Fn() + Sync));
+    impl rail_opt::MilpSolver for Hook<'_> {
+        fn name(&self) -> &'static str {
+            "hook"
+        }
+        fn solve(
+            &self,
+            m: &rail_opt::MilpModel,
+            l: rail_opt::SolveLimits,
+            c: &rail_core::CancelToken,
+        ) -> Result<rail_opt::SolveOutcome, rail_opt::SolverError> {
+            (self.0)();
+            rail_opt::HighsSolver.solve(m, l, c)
+        }
+    }
+
+    /// 自動調整は変更案を作るだけで書き込まない。却下するとDBハッシュは同じ、採用は1つの操作で戻せる
+    /// （T-508、AC-06-8・TC-OPT-012・TC-OPT-013）
     #[test]
-    fn run_adjust_commits_or_leaves_untouched() {
-        use crate::adjust::{run_adjust, AdjustControl, AdjustInput};
+    fn proposals_are_compared_accepted_and_rejected() {
+        use crate::adjust::{run_adjust, AdjustControl};
+        use crate::proposal::{run_accept, run_reject, AcceptInput};
         let dir = tempfile::tempdir().unwrap();
         let (w, ids, _, line) = big_writer(&dir, 12);
+        squeeze(&w, 400_000);
         let ctl = AdjustControl::default();
         // no_auto は保存される
         w.call({
@@ -3192,70 +3225,169 @@ pub(crate) mod tests {
         })
         .unwrap();
         let before = view(&w, Some(line)).unwrap();
+        let h0 = hash(&w);
         assert!(!before.conflicts.is_empty());
-        let input = AdjustInput {
-            line_id: line,
-            settings: AdjustSettings::default(),
-        };
-        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, input.clone()).unwrap();
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
         assert!(r.report.solved && r.report.changed > 0, "{:?}", r.report);
-        assert!(r.diagram.conflicts.is_empty(), "{:?}", r.diagram.conflicts);
         assert!(!ctl.progress().running);
-        w.undo().unwrap();
-        let back = view(&w, Some(line)).unwrap();
+        // 計算しただけでは何も変わらない
+        assert_eq!(hash(&w), h0);
+        // 案：良い順に並び、はじめが推奨。どれも中身が違い、変わる列車だけを持つ
+        let list = &r.proposals;
+        assert!(!list.is_empty() && list.len() <= crate::proposal::MAX);
+        assert!(list.windows(2).all(|p| p[0].metrics.j <= p[1].metrics.j));
         assert_eq!(
-            serde_json::to_string(&back.trains).unwrap(),
+            list.iter().map(|p| p.recommended).collect::<Vec<_>>(),
+            (0..list.len()).map(|i| i == 0).collect::<Vec<_>>()
+        );
+        let mine = list.iter().find(|p| Some(p.id) == r.pick).unwrap();
+        assert_eq!(mine.title, "急行列車優先・局所修復");
+        assert!(mine.conflicts.is_empty());
+        assert_eq!(mine.trains.len(), mine.metrics.changed);
+        assert_eq!(mine.metrics.j, r.report.j.unwrap());
+        assert!(
+            mine.trains.iter().all(|t| t.id != ids[0]),
+            "変えない列車は案に入らない"
+        );
+        assert_eq!(
+            mine.late.values().sum::<i64>() as f64 / 1000.0,
+            mine.metrics.delay_s
+        );
+        // もう一度実行しても、同じ案は増えない。別の方針の結果も同じ重みの J で並ぶ
+        let mut other = adjust_input(line);
+        other.settings.policy = rail_timetable::repair::Policy::MinDelay;
+        let r2 = run_adjust(&w, &ctl, &rail_opt::HighsSolver, other).unwrap();
+        let mut all: Vec<u64> = list.iter().chain(&r2.proposals).map(|p| p.id).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), r2.proposals.len());
+        assert!(r2.proposals.windows(2).all(|p| p[0].metrics.j <= p[1].metrics.j));
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let mine = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
+
+        // 却下：残りの案は残り、プロジェクトは変わらない
+        let gone = mine.id;
+        assert!(run_reject(&ctl, Some(gone)).iter().all(|p| p.id != gone));
+        assert!(run_reject(&ctl, None).is_empty());
+        let accept = |id, trains| run_accept(&w, &ctl, AcceptInput { id, trains });
+        assert_eq!(accept(gone, None).unwrap_err().code, "E-TT-508");
+        assert_eq!(hash(&w), h0);
+        assert_eq!(
+            serde_json::to_string(&view(&w, Some(line)).unwrap().trains).unwrap(),
             serde_json::to_string(&before.trains).unwrap()
         );
 
-        /// 解く間に割り込むソルバ
-        struct Hook<'a>(&'a (dyn Fn() + Sync));
-        impl rail_opt::MilpSolver for Hook<'_> {
-            fn name(&self) -> &'static str {
-                "hook"
-            }
-            fn solve(
-                &self,
-                m: &rail_opt::MilpModel,
-                l: rail_opt::SolveLimits,
-                c: &rail_core::CancelToken,
-            ) -> Result<rail_opt::SolveOutcome, rail_opt::SolverError> {
-                (self.0)();
-                rail_opt::HighsSolver.solve(m, l, c)
-            }
+        // 採用：競合がなくなり、案のとおりになる。1回の「元に戻す」でDBハッシュまで戻る
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let mine = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
+        let v = accept(mine.id, None).unwrap();
+        assert!(v.conflicts.is_empty(), "{:?}", v.conflicts);
+        for t in &mine.trains {
+            let x = v.trains.iter().find(|x| x.id == t.id).unwrap();
+            assert_eq!(
+                serde_json::to_string(x).unwrap(),
+                serde_json::to_string(t).unwrap()
+            );
         }
-        let global = AdjustInput {
-            line_id: line,
-            settings: AdjustSettings {
-                method: crate::adjust::Method::Global,
-                time_limit_s: 5.0,
-                ..AdjustSettings::default()
+        let h1 = hash(&w);
+        assert_ne!(h1, h0);
+        // 採用したら残りの案は消える
+        assert_eq!(accept(mine.id, None).unwrap_err().code, "E-TT-508");
+        assert_eq!(
+            w.undo().unwrap(),
+            format!("変更案の採用（列車 {} 本）", mine.trains.len())
+        );
+        assert_eq!(hash(&w), h0);
+        w.redo().unwrap();
+        assert_eq!(hash(&w), h1);
+        w.undo().unwrap();
+
+        // 一部採用：選んだ列車だけが変わり、競合は検出し直す
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let mine = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
+        assert!(mine.trains.len() >= 2);
+        let one = mine.trains[0].id;
+        assert_eq!(accept(mine.id, Some(vec![])).unwrap_err().code, "E-TT-501");
+        assert_eq!(accept(mine.id, Some(vec![ids[0]])).unwrap_err().code, "E-TT-501");
+        assert_eq!(hash(&w), h0);
+        let v = accept(mine.id, Some(vec![one])).unwrap();
+        for t in &v.trains {
+            let old = before.trains.iter().find(|x| x.id == t.id).unwrap();
+            let same = serde_json::to_string(t).unwrap() == serde_json::to_string(old).unwrap();
+            assert_eq!(same, t.id != one);
+        }
+        assert!(!v.conflicts.is_empty());
+        w.undo().unwrap();
+        assert_eq!(hash(&w), h0);
+
+        // 案を作った後にダイヤが変わったら採用できない。元に戻せば採用できる
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let id = r.pick.unwrap();
+        shift(&w, line, ids[3]);
+        let h2 = hash(&w);
+        assert_eq!(accept(id, None).unwrap_err().code, "E-TT-508");
+        assert_eq!(hash(&w), h2);
+        w.undo().unwrap();
+        assert!(accept(id, None).unwrap().conflicts.is_empty());
+    }
+
+    /// 列車の始発の間隔を `step` にする（競合を増やす）
+    fn squeeze(w: &crate::Writer, step: TimeMs) {
+        w.call(move |st| {
+            let s = st.store.as_mut().unwrap();
+            let old = load(s.conn()).unwrap();
+            let mut new = old.clone();
+            for (i, t) in new.trains.values_mut().enumerate() {
+                let dt = 600_000 + i as i64 * step - t.stops[0].dep.unwrap();
+                for x in &mut t.stops {
+                    x.arr = x.arr.map(|v| v + dt);
+                    x.dep = x.dep.map(|v| v + dt);
+                }
+            }
+            st.history.execute(s, Box::new(changes("x", &old, &new))).unwrap();
+        })
+        .unwrap();
+    }
+
+    fn shift(w: &crate::Writer, line: i64, id: i64) {
+        run_shift(
+            w,
+            IdsInput {
+                view_line: Some(line),
+                ids: vec![id],
+                delta_ms: 15_000,
             },
-        };
-        // 中止：何も変えない
+        )
+        .unwrap();
+    }
+
+    /// 計算の間に変わったら案にしない。中止なら前の案も含めて何も変えない
+    #[test]
+    fn run_adjust_rejects_stale_results_and_can_be_stopped() {
+        use crate::adjust::{run_adjust, AdjustControl};
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, _, line) = big_writer(&dir, 12);
+        let ctl = AdjustControl::default();
+        let first = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let mut global = adjust_input(line);
+        global.settings.method = crate::adjust::Method::Global;
+        global.settings.time_limit_s = 5.0;
+        let h0 = hash(&w);
+        // 中止：何も変えない。前の案は残る
         let stop = || {
             assert!(ctl.progress().running);
             ctl.stop(false);
         };
         let r = run_adjust(&w, &ctl, &Hook(&stop), global.clone()).unwrap();
         assert!(
-            !r.report.solved && r.report.stopped && r.report.changed == 0,
+            !r.report.solved && r.report.stopped && r.report.changed == 0 && r.pick.is_none(),
             "{:?}",
             r.report
         );
+        assert_eq!(r.proposals.len(), first.proposals.len());
+        assert_eq!(hash(&w), h0);
         // 計算の間に列車を動かすと、結果を使わない（読み書きは止まらない）
-        let id = ids[3];
-        let edit = || {
-            run_shift(
-                &w,
-                IdsInput {
-                    view_line: Some(line),
-                    ids: vec![id],
-                    delta_ms: 15_000,
-                },
-            )
-            .unwrap();
-        };
+        let edit = || shift(&w, line, ids[3]);
         let e = run_adjust(&w, &ctl, &Hook(&edit), global.clone()).unwrap_err();
         assert_eq!(e.code, "E-TT-508");
         assert!(!ctl.progress().running && !ctl.stop(true));
@@ -3273,9 +3405,130 @@ pub(crate) mod tests {
             })
             .unwrap();
         };
-        let e = run_adjust(&w, &ctl, &Hook(&edit_stock), global).unwrap_err();
+        let e = run_adjust(&w, &ctl, &Hook(&edit_stock), global.clone()).unwrap_err();
         assert_eq!(e.code, "E-TT-508");
         assert!(!ctl.progress().running);
+        // ダイヤが変わった後の実行では、前のダイヤに対する案は並ばない
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, global).unwrap();
+        assert_eq!(r.proposals.len(), 1);
+        assert_eq!(r.proposals[0].title, "急行列車優先・全体最適化");
+    }
+
+    /// 解けない競合の対策をボタンで当てる：工事の要らない対策は、当てた変更案になる（T-507・T-508）
+    #[test]
+    fn fixes_can_be_applied_as_a_proposal() {
+        use crate::adjust::{run_adjust, AdjustControl};
+        use crate::proposal::{run_accept, AcceptInput, Relax};
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, _, line) = big_writer(&dir, 2);
+        w.call(move |st| {
+            let s = st.store.as_mut().unwrap();
+            let old = load(s.conn()).unwrap();
+            let mut new = old.clone();
+            for t in new.trains.values_mut() {
+                t.no_auto = true;
+                t.stops[0].time_pinned = true;
+            }
+            st.history.execute(s, Box::new(changes("x", &old, &new))).unwrap();
+        })
+        .unwrap();
+        let h0 = hash(&w);
+        let ctl = AdjustControl::default();
+        let run = |relax: Vec<Relax>| {
+            let i = crate::adjust::AdjustInput {
+                relax,
+                ..adjust_input(line)
+            };
+            run_adjust(&w, &ctl, &rail_opt::HighsSolver, i)
+        };
+        let r = run(vec![]).unwrap();
+        assert!(!r.report.solved && r.proposals.is_empty() && r.pick.is_none());
+        let q = &r.report.diagnosis.unwrap().conflicts[0];
+        assert!(q.fixes.iter().all(|f| f.builds == f.apply.is_none()));
+        let f = q.fixes.iter().find(|f| f.apply.is_some()).unwrap();
+        assert!(
+            f.solves_all == Some(true) && f.text.contains("時刻の固定を外す"),
+            "{f:?}"
+        );
+        let fix = f.apply.clone().unwrap();
+        let [Relax::Unpin { train }] = fix[..] else {
+            panic!("{fix:?}")
+        };
+        assert!(ids.contains(&train));
+        // 画面との行き来で形が変わらない
+        let json = serde_json::to_string(&fix).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Relax>>(&json).unwrap(), fix);
+
+        let r = run(fix.clone()).unwrap();
+        assert!(r.report.solved && hash(&w) == h0);
+        assert_eq!(r.relaxed, std::slice::from_ref(&f.text));
+        let p = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
+        assert_eq!(p.relaxed, r.relaxed);
+        // 候補に出した J のとおりになる（局所修復で解けても、最も良い待ち方を探す）
+        assert!((p.metrics.j - f.j).abs() < 1e-6, "{:?} {f:?}", p.metrics);
+        assert!(p.report.global && p.report.optimal);
+        // 固定を外すのは、その列車だけ
+        assert_eq!(p.trains.iter().map(|t| t.id).collect::<Vec<_>>(), [train]);
+        assert!(!p.trains[0].no_auto && p.trains[0].stops.iter().all(|s| !s.pinned));
+        let input = AcceptInput {
+            id: p.id,
+            trains: None,
+        };
+        let v = run_accept(&w, &ctl, input).unwrap();
+        assert!(v.conflicts.is_empty());
+        assert!(v.trains.iter().all(|t| t.no_auto == (t.id != train)));
+        // もう外してある固定は外せない
+        assert_eq!(run(fix).unwrap_err().code, "E-TT-508");
+        assert!(!ctl.progress().running);
+        w.undo().unwrap();
+        assert_eq!(hash(&w), h0);
+    }
+
+    /// 100 本のダイヤ：競合の検出 → 自動調整 → 採用で競合が0件、固定した列車は変わらない（IT-02）
+    #[test]
+    fn it_02_hundred_trains_adjust_and_accept() {
+        use crate::adjust::{run_adjust, AdjustControl};
+        use crate::proposal::{run_accept, AcceptInput};
+        let dir = tempfile::tempdir().unwrap();
+        let (w, ids, _, line) = big_writer(&dir, 100);
+        squeeze(&w, 400_000);
+        let fixed = [ids[10], ids[41], ids[70]];
+        w.call(move |st| {
+            let s = st.store.as_mut().unwrap();
+            let old = load(s.conn()).unwrap();
+            let mut new = old.clone();
+            for (k, id) in fixed.into_iter().enumerate() {
+                let t = new.trains.get_mut(&id).unwrap();
+                t.no_auto = k > 0;
+                t.stops[0].time_pinned = k == 0;
+            }
+            st.history.execute(s, Box::new(changes("x", &old, &new))).unwrap();
+        })
+        .unwrap();
+        let before = view(&w, Some(line)).unwrap();
+        assert!(before.trains.len() == 100 && before.conflicts.len() > 20);
+        let ctl = AdjustControl::default();
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        for p in &r.proposals {
+            assert!(p.conflicts.is_empty(), "{}：{:?}", p.title, p.conflicts);
+        }
+        let input = AcceptInput {
+            id: r.proposals[0].id,
+            trains: None,
+        };
+        let v = run_accept(&w, &ctl, input).unwrap();
+        assert!(v.conflicts.is_empty());
+        // 「自動調整で変えない」列車は何も変わらず、時刻を固定した列車は番線のほか変わらない
+        for (k, id) in fixed.into_iter().enumerate() {
+            let of = |v: &DiagramView| {
+                let mut t = v.trains.iter().find(|t| t.id == id).unwrap().clone();
+                if k == 0 {
+                    t.stops.iter_mut().for_each(|s| s.track = None);
+                }
+                serde_json::to_string(&t).unwrap()
+            };
+            assert_eq!(of(&v), of(&before));
+        }
     }
 
     /// 列車が多い路線の自動調整にかかる時間（局所修復と全体最適化。計測用）
@@ -3293,6 +3546,7 @@ pub(crate) mod tests {
                         method,
                         ..AdjustSettings::default()
                     },
+                    relax: Vec::new(),
                 };
                 let r = run_adjust(&w, &AdjustControl::default(), &rail_opt::HighsSolver, i).unwrap();
                 println!(
@@ -3301,10 +3555,10 @@ pub(crate) mod tests {
                     r.report.solved,
                     r.report.optimal,
                     r.report.j,
-                    r.diagram.conflicts.len(),
+                    r.proposals.first().map_or(0, |p| p.conflicts.len()),
                     r.report.reason
                 );
-                for c in r.diagram.conflicts.iter().take(3) {
+                for c in r.proposals.iter().flat_map(|p| &p.conflicts).take(3) {
                     println!(
                         "  {} {:?} {} {} s {}",
                         c.label,

@@ -616,29 +616,60 @@ try {
       `解けない競合の原因と対策の候補が出る（${text.split("\n").slice(0, 8).join(" ")}）`,
     );
     await browser.saveScreenshot(resolve(shots, "13h-diagnosis.png"));
+    // 対策をボタンで当てると、それを前提にした変更案ができる。却下するとダイヤは元のまま（T-508）
+    await browser.execute((el) => el.click(), await browser.$("button=この対策で案を作る"));
+    const panel = await browser.$('section[aria-label="変更案"]');
+    await panel.waitForExist({ timeout: 30000 }).catch(() => undefined);
+    const fixed = await panel.getText().catch(() => "");
+    await browser.saveScreenshot(resolve(shots, "13i-fix-proposal.png"));
+    await browser.execute((el) => el.click(), await browser.$("button=案1を却下"));
+    const rejected = await browser
+      .waitUntil(async () => !(await panel.isExisting()) && (await dock()).includes("8092"), {
+        timeout: 10000,
+      })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(
+      fixed.includes("この案の前提：始発の発車を遅らせてよいことにする") &&
+        rejected &&
+        !(await dock()).includes("競合はありません"),
+      "対策をボタンで当てた変更案ができ、却下すると競合のある元のダイヤのまま",
+    );
     await browser.execute((el) => el.click(), origin);
     await browser.execute((el) => el.click(), await browser.$("summary=調整の設定"));
   }
   await browser.execute((el) => el.click(), await browser.$("button=自動調整"));
-  const adjusted = await browser
-    .waitUntil(
-      async () =>
-        (
-          await (await browser.$('section[aria-label="自動調整の結果"]')).getText().catch(() => "")
-        ).includes("変更") && (await dock()).includes("競合はありません"),
-      { timeout: 20000 },
-    )
-    .then(
-      () => true,
-      () => false,
+  {
+    // 変更案（T-508）：採用するまでダイヤは変わらず、図には今のスジ（灰色）と案を重ねる
+    const panel = await browser.$('section[aria-label="変更案"]');
+    await panel.waitForExist({ timeout: 20000 }).catch(() => undefined);
+    const text = await panel.getText().catch(() => "");
+    const cv = await browser.$('canvas[aria-label="運行図表"]');
+    const [ghosts, after] = [
+      Number(await cv.getAttribute("data-ghosts")),
+      await cv.getAttribute("data-conflicts"),
+    ];
+    check(
+      text.includes("★推奨") &&
+        text.includes("8092") &&
+        ghosts > 0 &&
+        after === "0" &&
+        !(await dock()).includes("競合（0）"),
+      `「自動調整」で変更案が出て、図に重なる（灰色のスジ ${ghosts} 本。${text.split("\n")[0]}）`,
     );
-  const adjText = await (
-    await browser.$('section[aria-label="自動調整の結果"]')
-  )
-    .getText()
-    .catch(() => "");
-  check(adjusted, `「自動調整」で競合がなくなる（${adjText.split("\n").slice(0, 2).join(" ")}）`);
-  await browser.saveScreenshot(resolve(shots, "13e-adjust.png"));
+    await browser.saveScreenshot(resolve(shots, "13e-adjust.png"));
+    await browser.execute((el) => el.click(), await browser.$("button=案1を採用"));
+    const accepted = await browser
+      .waitUntil(async () => (await dock()).includes("競合はありません"), { timeout: 20000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(accepted && !(await panel.isExisting()), "変更案を採用すると競合がなくなる");
+    await browser.saveScreenshot(resolve(shots, "13j-accepted.png"));
+  }
 
   // 時刻表グリッド（T-404）：キーボードだけで時刻を入れて直す
   await browser.execute((el) => el.click(), await browser.$('button[role="tab"]*=時刻表'));

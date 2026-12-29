@@ -637,8 +637,11 @@ export const api = {
     call<DiagramView>(inv, "trains_delete", { input }),
   trainsShift: (input: { view_line: number | null; ids: number[]; delta_ms: number }) =>
     call<DiagramView>(inv, "trains_shift", { input }),
-  trainsAdjust: (input: { line_id: number } & AdjustSettings) =>
+  trainsAdjust: (input: { line_id: number; relax: AdjustRelax[] } & AdjustSettings) =>
     call<AdjustView>(inv, "trains_adjust", { input }),
+  proposalAccept: (input: { id: number; trains: number[] | null }) =>
+    call<DiagramView>(inv, "proposal_accept", { input }),
+  proposalReject: (id: number | null) => call<Proposal[]>(inv, "proposal_reject", { id }),
   adjustProgress: () => call<AdjustProgress>(inv, "adjust_progress"),
   adjustStop: (keep: boolean) => call<boolean>(inv, "adjust_stop", { keep }),
   // コンテナ（M5、FT-302）
@@ -949,6 +952,15 @@ export interface AdjustProgress {
   diagnosing?: boolean;
 }
 
+/** 工事の要らない対策（T-508）。中身は Rust が作ったものをそのまま返す */
+export type AdjustRelax =
+  | { kind: "unpin"; train: number }
+  | { kind: "unpin_track"; train: number; station: number }
+  | { kind: "max_wait"; s: number }
+  | { kind: "allow_new_stops" }
+  | { kind: "allow_origin_delay" }
+  | { kind: "allow_track_change" };
+
 /** 解けない競合の、原因と対策の候補（T-507） */
 export interface AdjustConflict {
   place: string;
@@ -965,6 +977,8 @@ export interface AdjustConflict {
     builds: boolean;
     /** この対策だけで路線全体が解けるか（分からなければ null） */
     solves_all: boolean | null;
+    /** ボタンで当てられる対策。工事が要れば null */
+    apply?: AdjustRelax[] | null;
   }[];
 }
 
@@ -996,9 +1010,40 @@ export interface AdjustReport {
   diagnosis?: AdjustDiagnosis | null;
 }
 
-export interface AdjustView {
-  diagram: DiagramView;
+/** 変更案（T-508） */
+export interface Proposal {
+  id: number;
+  line_id: number;
+  title: string;
+  recommended: boolean;
+  /** 前提にした対策 */
+  relaxed: string[];
+  metrics: {
+    j: number;
+    delay_s: number;
+    max_delay_s: number;
+    extra_dwell_s: number;
+    new_stops: number;
+    track_changes: number;
+    changed: number;
+  };
+  /** 列車ごとの終着の遅れ [ms] */
+  late: Record<number, number>;
   report: AdjustReport;
+  /** 採用した後の、変わる列車・印・残る競合 */
+  trains: TrainView[];
+  marks: DiagramView["marks"];
+  conflicts: DiagramView["conflicts"];
+}
+
+/** 自動調整の結果。ダイヤはまだ変わっていない */
+export interface AdjustView {
+  report: AdjustReport;
+  proposals: Proposal[];
+  /** 今回の設定での案 */
+  pick: number | null;
+  /** 当てた対策 */
+  relaxed: string[];
 }
 
 export interface StopEdit {

@@ -215,20 +215,32 @@ try {
   await browser.saveScreenshot(resolve(shots, "22-adjust-settings.png"));
   const t0 = Date.now();
   await click("button=自動調整");
-  const result = await browser.$('section[aria-label="自動調整の結果"]');
+  const result = await browser.$('section[aria-label="変更案"]');
   await result.waitForExist({ timeout: 45000 }).catch(() => undefined);
   const spent = (Date.now() - t0) / 1000;
+  const shown = (await result.isExisting()) ? await result.getText() : "";
+  const how = /計算 [\d.]+ 秒(（[^）]*）)?/.exec(shown)?.[0] ?? "";
+  await browser.saveScreenshot(resolve(shots, "23-global-adjust.png"));
+  // 変更案（T-508）：採用するまで競合は残り、採用すると 0 件になる
+  const [ghosts, tab] = [
+    Number(await canvas.getAttribute("data-ghosts")),
+    await (await browser.$('button[role="tab"]*=競合（')).getText(),
+  ];
+  check(
+    ghosts > 50 && tab === `競合（${c0}）`,
+    `全体最適化の変更案が図に重なり、ダイヤはまだ変わらない（変わる列車 ${ghosts} 本、${tab}）`,
+  );
+  await click("button=案1を採用");
+  await result.waitForExist({ timeout: 15000, reverse: true }).catch(() => undefined);
   const c1 = await conflicts();
-  const head = (await result.isExisting()) ? (await result.getText()).split("\n").slice(0, 2) : [];
   check(
     c0 > 100 && c1 === 0 && spent < 32,
-    `全体最適化で 300 本の競合がなくなる（${c0} 件 → ${c1} 件、${spent.toFixed(1)} 秒。${head.join(" ")}）`,
+    `全体最適化の案を採用すると 300 本の競合がなくなる（${c0} 件 → ${c1} 件、${spent.toFixed(1)} 秒。${how}）`,
   );
   // 既定のソルバは CP-SAT（OI-07）。サイドカーを同梱したアプリの試験では、必ず使っていることを確かめる
-  const solver = /（([^（）]+?) を \d+ 回使用）/.exec(head.join(" "))?.[1] ?? "なし";
+  const solver = /（([^（）]+?) を \d+ 回使用）/.exec(how)?.[1] ?? "なし";
   if (process.env.E2E_REQUIRE_CPSAT) check(solver === "CP-SAT", `CP-SAT で最適化した（${solver}）`);
   else console.log(`参考：最適化のソルバ ${solver}`);
-  await browser.saveScreenshot(resolve(shots, "23-global-adjust.png"));
   await (await browser.$("button=元に戻す")).click();
   const undone = await browser
     .waitUntil(async () => (await conflicts()) === c0, { timeout: 10000 })
@@ -236,7 +248,7 @@ try {
       () => true,
       () => false,
     );
-  check(undone, "「元に戻す」1回で全体最適化の前に戻る");
+  check(undone, "「元に戻す」1回で採用の前に戻る");
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "29-failed.png")).catch(() => undefined);
   console.error("同期の E2E の実行に失敗:", e);

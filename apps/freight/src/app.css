@@ -778,10 +778,10 @@ input[type="text"] {
 
 /* 自動調整の設定（T-505） */
 /* 解けない競合の説明は長いので、出ている間は下ドックを高くする */
-.kr-shell:has(.kr-diagnosis) {
+.kr-shell:has(.kr-diagnosis, .kr-proposals) {
   grid-template-rows: 40px 1fr 320px 26px;
 }
-body:has(.kr-diagnosis) .kr-toasts {
+body:has(.kr-diagnosis, .kr-proposals) .kr-toasts {
   bottom: 380px;
 }
 .kr-diagnosis h3 {
@@ -793,6 +793,13 @@ body:has(.kr-diagnosis) .kr-toasts {
 }
 .kr-diagnosis button {
   margin-right: 4px;
+}
+.kr-proposals .kr-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.kr-proposals td {
+  vertical-align: top;
 }
 .kr-tag {
   margin-left: 6px;
