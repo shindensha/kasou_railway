@@ -2954,11 +2954,11 @@ pub(crate) mod tests {
             "{}",
             e.message_ja
         );
-        // 3. 標準路線で B 副本線指定の A→C 列車と同時刻の対向列車を作った後に狭小化しても、
+        // 3. 標準路線で B 副本線指定の A→C 列車と同時刻の列車を作った後に狭小化しても、
         //    図表の警告に高さ詳細が出て、競合検出（占有時間）も欠落しない
         save_train(&mut d, &n0, &s, &to_c).unwrap();
-        let opp = input("103", line, true, c, a, "11:00:00", base_cid);
-        save_train(&mut d, &n0, &s, &opp).unwrap();
+        let same_time = input("103", line, false, a, c, "11:00:00", base_cid);
+        save_train(&mut d, &n0, &s, &same_time).unwrap();
         let v = diagram(&n, &s, &d, Some(line));
         let has_height_warn = v.warnings.iter().any(|w| {
             let is_102 = w.starts_with("列車 102：");
