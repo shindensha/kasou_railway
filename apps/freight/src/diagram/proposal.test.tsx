@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagramView, Proposal, StopView, TrainView } from "../ipc";
 import { drawDiagram, parseTime, type Ctx } from "./draw";
-import { fmtShift, overlay, sameTrains, trainDiff } from "./proposal";
+import { fmtShift, mergeRelax, overlay, sameTrains, trainDiff } from "./proposal";
 
 const mocks = vi.hoisted(() => ({
   diagramView: vi.fn(),
@@ -175,7 +175,28 @@ describe("変更案の計算（T-508）", () => {
       "B駅：番線の固定を外す",
     ]);
     expect(trainDiff(t1, t1, v.stations)).toEqual([]);
-    expect([fmtShift(-60_000), fmtShift(15_000)]).toEqual(["−1分", "+15秒"]);
+    expect([fmtShift(-60_000), fmtShift(15_000), fmtShift(-100), fmtShift(Number.NaN)]).toEqual([
+      "−1分",
+      "+15秒",
+      "+0秒",
+      "+0秒",
+    ]);
+    expect(
+      mergeRelax(
+        [{ kind: "max_wait", s: 600 }, { kind: "allow_new_stops" }, { kind: "unpin", train: 1 }],
+        [
+          { kind: "max_wait", s: 900 },
+          { kind: "allow_new_stops" },
+          { kind: "unpin", train: 1 },
+          { kind: "unpin", train: 2 },
+        ],
+      ),
+    ).toEqual([
+      { kind: "max_wait", s: 900 },
+      { kind: "allow_new_stops" },
+      { kind: "unpin", train: 1 },
+      { kind: "unpin", train: 2 },
+    ]);
   });
 
   it("今のダイヤが案の前提と同じかを、中身で比べる", () => {
@@ -359,5 +380,28 @@ describe("変更案の比較・採用・却下（T-508）", () => {
     expect(mocks.trainsAdjust.mock.calls[2]![0]).toMatchObject({ relax: [a, b] });
     expect(screen.getByText("この案の前提：対策")).toBeTruthy();
     expect(screen.queryByLabelText("自動調整の結果")).toBeNull();
+  });
+
+  it("既存の案がある状態で再実行が解けなかったら、図の重ね表示を外して競合を見せる", async () => {
+    await start();
+    expect(canvas()).toMatchObject({ ghosts: "2", conflicts: "0" });
+    mocks.trainsAdjust.mockResolvedValueOnce({
+      report: {
+        solved: false,
+        steps: [],
+        j: null,
+        changed: 0,
+        reason: "作れません",
+        diagnosis: { note: null, elapsed_ms: 1, conflicts: [] },
+      },
+      proposals: [proposal(1, [n1, n2])],
+      pick: null,
+      relaxed: [],
+    });
+    await press("自動調整");
+    expect(screen.getByLabelText("自動調整の結果")).toBeTruthy();
+    expect(canvas().ghosts).toBeUndefined();
+    expect(canvas().conflicts).toBe("1");
+    expect(screen.getByRole("tab", { name: "変更案（1）" })).toBeTruthy();
   });
 });

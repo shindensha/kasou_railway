@@ -42,7 +42,7 @@ export function ProposalPanel(p: {
     [c],
   );
   const n = c.trains.filter((t) => p.picked.has(t.id)).length;
-  const all = n === c.trains.length;
+  const all = c.trains.length > 0 && n === c.trains.length;
   const r = c.report;
   const at = p.proposals.findIndex((x) => x.id === c.id) + 1;
   const off = p.busy || p.stale;

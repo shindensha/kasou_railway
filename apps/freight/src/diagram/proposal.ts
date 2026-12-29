@@ -1,14 +1,43 @@
 // 変更案の比較に使う計算（T-508）：列車の変更点、今のダイヤが案の前提と同じか、図への重ね方。
 // trace: T-508
-import type { DiagramView, LineStation, Proposal, StopView, TrainView } from "../ipc";
+import type { AdjustRelax, DiagramView, LineStation, Proposal, StopView, TrainView } from "../ipc";
 import { fmtTime } from "./draw";
 
 /** 時刻の変化を「+2分30秒」に */
 export function fmtShift(ms: number): string {
+  if (!Number.isFinite(ms)) return "+0秒";
   const s = Math.round(Math.abs(ms) / 1000);
+  if (s === 0) return "+0秒";
   const m = Math.floor(s / 60);
   const text = m === 0 ? `${s}秒` : s % 60 === 0 ? `${m}分` : `${m}分${s % 60}秒`;
   return `${ms < 0 ? "−" : "+"}${text}`;
+}
+
+/** 段階的に足す対策をまとめる（同じ対策の重複を防ぎ、待機上限は大きい方に統合） */
+export function mergeRelax(base: AdjustRelax[], more: AdjustRelax[]): AdjustRelax[] {
+  const out: AdjustRelax[] = [];
+  for (const r of [...base, ...more]) {
+    if (r.kind === "max_wait") {
+      const i = out.findIndex((x) => x.kind === "max_wait");
+      if (i >= 0) {
+        const prev = out[i] as { kind: "max_wait"; s: number };
+        out[i] = { kind: "max_wait", s: Math.max(prev.s, r.s) };
+        continue;
+      }
+    } else if (
+      out.some(
+        (x) =>
+          x.kind === r.kind &&
+          (x.kind !== "unpin" || (r.kind === "unpin" && x.train === r.train)) &&
+          (x.kind !== "unpin_track" ||
+            (r.kind === "unpin_track" && x.train === r.train && x.station === r.station)),
+      )
+    ) {
+      continue;
+    }
+    out.push(r);
+  }
+  return out;
 }
 
 function trackName(stations: LineStation[], s: StopView): string {

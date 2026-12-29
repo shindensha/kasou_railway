@@ -24,7 +24,7 @@ import { fitWindow, fmtTime, MINUTE } from "./draw";
 import { isStale, markSync, shareTrains, windowFor } from "./sync";
 import { TimetableGrid } from "./TimetableGrid";
 import { AdjustControls, AdjustRunning, AdjustSummary } from "./AdjustPanel";
-import { overlay, sameTrains } from "./proposal";
+import { mergeRelax, overlay, sameTrains } from "./proposal";
 import { ProposalPanel } from "./ProposalPanel";
 import { TrainForm } from "./TrainForm";
 import { scrollFor, useScroll, visibleRange } from "./windowing";
@@ -220,8 +220,11 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     setPicked(new Set(c?.trains.map((t) => t.id)));
     if (!c) setDockTab((t) => (t === "proposals" ? "conflicts" : t));
   };
-  const clearResult = () => {
+  const clearResult = (dropServer = false) => {
     setReport(null);
+    if (dropServer && proposals.length > 0) {
+      void api.proposalReject(null).catch(() => undefined);
+    }
     showProposals([], null);
   };
   const shown = useRef(view);
@@ -372,7 +375,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
       setWin(null);
-      clearResult();
+      clearResult(true);
       setReveal(null);
       return;
     }
@@ -399,7 +402,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     () => proposals.length > 0 && !sameTrains(baseTrains, view.trains),
     [proposals, baseTrains, view.trains],
   );
-  const shownOver = compare && !stale && dockTab === "proposals" ? cur : null;
+  const shownOver = compare && !stale && !report && dockTab === "proposals" ? cur : null;
   const over = useMemo(
     () => (shownOver ? overlay(view, shownOver, picked) : null),
     [view, shownOver, picked],
@@ -430,6 +433,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           return;
         }
         setReport({ r: r.report, relaxed: r.relaxed });
+        setDockTab((t) => (t === "proposals" ? "conflicts" : t));
         if (r.report.solved) {
           toast.info("自動調整で変える列車はありませんでした");
         } else if (r.report.stopped) {
@@ -497,7 +501,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           onChange={(e) => {
             setLineId(Number(e.target.value));
             setWin(null);
-            clearResult();
+            clearResult(true);
             setReveal(null);
           }}
         >
@@ -688,7 +692,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
     const target = view.trains.find((x) => x.id === id);
     if (target && target.line_id !== vl && view.lines.some((l) => l.id === target.line_id)) {
       setLineId(target.line_id);
-      clearResult();
+      clearResult(true);
       setReveal(null);
     } else if (dockTab === "grid") {
       setReveal((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
@@ -707,7 +711,7 @@ export function useDiagramWorkspace(active: boolean, hasProject: boolean) {
           busy={busy || adjusting}
           onFix={(more) => {
             const last = lastRun.current;
-            if (last) runAdjust(last.set, [...last.relax, ...more]);
+            if (last) runAdjust(last.set, mergeRelax(last.relax, more));
           }}
           onClose={() => setReport(null)}
           onPick={(id, t) => (t == null ? selectTrain(id) : pickAt(id, t))}

@@ -51,7 +51,8 @@ export function AdjustControls(p: { disabled: boolean; onRun: (s: AdjustSettings
   latest.current = run;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.repeat || e.key.toLowerCase() !== "a") return;
+      const a = e.key.toLowerCase() === "a";
+      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.repeat || !a) return;
       e.preventDefault();
       latest.current();
     };

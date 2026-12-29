@@ -317,11 +317,11 @@ fn line_problem(
         for (k, s) in t.stops.iter().enumerate() {
             let fixed = if s.track_pinned {
                 hard.insert((t.id, k));
-                s.track
-            } else if set.allow_track_change {
-                None
-            } else {
                 s.track.or(main[st[k]])
+            } else if t.no_auto || !set.allow_track_change {
+                s.track.or(main[st[k]])
+            } else {
+                None
             };
             tracks.extend(fixed.map(|x| (t.id, k, x)));
         }
@@ -963,9 +963,11 @@ pub fn run_adjust(
             let mut new = from.clone();
             let schedule = s.schedule.clone();
             let mut r = commit(&mut new, net, stock, &lp, s).1;
-            r.changed = (base.old.trains.iter())
-                .filter(|(id, t)| new.trains.get(id) != Some(t))
-                .count();
+            if r.solved {
+                r.changed = (base.old.trains.iter())
+                    .filter(|(id, t)| new.trains.get(id) != Some(t))
+                    .count();
+            }
             report.get_or_insert_with(|| r.clone());
             if let (Some(schedule), true) = (schedule, r.solved) {
                 let how = if r.global {

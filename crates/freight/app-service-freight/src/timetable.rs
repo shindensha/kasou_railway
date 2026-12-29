@@ -3531,6 +3531,73 @@ pub(crate) mod tests {
         }
     }
 
+    /// 「自動調整で変えない」列車が本線に停車中でも、通過列車が同じ本線で競合する案を作らない（AC-06-5）
+    #[test]
+    fn no_auto_stopped_train_track_is_respected_by_solver() {
+        use crate::adjust::{run_adjust, AdjustControl};
+        use crate::proposal::{run_accept, AcceptInput};
+        let dir = tempfile::tempdir().unwrap();
+        let (n, [a, b, c]) = single_line();
+        let mut st = StockData::default();
+        add_samples(&mut st).unwrap();
+        let cid = *st.consists.keys().next().unwrap();
+        let w = crate::Writer::spawn();
+        w.new_project(dir.path().join("noauto.krf"), "t".into(), None).unwrap();
+        let line = *n.lines.keys().next().unwrap();
+        w.call(move |s| {
+            let db = s.store.as_mut().unwrap();
+            let old_n = crate::network::load(db.conn()).unwrap();
+            let ch_n = crate::netmodel::changes("n", &old_n, &n);
+            s.history.execute(db, Box::new(ch_n)).unwrap();
+            let old_s = crate::stock::load(db.conn()).unwrap();
+            let ch_s = crate::stock::changes("s", &old_s, &st);
+            s.history.execute(db, Box::new(ch_s)).unwrap();
+            let old = load(db.conn()).unwrap();
+            let mut d = old.clone();
+            let i1 = input("601", line, false, a, c, "10:00:00", cid);
+            let i2 = input("602", line, true, c, a, "10:00:00", cid);
+            let (_, t1) = save_train(&mut d, &n, &st, &i1).unwrap();
+            let (_, t2) = save_train(&mut d, &n, &st, &i2).unwrap();
+            let b_t1 = d.trains[&t1].stops[1].dep.unwrap();
+            let b_t2 = d.trains[&t2].stops[1].dep.unwrap();
+            {
+                let tr = d.trains.get_mut(&t1).unwrap();
+                tr.no_auto = true;
+                tr.stops[1].kind = StopKind::Stop;
+                tr.stops[1].arr = Some(b_t1);
+                tr.stops[1].dep = Some(b_t1 + 180_000);
+                tr.stops[1].track = None;
+                tr.stops[2].arr = tr.stops[2].arr.map(|v| v + 180_000);
+            }
+            let dt = (b_t1 + 90_000) - b_t2;
+            for sp in &mut d.trains.get_mut(&t2).unwrap().stops {
+                sp.arr = sp.arr.map(|v| v + dt);
+                sp.dep = sp.dep.map(|v| v + dt);
+            }
+            s.history.execute(db, Box::new(changes("t", &old, &d))).unwrap();
+            let _ = b;
+        })
+        .unwrap();
+        let before = view(&w, Some(line)).unwrap();
+        assert!(!before.conflicts.is_empty(), "B駅の番線競合が検出されるはず");
+        let t1_before = before.trains.iter().find(|t| t.number == "601").unwrap().clone();
+        let ctl = AdjustControl::default();
+        let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
+        let p = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
+        assert!(p.conflicts.is_empty(), "{:?}", p.conflicts);
+        let acc = AcceptInput {
+            id: p.id,
+            trains: None,
+        };
+        let v = run_accept(&w, &ctl, acc).unwrap();
+        assert!(v.conflicts.is_empty(), "{:?}", v.conflicts);
+        let t1_after = v.trains.iter().find(|t| t.number == "601").unwrap();
+        assert_eq!(
+            serde_json::to_string(t1_after).unwrap(),
+            serde_json::to_string(&t1_before).unwrap()
+        );
+    }
+
     /// 列車が多い路線の自動調整にかかる時間（局所修復と全体最適化。計測用）
     #[test]
     #[ignore]
