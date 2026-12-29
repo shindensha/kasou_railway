@@ -496,6 +496,90 @@ try {
   check(tooLong, "6 個目はデッキ長の違反で積めない");
   await browser.saveScreenshot(resolve(shots, "13d-containers.png"));
 
+  // 海上コンテナ（FT-307）：背高 40ft は一般のコンテナ車に積めず、低床車に積むと通れる線路の限界が出る
+  {
+    const tab = async (name) =>
+      browser.execute((el) => el.click(), await browser.$(`button[role="tab"]=${name}`));
+    const pickSel = async (label, text) => {
+      const el = await browser.$(`select[aria-label="${label}"]`);
+      await el.waitForExist({ timeout: 10000 });
+      // 右の欄の外に隠れていても選べるよう、値を入れて変更を知らせる
+      await browser.execute(
+        (e, t) => {
+          const o = [...e.options].find((x) => x.textContent.includes(t));
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(
+            e,
+            o?.value ?? "",
+          );
+          e.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+        el,
+        text,
+      );
+    };
+    // 前の版で作ったプロジェクトなので、海上コンテナと低床車の見本を足す
+    await browser.execute((el) => el.click(), await browser.$("button=見本を追加"));
+    const samples = await browser
+      .waitUntil(
+        async () =>
+          (await (await browser.$('table[aria-label="コンテナ形式の一覧"]')).getText()).includes(
+            "MC形 40ft 背高 海上",
+          ),
+        { timeout: 10000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    check(samples, "コンテナの見本に海上コンテナ（20ft・40ft・40ft 背高）が入る");
+    await tab("個体");
+    await pickSel("追加する形式", "コキB形");
+    const pre = await browser.$('input[aria-label="番号の頭"]');
+    await pre.setValue("コキB ");
+    await browser.execute((el) => el.click(), await browser.$("button=個体を追加"));
+    await sleep(800);
+    await tab("コンテナ");
+    await pickSel("足す形式", "MC形");
+    await (await browser.$('input[aria-label="足す個数"]')).setValue("1");
+    await browser.execute((el) => el.click(), await browser.$("button=個体を足す"));
+    const box = await browser.$('input[aria-label="MC-0001 を選ぶ"]');
+    await box.waitForExist({ timeout: 10000 }).catch(() => undefined);
+    // 前の手順の選択を外してから選ぶ
+    for (const el of await browser.$$(
+      'table[aria-label="コンテナの一覧"] input[type="checkbox"]',
+    )) {
+      if (await el.isSelected()) await browser.execute((e) => e.click(), el);
+    }
+    await browser.execute((el) => el.click(), box);
+    await pickSel("積付ける貨車", "コキA 2（");
+    await browser.execute((el) => el.click(), await browser.$("button=貨車に積付け"));
+    const refused = await browser
+      .waitUntil(
+        async () =>
+          (await (await browser.$("body")).getText()).includes("40ft 対応のコンテナ車が必要です"),
+        { timeout: 10000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    check(refused, "背高 40ft は一般のコンテナ車に積めない（40ft 対応が必要）");
+    await pickSel("積付ける貨車", "コキB 1");
+    await browser.execute((el) => el.click(), await browser.$("button=貨車に積付け"));
+    const low = await browser
+      .waitUntil(async () => (await decks()).includes("3.94 m（標準以上だけ）"), { timeout: 10000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(low, "低床のコンテナ車に積むと、積んだ高さと通れる線路（標準以上）が出る");
+    await browser.execute(
+      (el) => void el.scrollIntoView({ block: "center" }),
+      await browser.$('table[aria-label="コンテナ車の積付け"]'),
+    );
+    await browser.saveScreenshot(resolve(shots, "13k-marine.png"));
+  }
+
   // ダイヤ（T-405・T-502・T-401・T-402）：A駅→B駅の列車を作ると運行図表にスジが出る。同じ時刻に
   // もう1本作ると続行競合が一覧に出て、1本を消すと競合がなくなる
   await browser.execute(() => {

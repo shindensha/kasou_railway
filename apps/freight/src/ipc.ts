@@ -815,6 +815,9 @@ export interface ConsistView {
   rules?: RuleIssue[];
   /** 換算両数 */
   conversion?: number;
+  /** 外形の高さ（積んだコンテナを含む）と、通れる線路の建築限界（FT-307） */
+  height_m?: number | null;
+  clearance?: string | null;
 }
 
 export interface RuleIssue {
@@ -1092,7 +1095,10 @@ export interface ContainerSpec {
   products: string[];
   owner: "railway" | "private";
   hazmat_ok: boolean;
+  /** 背高（9ft6in。40ft の海上コンテナだけ） */
   high_cube: boolean;
+  /** 海上コンテナ（FT-307） */
+  marine?: boolean;
 }
 
 export type ContainerLocation =
@@ -1108,6 +1114,7 @@ export interface ContainerTypeView {
   size_label: string;
   kind_label: string;
   length_m: number;
+  height_m?: number;
   count: number;
   carries: [string, string][];
 }
@@ -1138,6 +1145,13 @@ export interface DeckView {
   offset_m: number;
   items: [number, string, number, number][];
   consist_label: string | null;
+  /** デッキの高さ・40ft 対応・低床（FT-307） */
+  deck_height_m?: number;
+  ft40_ok?: boolean;
+  low_floor?: boolean;
+  /** 積んだ状態の高さ（肩の余裕を含む）と、通れる線路の建築限界 */
+  loaded_height_m?: number | null;
+  clearance?: string | null;
 }
 
 export interface ContainersView {
@@ -1174,6 +1188,10 @@ export interface WagonSpec {
   volume_m3: number | null;
   deck_m: number | null;
   container_kinds: string[];
+  /** デッキの高さ [m]。なければ標準の 1.0 m（FT-307） */
+  deck_height_m?: number | null;
+  /** 40ft コンテナを固定できる */
+  ft40_ok?: boolean;
   hazmat_ok: boolean;
   kickable: boolean;
   conv_empty: number;

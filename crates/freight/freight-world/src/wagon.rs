@@ -8,7 +8,7 @@
 //!
 //! 実在の形式記号（タキ・ホキ・コキなど）は分類名として使う。形式名・番号は架空（F15 §3）。
 //!
-//! trace: FT-301
+//! trace: FT-301, FT-307
 
 use crate::catalog::{Carrier, Catalog, ContainerKind, Product, WagonClass};
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,12 @@ pub struct WagonSpec {
     /// コンテナ車に載せられるコンテナの種類（空ならすべて）
     #[serde(default)]
     pub container_kinds: Vec<ContainerKind>,
+    /// コンテナ車のデッキの高さ（レール面から）[m]。None は標準の [`DECK_HEIGHT_M`]（FT-307）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_height_m: Option<f64>,
+    /// 40ft コンテナを固定できる（FT-307）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ft40_ok: bool,
     /// 危険物を積める
     #[serde(default)]
     pub hazmat_ok: bool,
@@ -123,6 +129,11 @@ pub struct WagonSpec {
 fn yes() -> bool {
     true
 }
+
+/// コンテナ車の標準のデッキの高さ [m]
+pub const DECK_HEIGHT_M: f64 = 1.0;
+/// 低床とみなすデッキの高さの上限 [m]
+pub const LOW_FLOOR_M: f64 = 0.8;
 
 impl WagonSpec {
     /// 区分の既定値。
@@ -142,11 +153,23 @@ impl WagonSpec {
             volume_m3: None,
             deck_m,
             container_kinds: Vec::new(),
+            deck_height_m: None,
+            ft40_ok: false,
             hazmat_ok,
             kickable,
             conv_empty,
             conv_loaded,
         }
+    }
+
+    /// デッキの高さ [m]
+    pub fn deck_height(&self) -> f64 {
+        self.deck_height_m.unwrap_or(DECK_HEIGHT_M)
+    }
+
+    /// 低床か（背高コンテナを積める）
+    pub fn low_floor(&self) -> bool {
+        self.deck_height() <= LOW_FLOOR_M + 1e-9
     }
 
     /// 入力の検査。誤りは（項目名, 説明）の並び。
@@ -175,6 +198,28 @@ impl WagonSpec {
                 "container_kinds",
                 "コンテナの種類はコンテナ車だけに設定できます".into(),
             ));
+        }
+        if self.category != WagonCategory::Container {
+            if self.deck_height_m.is_some() {
+                out.push((
+                    "deck_height_m",
+                    "デッキの高さはコンテナ車だけに設定できます".into(),
+                ));
+            }
+            if self.ft40_ok {
+                out.push(("ft40_ok", "40ft 対応はコンテナ車だけに設定できます".into()));
+            }
+        } else {
+            if self.deck_height_m.is_some_and(|h| !(0.3..=1.5).contains(&h)) {
+                out.push(("deck_height_m", "デッキの高さは 0.3〜1.5 m にしてください".into()));
+            }
+            let ft40 = crate::container::ContainerSize::Ft40.length_m();
+            if self.ft40_ok && self.deck_m.is_none_or(|d| d < ft40) {
+                out.push((
+                    "ft40_ok",
+                    format!("40ft 対応にはデッキ長が {ft40:.1} m 以上要ります"),
+                ));
+            }
         }
         if self.category == WagonCategory::Container && !self.products.is_empty() {
             out.push(("products", "コンテナ車の品目はコンテナで決まります".into()));

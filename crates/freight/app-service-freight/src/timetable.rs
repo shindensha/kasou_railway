@@ -24,7 +24,7 @@
 use crate::api::{ApiError, ApiResult};
 use crate::netmodel::{diff_tables, Rows, TableList};
 use crate::network::Network;
-use crate::runpath::{line_steps, steps_path, via_steps};
+use crate::runpath::{line_steps, steps_path, via_steps, via_steps_any};
 use crate::stock::StockData;
 use rail_core::ErrorCode;
 use rail_store::edit::RowEdit;
@@ -349,7 +349,12 @@ pub fn train_path(
     let line = line_steps(net, t.line_id, t.reverse)
         .map_err(|_| err(502, format!("路線 {} がありません", t.line_id)))?;
     let via: Vec<i64> = t.stops.iter().filter_map(|s| s.track).collect();
-    let all = via_steps(net, &line, &via, compat)?;
+    // まず車両が入れる経路を探し、終着駅の先の制約などで通れないときは線路のつながりだけでたどる。
+    // 実際の始発〜終着の間の適合は schedule・occupations_and_limits で区間ごとに照査する。
+    let all = match via_steps(net, &line, &via, compat) {
+        Ok(v) => v,
+        Err(_) => via_steps_any(net, &line, &via)?,
+    };
     let set_of = |sid: i64| {
         sets.get(&sid)
             .ok_or_else(|| err(502, format!("駅 {sid} がありません")))
@@ -473,13 +478,21 @@ pub fn schedule(net: &Network, stock: &StockData, t: &mut TrainRec) -> ApiResult
         )
     })?;
     let sets = station_sets(net);
-    let compat = dynm.compat();
+    let compat = crate::containers::consist_compat(stock, &c.consist, &dynm);
     let p = train_path(net, &sets, t, &compat)?;
     // 車両限界・軸重（FT-305）：走行計算は電化・軌間だけを見るので、経路の区間ごとに確かめる
     let mut off = 0.0;
     for x in &p.steps {
-        if let Some(Err(reason)) = net.effective_attrs(x.seg).map(|a| a.check(&compat)) {
-            return Err(loco_change_error(net, stock, t, &p, off, reason));
+        if let Some((a, Err(reason))) = net.effective_attrs(x.seg).map(|a| (a.clone(), a.check(&compat))) {
+            let mut e = loco_change_error(net, stock, t, &p, off, reason);
+            if reason == rail_track::Incompat::Height {
+                // 積んだコンテナが高いときは、どの貨車のどのコンテナか（FT-307）
+                let at = a.clearance_or_standard();
+                if let Some(m) = crate::containers::height_detail(stock, &c.consist, at) {
+                    e.message_ja.push_str(&m);
+                }
+            }
+            return Err(e);
         }
         off += seg_len(net, x.seg);
     }
@@ -1356,11 +1369,14 @@ pub(crate) fn train_dyn(stock: &StockData, t: &TrainRec) -> (rail_track::Vehicle
                 },
             )
             .ok()
+            .map(|x| {
+                (
+                    crate::containers::consist_compat(stock, &c.consist, &x),
+                    x.length_m,
+                )
+            })
         })
-        .map_or_else(
-            || (rail_track::VehicleCompat::diesel_narrow(), 0.0),
-            |x| (x.compat(), x.length_m),
-        )
+        .unwrap_or_else(|| (rail_track::VehicleCompat::diesel_narrow(), 0.0))
 }
 
 /// 列車の占有時間（経路の線路ごと。駅の中は番線、駅間は閉塞区間）。
@@ -1370,8 +1386,48 @@ pub fn occupations(
     stock: &StockData,
     t: &TrainRec,
 ) -> ApiResult<Vec<Occupation>> {
+    occupations_and_limits(net, sets, stock, t, &mut BTreeMap::new()).map(|x| x.0)
+}
+
+/// 編成が入れない線路の理由と、その線路の建築限界
+#[derive(Clone, Copy)]
+struct IncompatAt {
+    reason: rail_track::Incompat,
+    clearance: rail_track::Clearance,
+}
+
+/// 編成と線路ごとの、入れない理由（同じ編成の列車で使い回す）
+type LimitCache = BTreeMap<(Option<i64>, SegmentId), Option<IncompatAt>>;
+
+/// はじめに入れなくなる位置（始発からの距離 [m]）と理由・建築限界
+type Limit = Option<(f64, IncompatAt)>;
+
+/// 占有時間と、編成が入れない線路があればその理由。列車を作った後に編成・積荷・線路が変わることがある（FT-307）
+fn occupations_and_limits(
+    net: &Network,
+    sets: &BTreeMap<i64, BTreeSet<SegmentId>>,
+    stock: &StockData,
+    t: &TrainRec,
+    cache: &mut LimitCache,
+) -> ApiResult<(Vec<Occupation>, Limit)> {
     let (compat, length_m) = train_dyn(stock, t);
     let p = train_path(net, sets, t, &compat)?;
+    let mut limit = None;
+    let mut at = 0.0;
+    for x in &p.steps {
+        let bad = cache.entry((t.consist_id, x.seg)).or_insert_with(|| {
+            net.effective_attrs(x.seg).and_then(|a| {
+                a.check(&compat).err().map(|reason| IncompatAt {
+                    reason,
+                    clearance: a.clearance_or_standard(),
+                })
+            })
+        });
+        if let (None, Some(info)) = (limit, *bad) {
+            limit = Some((at, info));
+        }
+        at += seg_len(net, x.seg);
+    }
     let mut pts = Vec::new();
     for (s, st) in p.station_s.iter().zip(&t.stops) {
         let (Some(a), Some(d)) = (st.arr.or(st.dep), st.dep.or(st.arr)) else {
@@ -1403,13 +1459,14 @@ pub fn occupations(
         });
         off += len;
     }
-    Ok(blocking_times(
+    let occ = blocking_times(
         t.id,
         &Motion { points: pts },
         length_m,
         &uses,
         &BlockingParams::default(),
-    ))
+    );
+    Ok((occ, limit))
 }
 
 // ---- 画面に返す形 ----
@@ -1637,9 +1694,30 @@ pub fn diagram(net: &Network, stock: &StockData, d: &TimetableData, line_id: Opt
     let sets = station_sets(net);
     let mut occ = Vec::new();
     let mut warnings = Vec::new();
+    let mut cache = LimitCache::new();
     for t in d.trains.values() {
-        match occupations(net, &sets, stock, t) {
-            Ok(o) => occ.extend(o),
+        match occupations_and_limits(net, &sets, stock, t, &mut cache) {
+            Ok((o, limit)) => {
+                occ.extend(o);
+                if let Some((at, info)) = limit {
+                    let mut msg = format!(
+                        "列車 {}：始発から {:.1} km の所に入れなくなっています（{}）。",
+                        t.number,
+                        at / 1000.0,
+                        info.reason.message_ja()
+                    );
+                    if info.reason == rail_track::Incompat::Height {
+                        if let Some(c) = t.consist_id.and_then(|id| stock.consists.get(&id)) {
+                            let h = crate::containers::height_detail(stock, &c.consist, info.clearance);
+                            if let Some(m) = h {
+                                msg.push_str(&m);
+                            }
+                        }
+                    }
+                    msg.push_str("編成・積荷か経路を直してください");
+                    warnings.push(msg);
+                }
+            }
             Err(e) => warnings.push(format!("列車 {}：{}", t.number, e.message_ja)),
         }
     }
@@ -2687,6 +2765,211 @@ pub(crate) mod tests {
             e.message_ja
         );
         assert!(!e.message_ja.contains("付け替え"), "{}", e.message_ja);
+    }
+
+    /// 背高 40ft を積んだ編成は、限界の低い（狭小の）区間を通る経路を作れない（FT-307、TC-FPRT-011・AC-F18-5）
+    #[test]
+    fn high_cube_cannot_pass_low_clearance() {
+        use crate::containers::{act, add_containers, ContainerAction};
+        use crate::stock::{add_units, save_consist, AddUnitsInput, ConsistInput};
+        let (n0, [a, b, c], mut s, mut d, _, line) = setup();
+        let cat = freight_world::catalog::Catalog::builtin().unwrap();
+        let ty = |s: &StockData, p: &str| *s.types.iter().find(|(_, t)| t.name.starts_with(p)).unwrap().0;
+        let (ef, low) = (ty(&s, "EF-A"), ty(&s, "コキB"));
+        let unit = |s: &mut StockData, type_id: i64, prefix: &str| {
+            let i = AddUnitsInput {
+                type_id,
+                prefix: prefix.into(),
+                start: 9,
+                count: 1,
+            };
+            add_units(s, i).unwrap().1[0]
+        };
+        let (l, w) = (unit(&mut s, ef, "EF-A "), unit(&mut s, low, "コキB "));
+        let cid = save_consist(
+            &mut s,
+            ConsistInput {
+                id: None,
+                name: "海上".into(),
+                slots: vec![rail_runcalc::Slot::new(l), rail_runcalc::Slot::new(w)],
+            },
+        )
+        .unwrap()
+        .1;
+        let add = |s: &mut StockData, name: &str| {
+            let t = s
+                .container_types
+                .values()
+                .find(|t| t.name.starts_with(name))
+                .unwrap()
+                .id;
+            add_containers(s, t, &format!("{name}-"), 1, 1).unwrap().1
+        };
+        let (m40, hc) = (add(&mut s, "MB"), add(&mut s, "MC"));
+        // 6 km より先を狭小（高さ 3.90 m）にする
+        let mut n = n0.clone();
+        let mut off = 0.0;
+        for st in line_steps(&n, line, false).unwrap() {
+            let len = seg_len(&n, st.seg);
+            if off > 6000.0 {
+                let mut at = n.graph.segment(st.seg).unwrap().attrs.clone();
+                at.clearance = Some(rail_track::Clearance::Reduced);
+                n.graph.set_attrs(st.seg, at).unwrap();
+            }
+            off += len;
+        }
+        // 空の低床車・普通の 40ft は通れる
+        save_train(&mut d, &n, &s, &input("1", line, false, a, c, "10:00:00", cid)).unwrap();
+        let empty = s.clone();
+        act(&mut s, &cat, &m40, &ContainerAction::Stow { wagon: w }).unwrap();
+        save_train(&mut d, &n, &s, &input("2", line, false, a, c, "11:00:00", cid)).unwrap();
+        // 背高は、手前の駅までは行けるが、狭小の区間を通る列車は作れない
+        s = empty;
+        act(&mut s, &cat, &hc, &ContainerAction::Stow { wagon: w }).unwrap();
+        save_train(&mut d, &n, &s, &input("3", line, false, a, b, "12:00:00", cid)).unwrap();
+        let e = save_train(&mut d, &n, &s, &input("4", line, false, a, c, "13:00:00", cid)).unwrap_err();
+        assert_eq!(e.code, "E-TT-505");
+        for x in [
+            "高さが建築限界を超えます",
+            "コキB 9 に積んだ 40ft 背高 コンテナ MC-0001",
+            "3.94 m",
+            "狭小",
+        ] {
+            assert!(e.message_ja.contains(x), "{x}：{}", e.message_ja);
+        }
+        assert!(!e.message_ja.contains("付け替え"));
+        // 標準の限界の線路なら通れる
+        save_train(&mut d, &n0, &s, &input("4", line, false, a, c, "13:00:00", cid)).unwrap();
+        // 作った後に背高を積んだ・線路の限界が変わった列車は、図表の注意に出る
+        let warn = |n: &Network| {
+            let mut v = diagram(n, &s, &d, Some(line)).warnings;
+            v.retain(|x| x.contains("高さが建築限界を超えます"));
+            v.iter()
+                .map(|x| x.split('：').next().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(warn(&n), ["列車 1", "列車 2", "列車 4"]);
+        assert!(warn(&n0).is_empty());
+        // 走行計算も、入れない線路として出す
+        let run = |n: &Network| {
+            let i = serde_json::from_value(serde_json::json!({"consist_id": cid, "line_id": line})).unwrap();
+            crate::runpath::compute(&s, n, &i).unwrap().restrictions
+        };
+        assert!(run(&n).iter().any(|r| r.message.contains("高さ")));
+        assert!(run(&n0).is_empty());
+        let v = crate::stock::view_of(&s);
+        let cv = v.consists.iter().find(|x| x.id == cid).unwrap();
+        assert_eq!(cv.clearance, Some("標準以上だけ"));
+    }
+
+    /// 番線指定のある列車でも、終着駅の先の狭小区間で弾かれず、狭小通過時は E-TT-505・図表警告と競合検出を保つ
+    #[test]
+    fn high_cube_with_track_assignment_reports_height_and_keeps_before_tunnel() {
+        use crate::containers::{act, add_containers, ContainerAction};
+        use crate::stock::{add_units, save_consist, AddUnitsInput, ConsistInput};
+        let (n0, [a, b, c], mut s, mut d, base_cid, line) = setup();
+        let cat = freight_world::catalog::Catalog::builtin().unwrap();
+        let ty = |s: &StockData, p: &str| *s.types.iter().find(|(_, t)| t.name.starts_with(p)).unwrap().0;
+        let (ef, low) = (ty(&s, "EF-A"), ty(&s, "コキB"));
+        let unit = |s: &mut StockData, type_id: i64, prefix: &str| {
+            let i = AddUnitsInput {
+                type_id,
+                prefix: prefix.into(),
+                start: 9,
+                count: 1,
+            };
+            add_units(s, i).unwrap().1[0]
+        };
+        let (l, w) = (unit(&mut s, ef, "EF-A "), unit(&mut s, low, "コキB "));
+        let cid = save_consist(
+            &mut s,
+            ConsistInput {
+                id: None,
+                name: "海上番線".into(),
+                slots: vec![rail_runcalc::Slot::new(l), rail_runcalc::Slot::new(w)],
+            },
+        )
+        .unwrap()
+        .1;
+        let hc_type = s
+            .container_types
+            .values()
+            .find(|t| t.name.starts_with("MC"))
+            .unwrap()
+            .id;
+        let hc = add_containers(&mut s, hc_type, "MC-", 1, 1).unwrap().1;
+        act(&mut s, &cat, &hc, &ContainerAction::Stow { wagon: w }).unwrap();
+        // B駅の副本線を特定する
+        let main_segs: BTreeSet<i64> = line_steps(&n0, line, false)
+            .unwrap()
+            .iter()
+            .map(|t| t.seg.raw())
+            .collect();
+        let b_siding = line_stations(&n0, line)
+            .unwrap()
+            .into_iter()
+            .find(|st| st.id == b)
+            .unwrap()
+            .tracks
+            .into_iter()
+            .find(|(seg, _)| !main_segs.contains(seg))
+            .unwrap()
+            .0;
+        // 6 km より先（B〜C の間から先）を狭小にする
+        let mut n = n0.clone();
+        let mut off = 0.0;
+        for st in line_steps(&n, line, false).unwrap() {
+            let len = seg_len(&n, st.seg);
+            if off > 6000.0 {
+                let mut at = n.graph.segment(st.seg).unwrap().attrs.clone();
+                at.clearance = Some(rail_track::Clearance::Reduced);
+                n.graph.set_attrs(st.seg, at).unwrap();
+            }
+            off += len;
+        }
+        let b_stop = StopEdit {
+            station: b,
+            kind: Some("stop".into()),
+            track: Some(b_siding),
+            min_dwell_s: None,
+            pinned_ms: None,
+        };
+        // 1. 終着駅 B に副本線を指定した A→B の列車は、B より先の狭小区間に影響されず作れる
+        let mut to_b = input("101", line, false, a, b, "10:00:00", cid);
+        to_b.stops = vec![b_stop.clone()];
+        save_train(&mut d, &n, &s, &to_b).unwrap();
+        // 2. B に副本線を指定した A→C の列車は E-STN-407 ではなく E-TT-505 と詳細理由で拒否される
+        let mut to_c = input("102", line, false, a, c, "11:00:00", cid);
+        to_c.stops = vec![b_stop];
+        let e = save_train(&mut d, &n, &s, &to_c).unwrap_err();
+        assert_eq!(e.code, "E-TT-505");
+        assert!(
+            e.message_ja.contains("高さが建築限界を超えます"),
+            "{}",
+            e.message_ja
+        );
+        assert!(
+            e.message_ja
+                .contains("コキB 9 に積んだ 40ft 背高 コンテナ MC-0001"),
+            "{}",
+            e.message_ja
+        );
+        // 3. 標準路線で B 副本線指定の A→C 列車と同時刻の列車を作った後に狭小化しても、
+        //    図表の警告に高さ詳細が出て、競合検出（占有時間）も欠落しない
+        save_train(&mut d, &n0, &s, &to_c).unwrap();
+        let same_time = input("103", line, false, a, c, "11:00:00", base_cid);
+        save_train(&mut d, &n0, &s, &same_time).unwrap();
+        let v = diagram(&n, &s, &d, Some(line));
+        let has_height_warn = v.warnings.iter().any(|w| {
+            let is_102 = w.starts_with("列車 102：");
+            is_102 && w.contains("高さが建築限界を超えます") && w.contains("MC-0001")
+        });
+        assert!(has_height_warn, "{:?}", v.warnings);
+        let has_conflict = v
+            .conflicts
+            .iter()
+            .any(|c| c.numbers.iter().any(|num| num == "102"));
+        assert!(has_conflict, "{:?}", v.conflicts);
     }
 
     /// 非電化区間に直流電気機関車の列車は入れない。手前の駅での付替えと、走れる形式を案内する（FT-306）

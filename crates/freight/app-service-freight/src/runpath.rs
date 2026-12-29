@@ -48,12 +48,27 @@ pub fn line_path(net: &Network, line_id: i64, reverse: bool) -> ApiResult<RunPat
 }
 
 /// 路線の始点から、経由する線路 `via` を順に通って、路線の終点の線路まで行く線路の並び。
-/// 車両が入れない線路（軌間・電化・デッドセクション）は通らない。
+/// 車両が入れない線路（軌間・電化・デッドセクション・建築限界・軸重）は通らない。
 pub fn via_steps(
     net: &Network,
     steps: &[Travel],
     via: &[i64],
     compat: &rail_track::VehicleCompat,
+) -> ApiResult<Vec<Travel>> {
+    via_steps_inner(net, steps, via, Some(compat))
+}
+
+/// 路線の始点から、経由する線路 `via` を順に通って、路線の終点の線路まで行く線路の並び。
+/// 車両の適合（電化・建築限界・軸重など）を見ず、線路のつながりだけでたどる。
+pub(crate) fn via_steps_any(net: &Network, steps: &[Travel], via: &[i64]) -> ApiResult<Vec<Travel>> {
+    via_steps_inner(net, steps, via, None)
+}
+
+fn via_steps_inner(
+    net: &Network,
+    steps: &[Travel],
+    via: &[i64],
+    compat: Option<&rail_track::VehicleCompat>,
 ) -> ApiResult<Vec<Travel>> {
     let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
         return Err(err(303, "路線に線路がありません"));
@@ -62,7 +77,7 @@ pub fn via_steps(
         return Ok(steps.to_vec());
     }
     // 建築限界・軸重はトンネルの既定（狭小）も含めて照査する（FT-009）
-    let graph = net.effective_graph();
+    let eff = compat.map(|_| net.effective_graph());
     let mut out = vec![*first];
     let targets: Vec<SegmentId> = via.iter().map(|v| SegmentId::new(*v)).chain([last.seg]).collect();
     for (k, to) in targets.iter().enumerate() {
@@ -76,14 +91,25 @@ pub fn via_steps(
         if cur.seg == *to && k + 1 < targets.len() {
             continue;
         }
-        let r = graph.route_for(cur, *to, compat).ok_or_else(|| {
+        let route = match (compat, &eff) {
+            (Some(c), Some(g)) => g.route_for(cur, *to, c),
+            _ => net.graph.route(cur, *to),
+        };
+        let r = route.ok_or_else(|| {
             crate::station::err(
                 407,
                 if k + 1 < targets.len() {
-                    format!(
-                        "線路 {} を経由する経路がありません（分岐の向き・車両の対応・建築限界・軸重を確かめてください）",
-                        to.raw()
-                    )
+                    if compat.is_some() {
+                        format!(
+                            "線路 {} を経由する経路がありません（分岐の向き・車両の対応・建築限界・軸重を確かめてください）",
+                            to.raw()
+                        )
+                    } else {
+                        format!(
+                            "線路 {} を経由する経路がありません（分岐の向きを確かめてください）",
+                            to.raw()
+                        )
+                    }
                 } else {
                     format!(
                         "経由した後、路線の終点（線路 {}）へ戻る経路がありません",
@@ -364,13 +390,14 @@ pub fn compute(stock: &crate::stock::StockData, net: &Network, input: &RunInput)
             is.iter().map(ToString::to_string).collect::<Vec<_>>().join("。"),
         )
     })?;
+    // 積んだコンテナの高さも含める（FT-307）
+    let compat = crate::containers::consist_compat(stock, &c.consist, &train);
     let steps = via_steps(
         net,
         &line_steps(net, input.line_id, input.reverse)?,
         &input.via,
-        &train.compat(),
+        &compat,
     )?;
-    let compat = train.compat();
     let restrictions = restrictions(net, &steps, &compat);
     let mut path = steps_path(net, &steps)?;
     if input.propelling {

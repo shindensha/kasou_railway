@@ -337,6 +337,14 @@ export function ConsistEditor(p: Props) {
               <dd>{fmt1(consist.conversion)} 両</dd>
             </>
           ) : null}
+          {consist.height_m != null ? (
+            <>
+              <dt>外形の高さ</dt>
+              <dd title="積んだコンテナを含む。通れる線路の建築限界">
+                {consist.height_m.toFixed(2)} m（{consist.clearance ?? ""}）
+              </dd>
+            </>
+          ) : null}
           <dt>減速度</dt>
           <dd>{s.brake_decel_kmhps.toFixed(2)} km/h/s</dd>
           <dt>軌間</dt>
