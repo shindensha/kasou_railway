@@ -1,9 +1,10 @@
 //! 解けない競合の説明（T-507、DES-06 §7・§8 例題5）：[`rail_opt::diagnose`] の結果を、駅名・列車番号・
 //! 時刻の言葉にする。
 //!
-//! trace: T-507
+//! trace: T-507, T-508
 
 use crate::adjust::{hm, AdjustSettings, LineProblem, Method};
+use crate::proposal::Relax;
 use crate::timetable::{TimetableData, TrainRec};
 use rail_core::CancelToken;
 use rail_opt::diagnose::{diagnose, Action, Cause, Contradiction, DiagnoseLimits, Fix, Late};
@@ -33,6 +34,8 @@ pub struct FixView {
     pub builds: bool,
     /// この対策だけで路線全体が解けるか（分からなければ None）
     pub solves_all: Option<bool>,
+    /// ボタンで当てられる対策（T-508）。工事が要れば None
+    pub apply: Option<Vec<Relax>>,
 }
 
 /// 1つの矛盾。
@@ -189,10 +192,14 @@ impl Words<'_> {
     }
 
     fn pin_word(&self, id: i64) -> &'static str {
-        if self.train(id).is_some_and(|t| t.no_auto) {
-            "「自動調整で変えない」"
-        } else {
-            "時刻の固定"
+        let t = self.train(id);
+        match (
+            t.is_some_and(|t| t.no_auto),
+            t.is_some_and(|t| t.stops.iter().any(|s| s.time_pinned)),
+        ) {
+            (true, true) => "「自動調整で変えない」と時刻の固定",
+            (true, false) => "「自動調整で変えない」",
+            _ => "時刻の固定",
         }
     }
 
@@ -240,7 +247,45 @@ impl Words<'_> {
             j: f.j,
             builds: f.actions.iter().any(Action::builds),
             solves_all: f.solves_all,
+            apply: f.actions.iter().map(|a| self.relax(a)).collect(),
         }
+    }
+
+    /// 工事の要らない対策なら、当てられる形にする。
+    fn relax(&self, a: &Action) -> Option<Relax> {
+        Some(match a {
+            Action::Unpin { train } => Relax::Unpin { train: *train },
+            Action::UnpinTrack { train, at } => Relax::UnpinTrack {
+                train: *train,
+                station: self.train(*train)?.stops.get(*at)?.station,
+            },
+            Action::MaxWait { ms } => Relax::MaxWait {
+                s: (ms + 999).div_euclid(1000),
+            },
+            Action::AllowNewStops => Relax::AllowNewStops,
+            Action::AllowOriginDelay => Relax::AllowOriginDelay,
+            Action::AllowTrackChange => Relax::AllowTrackChange,
+            Action::AddTracks { .. } | Action::Double { .. } | Action::PassingLoop { .. } => return None,
+        })
+    }
+
+    fn relax_text(&self, r: &Relax) -> Option<String> {
+        let a = match *r {
+            Relax::Unpin { train } => Action::Unpin { train },
+            Relax::UnpinTrack { train, station } => Action::UnpinTrack {
+                train,
+                at: self
+                    .train(train)?
+                    .stops
+                    .iter()
+                    .position(|s| s.station == station)?,
+            },
+            Relax::MaxWait { s } => Action::MaxWait { ms: s * 1000 },
+            Relax::AllowNewStops => Action::AllowNewStops,
+            Relax::AllowOriginDelay => Action::AllowOriginDelay,
+            Relax::AllowTrackChange => Action::AllowTrackChange,
+        };
+        Some(self.action(&a, true))
     }
 
     fn conflict(&self, c: &Contradiction, set: &AdjustSettings) -> ConflictView {
@@ -285,6 +330,12 @@ impl Words<'_> {
             fixes: c.fixes.iter().map(|f| self.fix(f)).collect(),
         }
     }
+}
+
+/// 当てた対策の説明（`d` は当てる前のダイヤ）。
+pub(crate) fn relax_texts(d: &TimetableData, lp: &LineProblem, list: &[Relax]) -> Vec<String> {
+    let w = Words { d, lp };
+    list.iter().filter_map(|r| w.relax_text(r)).collect()
 }
 
 /// 解けなかった問題の原因と対策を調べる。中断されたら None。

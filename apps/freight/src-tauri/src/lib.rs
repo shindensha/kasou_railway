@@ -220,6 +220,8 @@ pub fn run() {
             commands::trains_adjust,
             commands::adjust_progress,
             commands::adjust_stop,
+            commands::proposal_accept,
+            commands::proposal_reject,
             commands::container_view,
             commands::container_edit,
             commands::wagon_view,

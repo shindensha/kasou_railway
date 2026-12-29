@@ -3,9 +3,10 @@
 // スジのドラッグで列車を平行移動、停車の線分の右端のドラッグで停車時間を変える（Shift＋区間で
 // その区間から後だけ）。15 秒スナップ（Alt で 1 秒）。ドラッグ中はずらしたスジを先に描き、
 // 離したときに保存する（拒まれれば元のスジに戻る）。
-// trace: T-405, T-406
+// 変更案と比べるときは、変わる前のスジを灰色で下に描く（T-508）。
+// trace: T-405, T-406, T-508
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DiagramView } from "../ipc";
+import type { DiagramView, TrainView } from "../ipc";
 import { drawDiagram, hitTrain, MARGIN, MINUTE, type Ctx, type Viewport } from "./draw";
 import {
   fmtDelta,
@@ -28,6 +29,8 @@ type Props = {
   onShift?: (train: number, dt: number) => Promise<boolean>;
   /** 駅の発車を dep にする（停車時間の変更）。成功すれば true */
   onDragStop?: (train: number, station: number, dep: number) => Promise<boolean>;
+  /** 変更案と比べるときの、変わる前のスジ */
+  ghosts?: TrainView[];
   /** ダブルクリック：時刻表で開く */
   onOpen?: (train: number) => void;
 };
@@ -84,8 +87,8 @@ export function DiagramCanvas(p: Props) {
     c.width = size.width * dpr;
     c.height = size.height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawDiagram(ctx as unknown as Ctx, shown, vp, { selected: p.selected });
-  }, [shown, p.window[0], p.window[1], p.selected, size.width, size.height]);
+    drawDiagram(ctx as unknown as Ctx, shown, vp, { selected: p.selected, ghosts: p.ghosts });
+  }, [shown, p.ghosts, p.window[0], p.window[1], p.selected, size.width, size.height]);
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = ref.current?.getBoundingClientRect();
@@ -93,7 +96,7 @@ export function DiagramCanvas(p: Props) {
   };
   const plotW = Math.max(1, size.width - MARGIN.left - MARGIN.right);
   const editable = !!(p.onShift && p.onDragStop);
-  const grab = grabPoints(p.view, vp, p.selected);
+  const grab = editable ? grabPoints(p.view, vp, p.selected) : { move: null, stop: null };
 
   const finish = (d: Drag) => {
     const t = d.target;
@@ -127,6 +130,7 @@ export function DiagramCanvas(p: Props) {
         aria-label="運行図表"
         data-trains={p.view.trains.filter((t) => t.on_line).length}
         data-conflicts={p.view.conflicts.length}
+        data-ghosts={p.ghosts?.length}
         data-grab-move={grab.move?.join(",")}
         data-grab-stop={grab.stop?.join(",")}
         style={{ width: size.width, height: size.height, display: "block", cursor }}

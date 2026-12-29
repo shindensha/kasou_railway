@@ -124,9 +124,13 @@ pub async fn project_new(
             "同じ名前のファイルが既にあります。別の名前を指定してください。",
         ));
     }
-    on_writer(&st, move |w| w.new_project(path, name, None))
+    let res = on_writer(&st, move |w| w.new_project(path, name, None))
         .await
-        .map(Some)
+        .map(Some);
+    if res.is_ok() {
+        app_service_freight::proposal::run_reject(&st.adjust_ctl, None);
+    }
+    res
 }
 
 #[tauri::command]
@@ -135,14 +139,22 @@ pub async fn project_open(app: tauri::AppHandle, st: State<'_, AppState>) -> Api
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     match path {
-        Some(p) => on_writer(&st, move |w| w.open_project(p)).await.map(Some),
+        Some(p) => {
+            let res = on_writer(&st, move |w| w.open_project(p)).await.map(Some);
+            if res.is_ok() {
+                app_service_freight::proposal::run_reject(&st.adjust_ctl, None);
+            }
+            res
+        }
         None => Ok(None),
     }
 }
 
 #[tauri::command]
 pub async fn project_close(st: State<'_, AppState>) -> ApiResult<()> {
-    on_writer(&st, |w| w.close_project()).await
+    let res = on_writer(&st, |w| w.close_project()).await;
+    app_service_freight::proposal::run_reject(&st.adjust_ctl, None);
+    res
 }
 
 #[tauri::command]
@@ -557,7 +569,7 @@ pub async fn trains_delete(
     on_writer(&st, move |w| app_service_freight::timetable::run_delete(w, input)).await
 }
 
-/// 路線の列車の自動調整（局所修復・全体最適化、T-503〜T-506。元に戻せる）。
+/// 路線の列車の自動調整（局所修復・全体最適化、T-503〜T-506）。変更案を返し、ダイヤは変えない（T-508）。
 /// 計算の間も書き込みスレッドは空いている。
 #[tauri::command]
 pub async fn trains_adjust(
@@ -582,6 +594,28 @@ pub fn adjust_progress(st: State<'_, AppState>) -> app_service_freight::adjust::
 #[tauri::command]
 pub fn adjust_stop(st: State<'_, AppState>, keep: bool) -> bool {
     st.adjust_ctl.stop(keep)
+}
+
+/// 変更案の採用（全部か、選んだ列車だけ。元に戻せる。T-508）。
+#[tauri::command]
+pub async fn proposal_accept(
+    st: State<'_, AppState>,
+    input: app_service_freight::proposal::AcceptInput,
+) -> ApiResult<app_service_freight::timetable::DiagramView> {
+    let ctl = st.adjust_ctl.clone();
+    on_writer(&st, move |w| {
+        app_service_freight::proposal::run_accept(w, &ctl, input)
+    })
+    .await
+}
+
+/// 変更案の却下（`id` がなければ全部）。プロジェクトには触らない。
+#[tauri::command]
+pub fn proposal_reject(
+    st: State<'_, AppState>,
+    id: Option<u64>,
+) -> Vec<app_service_freight::proposal::ProposalView> {
+    app_service_freight::proposal::run_reject(&st.adjust_ctl, id)
 }
 
 /// 列車の時刻の平行移動（元に戻せる）。

@@ -39,6 +39,7 @@ pub mod netmodel;
 pub mod network;
 pub mod ports;
 pub mod profile;
+pub mod proposal;
 pub mod route;
 pub mod runaround;
 pub mod runpath;

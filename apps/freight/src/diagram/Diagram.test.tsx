@@ -399,14 +399,13 @@ describe("自動調整の結果（T-503・T-504）", () => {
           solved: true,
           steps: ["B駅–C駅：8092 を先に通し、8091 が待つ（8092 先 J=213.0、8091 先 J=450.0）"],
           j: 213,
-          changed: 1,
+          changed: 0,
           reason: null,
         }}
         onClose={onClose}
       />,
     );
-    expect(screen.getByText(/列車 1 本を変更/)).toBeTruthy();
-    expect(screen.getByText(/J = 213.0/)).toBeTruthy();
+    expect(screen.getByText(/変える列車はありません/)).toBeTruthy();
     expect(screen.getByText(/8091 が待つ/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(onClose).toHaveBeenCalled();

@@ -1,11 +1,12 @@
 // 自動調整の操作（T-503〜T-507）：方針・方法・変更の許可・上限の設定、計算中の暫定解の表示と停止、結果、
-// 解けなかったときの原因と対策の候補。
-// trace: T-505, T-506, T-507
+// 解けなかったときの原因と対策の候補（工事の要らない対策はボタンで当てられる、T-508）。
+// trace: T-505, T-506, T-507, T-508
 import { useEffect, useRef, useState } from "react";
 import {
   api,
   type AdjustDiagnosis,
   type AdjustProgress,
+  type AdjustRelax,
   type AdjustReport,
   type AdjustSettings,
 } from "../ipc";
@@ -21,7 +22,7 @@ export const DEFAULT_SETTINGS: AdjustSettings = {
 };
 
 /** ソルバの名前（既定は CP-SAT。HiGHS は CP-SAT が使えないときの予備、OI-07） */
-const SOLVERS: Record<string, string> = { "cp-sat": "CP-SAT ", highs: "予備の HiGHS " };
+export const SOLVERS: Record<string, string> = { "cp-sat": "CP-SAT ", highs: "予備の HiGHS " };
 
 /** 秒を「3分20秒」に */
 export function fmtSec(s: number): string {
@@ -41,6 +42,23 @@ export function AdjustControls(p: { disabled: boolean; onRun: (s: AdjustSettings
   };
   const waitN = num(wait, 0, 120);
   const limitN = num(limit, 5, 600);
+  const run = () => {
+    if (p.disabled || waitN == null || limitN == null) return;
+    p.onRun({ ...s, max_wait_s: Math.round(waitN * 60), time_limit_s: limitN });
+  };
+  // Ctrl+Shift+A：自動調整（DES-09 §6.1）
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const a = e.key.toLowerCase() === "a";
+      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.repeat || !a) return;
+      e.preventDefault();
+      latest.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   return (
     <>
       <div className="kr-row">
@@ -56,10 +74,8 @@ export function AdjustControls(p: { disabled: boolean; onRun: (s: AdjustSettings
         <button
           type="button"
           disabled={p.disabled || waitN == null || limitN == null}
-          onClick={() => {
-            if (waitN == null || limitN == null) return;
-            p.onRun({ ...s, max_wait_s: Math.round(waitN * 60), time_limit_s: limitN });
-          }}
+          title="変更案を作ります（Ctrl+Shift+A）。採用するまでダイヤは変わりません"
+          onClick={run}
         >
           自動調整
         </button>
@@ -188,7 +204,12 @@ export function AdjustRunning(p: { poll?: () => Promise<AdjustProgress> }) {
 }
 
 /** 解けない競合の説明：場所・矛盾している制約・対策の候補（T-507、DES-06 §7） */
-function Diagnosis(p: { d: AdjustDiagnosis; onPick?: (train: number, at: number | null) => void }) {
+function Diagnosis(p: {
+  d: AdjustDiagnosis;
+  busy?: boolean;
+  onPick?: (train: number, at: number | null) => void;
+  onFix?: (relax: AdjustRelax[]) => void;
+}) {
   return (
     <div className="kr-diagnosis">
       {p.d.conflicts.map((c, i) => (
@@ -220,6 +241,16 @@ function Diagnosis(p: { d: AdjustDiagnosis; onPick?: (train: number, at: number 
                   <li key={k}>
                     {f.text} → {f.effect}（J = {f.j.toFixed(1)}）
                     {f.builds ? <span className="kr-tag">建設が必要</span> : null}
+                    {f.apply && p.onFix ? (
+                      <button
+                        type="button"
+                        disabled={p.busy}
+                        title="この対策を当てて変更案を作ります。採用するまでダイヤは変わりません"
+                        onClick={() => p.onFix?.(f.apply ?? [])}
+                      >
+                        この対策で案を作る
+                      </button>
+                    ) : null}
                     {f.solves_all === true ? null : (
                       <span className="kr-small">
                         {f.solves_all === false
@@ -239,12 +270,17 @@ function Diagnosis(p: { d: AdjustDiagnosis; onPick?: (train: number, at: number 
   );
 }
 
-/** 自動調整の結果：採った案と J、解けなければ理由と、原因・対策の候補。 */
+/** 自動調整で変更案ができなかったとき：理由と、原因・対策の候補（できた案は ProposalPanel）。 */
 export function AdjustSummary(p: {
   report: AdjustReport;
   onClose: () => void;
   /** 原因の列車を押した（`at` は競合の時刻） */
   onPick?: (train: number, at: number | null) => void;
+  /** すでに当てた対策 */
+  relaxed?: string[];
+  busy?: boolean;
+  /** 対策を当てて、もう一度計算する */
+  onFix?: (relax: AdjustRelax[]) => void;
 }) {
   const r = p.report;
   const how = r.global ? "全体最適化" : "自動調整";
@@ -257,20 +293,19 @@ export function AdjustSummary(p: {
   return (
     <section ref={box} aria-label="自動調整の結果" className="kr-track">
       <h2>
-        {how}：
-        {r.solved ? `列車 ${r.changed} 本を変更` : r.stopped ? "変更なし" : "解けませんでした"}
+        {how}：{r.solved ? "変える列車はありません" : r.stopped ? "変更なし" : "解けませんでした"}
         {r.j != null ? `（J = ${r.j.toFixed(1)}${r.optimal ? "、最適" : ""}）` : ""}
       </h2>
-      {r.solved && r.delay_s != null ? (
-        <p className="kr-small">
-          遅れの合計 {fmtSec(r.delay_s)}・最大 {fmtSec(r.max_delay_s ?? 0)}、計算{" "}
-          {((r.elapsed_ms ?? 0) / 1000).toFixed(1)} 秒
-          {r.solver ? `（${SOLVERS[r.solver] ?? r.solver}を ${r.milps ?? 0} 回使用）` : ""}
-          {r.stopped ? "（途中で止めた時点の案）" : ""}
+      {p.relaxed && p.relaxed.length > 0 ? (
+        <p>
+          当てた対策：{p.relaxed.join("、")}
+          {r.solved ? "" : "（まだ足りません。ほかの対策を足せます）"}
         </p>
       ) : null}
       {r.reason ? <p className="kr-warn">{r.reason}</p> : null}
-      {r.diagnosis ? <Diagnosis d={r.diagnosis} onPick={p.onPick} /> : null}
+      {r.diagnosis ? (
+        <Diagnosis d={r.diagnosis} busy={p.busy} onPick={p.onPick} onFix={p.onFix} />
+      ) : null}
       {r.steps.length > 0 ? (
         <ol>
           {r.steps.map((s, i) => (
@@ -278,9 +313,7 @@ export function AdjustSummary(p: {
           ))}
         </ol>
       ) : null}
-      <p className="kr-small">
-        {r.solved ? "「元に戻す」で調整の前に戻せます。" : "ダイヤは変えていません。"}
-      </p>
+      <p className="kr-small">ダイヤは変えていません。</p>
       <button type="button" onClick={p.onClose}>
         閉じる
       </button>
