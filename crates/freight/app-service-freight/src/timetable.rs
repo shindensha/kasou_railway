@@ -3537,28 +3537,12 @@ pub(crate) mod tests {
         use crate::adjust::{run_adjust, AdjustControl};
         use crate::proposal::{run_accept, AcceptInput};
         let dir = tempfile::tempdir().unwrap();
-        let (n, [a, b, c]) = single_line();
-        let mut st = StockData::default();
-        add_samples(&mut st).unwrap();
-        let cid = *st.consists.keys().next().unwrap();
-        let w = crate::Writer::spawn();
-        w.new_project(dir.path().join("noauto.krf"), "t".into(), None)
-            .unwrap();
-        let line = *n.lines.keys().next().unwrap();
+        let (w, ids, _, line) = big_writer(&dir, 2);
+        let (t1, t2) = (ids[0], ids[1]);
         w.call(move |s| {
             let db = s.store.as_mut().unwrap();
-            let old_n = crate::network::load(db.conn()).unwrap();
-            let ch_n = crate::netmodel::changes("n", &old_n, &n);
-            s.history.execute(db, Box::new(ch_n)).unwrap();
-            let old_s = crate::stock::load(db.conn()).unwrap();
-            let ch_s = crate::stock::changes("s", &old_s, &st);
-            s.history.execute(db, Box::new(ch_s)).unwrap();
             let old = load(db.conn()).unwrap();
             let mut d = old.clone();
-            let i1 = input("601", line, false, a, c, "10:00:00", cid);
-            let i2 = input("602", line, true, c, a, "10:00:00", cid);
-            let (_, t1) = save_train(&mut d, &n, &st, &i1).unwrap();
-            let (_, t2) = save_train(&mut d, &n, &st, &i2).unwrap();
             let b_t1 = d.trains[&t1].stops[1].dep.unwrap();
             let b_t2 = d.trains[&t2].stops[1].dep.unwrap();
             {
@@ -3576,12 +3560,11 @@ pub(crate) mod tests {
                 sp.dep = sp.dep.map(|v| v + dt);
             }
             s.history.execute(db, Box::new(changes("t", &old, &d))).unwrap();
-            let _ = b;
         })
         .unwrap();
         let before = view(&w, Some(line)).unwrap();
         assert!(!before.conflicts.is_empty(), "B駅の番線競合が検出されるはず");
-        let t1_before = before.trains.iter().find(|t| t.number == "601").unwrap().clone();
+        let t1_before = before.trains.iter().find(|t| t.id == t1).unwrap().clone();
         let ctl = AdjustControl::default();
         let r = run_adjust(&w, &ctl, &rail_opt::HighsSolver, adjust_input(line)).unwrap();
         let p = r.proposals.iter().find(|p| Some(p.id) == r.pick).unwrap();
@@ -3592,7 +3575,7 @@ pub(crate) mod tests {
         };
         let v = run_accept(&w, &ctl, acc).unwrap();
         assert!(v.conflicts.is_empty(), "{:?}", v.conflicts);
-        let t1_after = v.trains.iter().find(|t| t.number == "601").unwrap();
+        let t1_after = v.trains.iter().find(|t| t.id == t1).unwrap();
         assert_eq!(
             serde_json::to_string(t1_after).unwrap(),
             serde_json::to_string(&t1_before).unwrap()
