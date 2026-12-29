@@ -1,6 +1,7 @@
 // コンテナ（FT-302）：コンテナ形式・個体の一覧と、積込・取卸・コンテナ車への積付け。
 // 積付けはデッキ長・最大積載・荷重のかたよりを検査し、違反はエラーで何も変えない。
-// trace: FT-302
+// 海上コンテナ（FT-307）：20ft・40ft・40ft 背高。コンテナ車の 40ft 対応・低床と、積んだ高さで通れる線路を出す。
+// trace: FT-302, FT-307
 import { useState } from "react";
 import type {
   ContainerAction,
@@ -52,6 +53,12 @@ export function DeckBar({ deck }: { deck: DeckView }) {
   );
 }
 
+/** コンテナ車の設備（「、40ft 対応・低床」など）。一般のコンテナ車なら空 */
+function equipment(d: DeckView): string {
+  const x = [d.ft40_ok ? "40ft 対応" : "", d.low_floor ? "低床" : ""].filter(Boolean);
+  return x.length > 0 ? `、${x.join("・")}` : "";
+}
+
 /** 必須数値入力：空や非有限数は -1 にしてバックエンドの E-VEH-309 で日本語検証する */
 function parseReqNum(s: string): number {
   const t = s.trim();
@@ -79,6 +86,10 @@ function TypeEditor({
   const [maxLoad, setMaxLoad] = useState(String(s?.max_load_t ?? 5));
   const [vol, setVol] = useState(String(s?.volume_m3 ?? 18.7));
   const [hazmat, setHazmat] = useState(s?.hazmat_ok ?? false);
+  const [marine, setMarine] = useState(s?.marine ?? false);
+  const [high, setHigh] = useState(s?.high_cube ?? false);
+  const canMarine = size === "ft20" || size === "ft40";
+  const isMarine = canMarine && marine;
   const spec: ContainerSpec = {
     size,
     kind,
@@ -88,7 +99,8 @@ function TypeEditor({
     products: s?.products ?? [],
     owner: s?.owner ?? "railway",
     hazmat_ok: hazmat,
-    high_cube: s?.high_cube ?? false,
+    high_cube: isMarine && size === "ft40" && high,
+    marine: isMarine,
   };
   return (
     <div className="kr-form" aria-label={t ? `${t.name} の設定` : "新しいコンテナ形式"}>
@@ -148,6 +160,18 @@ function TypeEditor({
         <input type="checkbox" checked={hazmat} onChange={(e) => setHazmat(e.target.checked)} />
         危険物を積める
       </label>
+      {canMarine ? (
+        <label>
+          <input type="checkbox" checked={marine} onChange={(e) => setMarine(e.target.checked)} />
+          海上コンテナ（高さ 2.59 m）
+        </label>
+      ) : null}
+      {isMarine && size === "ft40" ? (
+        <label>
+          <input type="checkbox" checked={high} onChange={(e) => setHigh(e.target.checked)} />
+          背高（高さ 2.90 m。低床のコンテナ車にだけ積める）
+        </label>
+      ) : null}
       <div className="kr-row">
         <button
           type="button"
@@ -427,7 +451,7 @@ export function ContainersPanel(p: Props) {
         >
           {v.decks.map((d) => (
             <option key={d.wagon} value={d.wagon}>
-              {d.code}（{d.items.length} 個、{d.used_m.toFixed(1)}/{d.deck_m} m）
+              {d.code}（{d.items.length} 個、{d.used_m.toFixed(1)}/{d.deck_m} m{equipment(d)}）
             </option>
           ))}
         </select>
@@ -472,13 +496,19 @@ export function ContainersPanel(p: Props) {
               <th>長さ</th>
               <th>重さ</th>
               <th>かたより</th>
+              <th title="レール面からの高さ。四角いコンテナの角の余裕 0.3 m を含む">積んだ高さ</th>
               <th>編成</th>
             </tr>
           </thead>
           <tbody>
             {v.decks.map((d) => (
               <tr key={d.wagon}>
-                <td>{d.code}</td>
+                <td>
+                  {d.code}
+                  {equipment(d) ? (
+                    <span className="kr-small"> {equipment(d).replace("、", "")}</span>
+                  ) : null}
+                </td>
                 <td>
                   <DeckBar deck={d} />
                 </td>
@@ -489,6 +519,11 @@ export function ContainersPanel(p: Props) {
                   {d.gross_t.toFixed(1)} / {d.max_payload_t} t
                 </td>
                 <td>{d.offset_m.toFixed(2)} m</td>
+                <td>
+                  {d.loaded_height_m != null
+                    ? `${d.loaded_height_m.toFixed(2)} m（${d.clearance ?? ""}）`
+                    : "—"}
+                </td>
                 <td>{d.consist_label ?? "—"}</td>
               </tr>
             ))}

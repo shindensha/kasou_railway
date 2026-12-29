@@ -3,7 +3,7 @@
 //! 形式名・数値はゲーム用の架空のもの。タキ・コキなどは分類名として使う（F15 §3）。
 //! 走行抵抗は貨車を1両ずつ足すため、空気抵抗（C 項）は小さめにしている。
 //!
-//! trace: T-301, FT-005
+//! trace: T-301, FT-005, FT-307
 
 use crate::stock::TypeDto;
 
@@ -53,7 +53,27 @@ fn loco(name: &str) -> TypeDto {
     }
 }
 
-/// 見本の形式（機関車3・貨車7）。
+/// 低床の海上コンテナ用の見本の形式
+pub const LOW_FLOOR: &str = "コキB形 低床コンテナ車（40ft・背高）";
+
+/// 見本の貨車の設定（区分の既定値。低床のコンテナ車はデッキ 12.6 m・高さ 0.74 m・40ft 対応）。
+fn wagon_spec(name: &str) -> Option<freight_world::wagon::WagonSpec> {
+    let s = freight_world::wagon::WagonSpec::default_for(crate::wagons::infer_category(name)?);
+    Some(if name == LOW_FLOOR {
+        freight_world::wagon::WagonSpec {
+            deck_m: Some(12.6),
+            deck_height_m: Some(0.74),
+            ft40_ok: true,
+            conv_empty: 1.7,
+            conv_loaded: 5.0,
+            ..s
+        }
+    } else {
+        s
+    })
+}
+
+/// 見本の形式（機関車3・貨車8）。
 pub fn presets() -> Vec<TypeDto> {
     vec![
         TypeDto {
@@ -164,28 +184,46 @@ pub fn presets() -> Vec<TypeDto> {
             axles: 12,
             ..base("シキA形 大物車", "wagon")
         },
+        // 海上コンテナ（40ft・背高）用。(17 + 33) ÷ 4 ＝ 12.5 t（FT-307）
+        TypeDto {
+            car_length_m: 14.0,
+            empty_mass_t: 17.0,
+            max_payload_t: 33.0,
+            ..base(LOW_FLOOR, "wagon")
+        },
     ]
+}
+
+/// 見本の形式を足す（同じ名前の形式があれば、それを使う）。貨車は区分の既定値を設定する（FT-301）。
+fn ensure_type(d: &mut crate::stock::StockData, t: TypeDto) -> crate::api::ApiResult<i64> {
+    let (wagon, name) = (t.category == "wagon", t.name.clone());
+    let id = match d.types.iter().find(|(_, x)| x.name == t.name) {
+        Some((id, _)) => *id,
+        None => crate::stock::save_type(d, None, t)?.1,
+    };
+    if wagon && !d.wagon_specs.contains_key(&id) {
+        if let Some(s) = wagon_spec(&name) {
+            d.wagon_specs.insert(id, s);
+        }
+    }
+    Ok(id)
+}
+
+/// 海上コンテナ用の低床のコンテナ車の形式を足す（前の版で作ったプロジェクトでも、コンテナの見本から足せる）。
+pub fn ensure_low_floor(d: &mut crate::stock::StockData) -> crate::api::ApiResult<()> {
+    for t in presets().into_iter().filter(|t| t.name == LOW_FLOOR) {
+        ensure_type(d, t)?;
+    }
+    Ok(())
 }
 
 /// 見本を追加する：見本の形式（同じ名前がなければ）と、機関車1両＋コンテナ車10両（各 20t 積載）の編成、
 /// コンテナの見本（形式と 12ft 有蓋 10 個）。
 pub fn add_samples(d: &mut crate::stock::StockData) -> crate::api::ApiResult<(String, ())> {
-    use crate::stock::{add_units, save_consist, save_type, AddUnitsInput, ConsistInput};
+    use crate::stock::{add_units, save_consist, AddUnitsInput, ConsistInput};
     let mut ids = Vec::new();
     for t in presets() {
-        let (wagon, name) = (t.category == "wagon", t.name.clone());
-        let id = match d.types.iter().find(|(_, x)| x.name == t.name) {
-            Some((id, _)) => *id,
-            None => save_type(d, None, t)?.1,
-        };
-        ids.push(id);
-        // 貨車は区分の既定値を設定する（FT-301）
-        if wagon && !d.wagon_specs.contains_key(&id) {
-            if let Some(c) = crate::wagons::infer_category(&name) {
-                d.wagon_specs
-                    .insert(id, freight_world::wagon::WagonSpec::default_for(c));
-            }
-        }
+        ids.push(ensure_type(d, t)?);
     }
     let loco = add_units(
         d,

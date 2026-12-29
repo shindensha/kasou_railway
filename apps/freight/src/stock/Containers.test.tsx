@@ -1,4 +1,4 @@
-// trace: FT-302
+// trace: FT-302, FT-307
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ContainerSpec, ContainersView } from "../ipc";
@@ -159,6 +159,47 @@ describe("コンテナ（FT-302）", () => {
     const e = onEdit.mock.calls[1]![0];
     expect(e).toMatchObject({ op: "save_type", id: null, name: "UTB形 20ft タンク" });
     expect(e.spec).toMatchObject({ size: "ft20", kind: "tank", hazmat_ok: true });
+  });
+
+  it("海上コンテナの形式を作り、コンテナ車の設備と通れる線路を出す（FT-307）", () => {
+    const onEdit = vi.fn();
+    const decks = view.decks.map((d, i) =>
+      i === 0
+        ? {
+            ...d,
+            ft40_ok: true,
+            low_floor: true,
+            loaded_height_m: 3.936,
+            clearance: "標準以上だけ",
+          }
+        : d,
+    );
+    const sizes: ContainersView["sizes"] = [...view.sizes, ["ft40", "40ft", 12.192]];
+    render(<ContainersPanel view={{ ...view, decks, sizes }} busy={false} onEdit={onEdit} />);
+    const table = screen.getByRole("table", { name: "コンテナ車の積付け" });
+    expect(table.textContent).toContain("コキA 1 40ft 対応・低床");
+    expect(table.textContent).toContain("3.94 m（標準以上だけ）");
+    expect(screen.getByLabelText("積付ける貨車").textContent).toContain(
+      "3.7/20 m、40ft 対応・低床",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "新しい形式" }));
+    fireEvent.change(screen.getByLabelText("コンテナ形式の名前"), { target: { value: "MD形" } });
+    // 12ft では海上コンテナにできない
+    expect(screen.queryByLabelText(/海上コンテナ/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("大きさ"), { target: { value: "ft40" } });
+    expect(screen.queryByLabelText(/背高/)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/海上コンテナ/));
+    fireEvent.click(screen.getByLabelText(/背高/));
+    fireEvent.click(screen.getByRole("button", { name: "形式を作る" }));
+    expect(onEdit.mock.calls[0]![0].spec).toMatchObject({
+      size: "ft40",
+      marine: true,
+      high_cube: true,
+    });
+    // 大きさを 20ft に変えると背高は外れる
+    fireEvent.change(screen.getByLabelText("大きさ"), { target: { value: "ft20" } });
+    fireEvent.click(screen.getByRole("button", { name: "形式を作る" }));
+    expect(onEdit.mock.calls[1]![0].spec).toMatchObject({ marine: true, high_cube: false });
   });
 
   it("絞り込みで隠れた選択を除外し、選んだ順・不正数値・欠番後の続き番号を守る", () => {

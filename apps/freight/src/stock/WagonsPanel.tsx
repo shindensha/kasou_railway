@@ -1,6 +1,6 @@
 // 貨車（FT-301）：貨車形式の区分・積める品目・換算両数の設定と、貨車個体の状態・置き場所・積荷の追跡。
 // 形式そのもの（長さ・自重・最大積載）と個体は「形式」「個体」のタブで作る。
-// trace: FT-301
+// trace: FT-301, FT-307
 import { useState } from "react";
 import type {
   WagonAction,
@@ -61,6 +61,8 @@ function SpecEditor({
   const [convL, setConvL] = useState(String(base?.conv_loaded ?? 3.2));
   const [volume, setVolume] = useState(base?.volume_m3 == null ? "" : String(base.volume_m3));
   const [deck, setDeck] = useState(base?.deck_m == null ? "" : String(base.deck_m));
+  const [deckH, setDeckH] = useState(base?.deck_height_m == null ? "" : String(base.deck_height_m));
+  const [ft40, setFt40] = useState(base?.ft40_ok ?? false);
   const [products, setProducts] = useState<string[]>(base?.products ?? []);
   const isContainer = category === "container";
   const spec: WagonSpec = {
@@ -69,6 +71,8 @@ function SpecEditor({
     volume_m3: parseOptNum(volume),
     deck_m: isContainer ? parseOptNum(deck) : null,
     container_kinds: isContainer ? (t.spec?.container_kinds ?? []) : [],
+    deck_height_m: isContainer ? parseOptNum(deckH) : null,
+    ft40_ok: isContainer && ft40,
     hazmat_ok: hazmat,
     kickable,
     conv_empty: parseReqNum(convE),
@@ -121,6 +125,22 @@ function SpecEditor({
           デッキ長 m
           <input aria-label="デッキ長" value={deck} onChange={(e) => setDeck(e.target.value)} />
         </label>
+      ) : null}
+      {isContainer ? (
+        <>
+          <label>
+            デッキの高さ m（空欄は標準の 1.0。0.8 以下が低床）
+            <input
+              aria-label="デッキの高さ"
+              value={deckH}
+              onChange={(e) => setDeckH(e.target.value)}
+            />
+          </label>
+          <label>
+            <input type="checkbox" checked={ft40} onChange={(e) => setFt40(e.target.checked)} />
+            40ft コンテナに対応
+          </label>
+        </>
       ) : null}
       <label>
         <input type="checkbox" checked={hazmat} onChange={(e) => setHazmat(e.target.checked)} />

@@ -479,7 +479,7 @@ mod tests {
         add_samples(&mut d).unwrap();
         let v = view_of(&d, &c);
         // 見本の貨車7形式はすべて区分が設定される
-        assert_eq!(v.types.len(), 7);
+        assert_eq!(v.types.len(), 8);
         assert!(v.types.iter().all(|t| t.spec.is_some()), "{:?}", v.types);
         let symbols: Vec<_> = v.types.iter().filter_map(|t| t.symbol).collect();
         for s in ["コキ", "タキ", "ホキ", "チキ", "ワム", "トキ", "シキ"] {

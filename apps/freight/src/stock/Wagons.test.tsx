@@ -177,3 +177,20 @@ describe("貨車（FT-301）", () => {
     expect((screen.getByLabelText("デッキ長") as HTMLInputElement).value).toBe("20");
   });
 });
+
+it("コンテナ車のデッキの高さと 40ft 対応を設定する（FT-307）", () => {
+  const onSaveSpec = vi.fn();
+  render(<WagonsPanel view={view} busy={false} onSaveSpec={onSaveSpec} onAct={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: view.types[0]!.name }));
+  expect(screen.queryByLabelText("デッキの高さ")).toBeNull();
+  fireEvent.change(screen.getByLabelText("区分"), { target: { value: "container" } });
+  fireEvent.change(screen.getByLabelText("デッキの高さ"), { target: { value: "0.74" } });
+  fireEvent.click(screen.getByLabelText("40ft コンテナに対応"));
+  fireEvent.click(screen.getByRole("button", { name: "貨車の設定を保存" }));
+  expect(onSaveSpec.mock.calls[0]![1]).toMatchObject({
+    category: "container",
+    deck_m: 20,
+    deck_height_m: 0.74,
+    ft40_ok: true,
+  });
+});

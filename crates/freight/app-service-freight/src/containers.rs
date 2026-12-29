@@ -7,6 +7,9 @@
 //!   （[`freight_world::container::stow`]）。編成に入っている貨車は、積んだコンテナの総重量を
 //!   走行計算の積載にする。
 //!
+//! - 海上コンテナ（FT-307）：40ft は 40ft 対応のコンテナ車、背高は低床のコンテナ車だけに積める。積んだ
+//!   状態の高さは編成の適合条件（[`consist_compat`]）に入り、限界の低い線路を通る経路を作れない。
+//!
 //! 変更は車両のデータと同じ1つの元に戻せる操作。
 //!
 //! エラーコード（車両）：
@@ -14,17 +17,18 @@
 //! - E-VEH-310 コンテナに対する操作ができない（積めない品目・量・状態・積付けの違反）
 //! - E-VEH-303 指定した形式・個体・貨車がない
 //!
-//! trace: FT-302
+//! trace: FT-302, FT-307
 
 use crate::api::ApiResult;
 use crate::stock::{err, load, ContainerRec, ContainerTypeRec, StockData};
 use freight_world::catalog::{Catalog, ContainerKind};
 use freight_world::container::{
-    kind_label, sample_types, stow, ContainerLocation, ContainerSpec, ContainerState, ContainerStatus,
-    StowItem, StowRules,
+    check_deck, kind_label, loaded_height_m, sample_types, stow, ContainerLocation, ContainerSpec,
+    ContainerState, ContainerStatus, StowItem, StowRules,
 };
-use freight_world::wagon::{CargoLoad, WagonCategory, WagonStatus};
+use freight_world::wagon::{CargoLoad, WagonCategory, WagonSpec, WagonStatus};
 use rail_runcalc::InstanceId;
+use rail_track::{Clearance, VehicleCompat};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +42,7 @@ pub struct ContainerTypeView {
     pub size_label: &'static str,
     pub kind_label: &'static str,
     pub length_m: f64,
+    pub height_m: f64,
     pub count: usize,
     /// 運べる品目（ID・名前）
     pub carries: Vec<(String, String)>,
@@ -74,6 +79,13 @@ pub struct DeckView {
     pub items: Vec<(i64, String, f64, f64)>,
     /// 編成の中なら「編成名 n 両目」
     pub consist_label: Option<String>,
+    /// デッキの高さ [m]・40ft 対応・低床（FT-307）
+    pub deck_height_m: f64,
+    pub ft40_ok: bool,
+    pub low_floor: bool,
+    /// 積んだ状態の高さ（肩の余裕を含む）[m] と、通れる線路の建築限界（空なら None）
+    pub loaded_height_m: Option<f64>,
+    pub clearance: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,13 +108,78 @@ fn kinds() -> Vec<(ContainerKind, &'static str)> {
 
 /// コンテナ車（区分がコンテナ車の貨車）のデッキ長・最大積載。
 fn deck_of(d: &StockData, wagon: InstanceId) -> Option<(f64, f64)> {
+    let spec = container_wagon(d, wagon)?;
     let u = d.units.get(&wagon)?;
-    let spec = d.wagon_specs.get(&u.type_id)?;
-    if spec.category != WagonCategory::Container {
-        return None;
-    }
     let t = d.types.get(&u.type_id)?;
     Some((spec.deck_m.unwrap_or(20.0), t.max_payload_t))
+}
+
+/// コンテナ車の設定（コンテナ車でなければ None）。
+fn container_wagon(d: &StockData, wagon: InstanceId) -> Option<&WagonSpec> {
+    let u = d.units.get(&wagon)?;
+    d.wagon_specs
+        .get(&u.type_id)
+        .filter(|s| s.category == WagonCategory::Container)
+}
+
+/// 編成の貨車に載っているコンテナの、積んだ状態の高さ（肩の余裕を含む）[m]。
+fn heights_in<'a>(
+    d: &'a StockData,
+    c: &rail_runcalc::Consist,
+) -> impl Iterator<Item = (f64, InstanceId, &'a ContainerRec)> {
+    let units: BTreeSet<InstanceId> = c.slots.iter().map(|s| s.unit).collect();
+    d.containers.values().filter_map(move |x| {
+        let ContainerLocation::OnWagon { wagon, .. } = x.state.location else {
+            return None;
+        };
+        if !units.contains(&wagon) {
+            return None;
+        }
+        let t = d.container_types.get(&x.type_id)?;
+        Some((loaded_height_m(&t.spec, container_wagon(d, wagon)?), wagon, x))
+    })
+}
+
+/// 編成の適合条件（経路探索・限界の照査用）。車両の外形に、積んだコンテナの高さを加える（FT-307）。
+pub(crate) fn consist_compat(
+    d: &StockData,
+    c: &rail_runcalc::Consist,
+    t: &rail_runcalc::TrainDyn,
+) -> VehicleCompat {
+    let mut v = t.compat();
+    v.height_m = heights_in(d, c).map(|x| x.0).fold(v.height_m, f64::max);
+    v
+}
+
+/// 建築限界の高さを超えるコンテナの説明（最も高いもの）。
+pub(crate) fn height_detail(d: &StockData, c: &rail_runcalc::Consist, at: Clearance) -> Option<String> {
+    let (h, unit, x) = heights_in(d, c)
+        .filter(|x| x.0 > at.height_m() + 1e-9)
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.2.id.cmp(&a.2.id)))?;
+    let size = d
+        .container_types
+        .get(&x.type_id)
+        .map_or("", |t| t.spec.size_label());
+    let code = d.units.get(&unit).map_or("?", |u| u.code.as_str());
+    Some(format!(
+        "{code} に積んだ {size} コンテナ {} の高さ {h:.2} m が、建築限界「{}」の {:.2} m を超えます。",
+        x.number,
+        at.label_ja(),
+        at.height_m()
+    ))
+}
+
+/// 高さ `h` で通れる、最も小さい建築限界の説明。
+pub(crate) fn clearance_for(h: f64) -> &'static str {
+    if h <= Clearance::Reduced.height_m() + 1e-9 {
+        "狭小（トンネル）も通れる"
+    } else if h <= Clearance::Standard.height_m() + 1e-9 {
+        "標準以上だけ"
+    } else if h <= Clearance::Large.height_m() + 1e-9 {
+        "大型だけ"
+    } else {
+        "通れる線路がない"
+    }
 }
 
 fn on_wagon(d: &StockData, wagon: InstanceId) -> Vec<&ContainerRec> {
@@ -153,9 +230,10 @@ pub fn view_of(d: &StockData, c: &Catalog) -> ContainersView {
         .map(|t| ContainerTypeView {
             id: t.id,
             name: t.name.clone(),
-            size_label: t.spec.size.label(),
+            size_label: t.spec.size_label(),
             kind_label: kind_label(t.spec.kind),
             length_m: t.spec.length_m(),
+            height_m: t.spec.height_m(),
             count: d.containers.values().filter(|x| x.type_id == t.id).count(),
             carries: c
                 .products
@@ -176,7 +254,7 @@ pub fn view_of(d: &StockData, c: &Catalog) -> ContainersView {
                 number: x.number.clone(),
                 type_id: x.type_id,
                 type_name: t.map(|t| t.name.clone()).unwrap_or_default(),
-                size_label: t.map_or("", |t| t.spec.size.label()),
+                size_label: t.map_or("", |t| t.spec.size_label()),
                 kind_label: t.map_or("", |t| kind_label(t.spec.kind)),
                 status: x.state.status,
                 status_label: x.state.status.label(),
@@ -226,7 +304,18 @@ pub fn view_of(d: &StockData, c: &Catalog) -> ContainersView {
             } else {
                 0.0
             };
+            let spec = container_wagon(d, w)?;
+            let height = on
+                .iter()
+                .filter_map(|c| d.container_types.get(&c.type_id))
+                .map(|t| loaded_height_m(&t.spec, spec))
+                .reduce(f64::max);
             Some(DeckView {
+                deck_height_m: spec.deck_height(),
+                ft40_ok: spec.ft40_ok,
+                low_floor: spec.low_floor(),
+                loaded_height_m: height,
+                clearance: height.map(clearance_for),
                 wagon: w,
                 code: d.units.get(&w).map(|u| u.code.clone()).unwrap_or_default(),
                 deck_m,
@@ -369,8 +458,9 @@ pub fn delete_type(d: &mut StockData, id: i64) -> ApiResult<(String, ())> {
     Ok((label, ()))
 }
 
-/// 見本のコンテナ形式（同じ名前がなければ）と、12ft 有蓋コンテナ 10 個（未配置）を足す。
+/// 見本のコンテナ形式と低床のコンテナ車の形式（同じ名前がなければ）、12ft 有蓋コンテナ 10 個（未配置）を足す。
 pub fn add_samples(d: &mut StockData) -> ApiResult<(String, ())> {
+    crate::stock_presets::ensure_low_floor(d)?;
     let mut first = None;
     for (name, spec) in sample_types() {
         let id = match d.container_types.values().find(|t| t.name == name) {
@@ -496,6 +586,19 @@ fn restow(d: &mut StockData, w: InstanceId) -> ApiResult<()> {
         return Ok(());
     }
     let (deck_m, max_t) = deck_of(d, w).ok_or_else(|| err(310, "コンテナ車ではありません"))?;
+    // 40ft 対応・低床・種類（FT-307）
+    if let Some(spec) = container_wagon(d, w) {
+        for c in ids.iter().filter_map(|id| d.containers.get(id)) {
+            if let Some(Err(e)) = d
+                .container_types
+                .get(&c.type_id)
+                .map(|t| check_deck(&t.spec, spec))
+            {
+                let code = d.units.get(&w).map_or("?", |u| u.code.as_str());
+                return Err(err(310, format!("{code} に {} は積めません。{e}", c.number)));
+            }
+        }
+    }
     let items: Vec<StowItem> = ids
         .iter()
         .filter_map(|id| d.containers.get(id))
@@ -816,7 +919,7 @@ mod tests {
     fn samples_and_view() {
         let (d, koki, cs) = setup();
         let v = view_of(&d, &cat());
-        assert_eq!(v.types.len(), 7);
+        assert_eq!(v.types.len(), 10);
         assert_eq!(cs.len(), 10);
         assert_eq!(v.decks.len(), koki.len());
         assert!(v.decks.iter().all(|x| x.deck_m == 20.0 && x.items.is_empty()));
@@ -916,6 +1019,105 @@ mod tests {
             ContainerLocation::AtStation { station: 2 }
         );
         assert_eq!(on_wagon(&d, w).len(), 2);
+        check_invariants(&d).unwrap();
+    }
+
+    /// 前の版のプロジェクト（海上コンテナの見本がない）でも、コンテナの見本から足せる
+    #[test]
+    fn samples_add_marine_to_old_projects() {
+        let (mut d, _, _) = setup();
+        d.types.retain(|_, t| t.name != stock_presets::LOW_FLOOR);
+        d.wagon_specs.retain(|id, _| d.types.contains_key(id));
+        d.container_types.retain(|_, t| !t.spec.marine);
+        add_samples(&mut d).unwrap();
+        assert_eq!(d.container_types.len(), 10);
+        let (id, _) = d
+            .types
+            .iter()
+            .find(|(_, t)| t.name == stock_presets::LOW_FLOOR)
+            .unwrap();
+        assert!(d.wagon_specs[id].low_floor() && d.wagon_specs[id].ft40_ok);
+        let n = d.types.len();
+        add_samples(&mut d).unwrap();
+        assert_eq!((d.types.len(), d.container_types.len()), (n, 10));
+    }
+
+    /// 海上コンテナの積付け（FT-307）：40ft は対応車、背高は低床車だけ。違反は何も変えない
+    #[test]
+    fn marine_stowing() {
+        let c = cat();
+        let (mut d, koki, _) = setup();
+        let low_t = *d
+            .types
+            .iter()
+            .find(|(_, t)| t.name == stock_presets::LOW_FLOOR)
+            .unwrap()
+            .0;
+        let low = crate::stock::add_units(
+            &mut d,
+            crate::stock::AddUnitsInput {
+                type_id: low_t,
+                prefix: "コキB ".into(),
+                start: 1,
+                count: 1,
+            },
+        )
+        .unwrap()
+        .1[0];
+        let make = |d: &mut StockData, name: &str, n: u32| {
+            let t = d
+                .container_types
+                .values()
+                .find(|t| t.name.starts_with(name))
+                .unwrap()
+                .id;
+            add_containers(d, t, &format!("{name}-"), 1, n).unwrap().1
+        };
+        let (m20, m40, hc) = (
+            make(&mut d, "MA", 4),
+            make(&mut d, "MB", 1),
+            make(&mut d, "MC", 1),
+        );
+        let stow = |d: &mut StockData, ids: &[i64], w: InstanceId| {
+            act(d, &c, ids, &ContainerAction::Stow { wagon: w })
+        };
+        // 20ft は一般のコンテナ車に3個。4個目は長さ
+        stow(&mut d, &m20[..3], koki[0]).unwrap();
+        assert!(stow(&mut d, &m20[3..], koki[0])
+            .unwrap_err()
+            .message_ja
+            .contains("デッキ長"));
+        let before = d.clone();
+        for (ids, w, why) in [(&m40, koki[1], "40ft 対応"), (&hc, koki[1], "40ft 対応")] {
+            let e = stow(&mut d, ids, w).unwrap_err();
+            assert_eq!(e.code, "E-VEH-310");
+            assert!(e.message_ja.contains(why), "{}", e.message_ja);
+        }
+        assert_eq!(d, before);
+        // 40ft 対応にすると 40ft は載るが、背高は低床でないと載らない
+        let koki_t = d.units[&koki[1]].type_id;
+        let mut spec = d.wagon_specs[&koki_t].clone();
+        spec.ft40_ok = true;
+        crate::wagons::save_spec(&mut d, &c, koki_t, Some(spec.clone())).unwrap();
+        stow(&mut d, &m40, koki[1]).unwrap();
+        let e = stow(&mut d, &hc, koki[2]).unwrap_err();
+        assert!(e.message_ja.contains("低床"), "{}", e.message_ja);
+        stow(&mut d, &hc, low).unwrap();
+        // 載っている間は、40ft 対応を外せない
+        spec.ft40_ok = false;
+        let e = crate::wagons::save_spec(&mut d, &c, koki_t, Some(spec)).unwrap_err();
+        assert_eq!(e.code, "E-VEH-307");
+        let v = view_of(&d, &c);
+        let deck = |w: InstanceId| v.decks.iter().find(|x| x.wagon == w).unwrap();
+        assert!(deck(low).low_floor && deck(low).ft40_ok);
+        assert_eq!(deck(low).clearance, Some("標準以上だけ"));
+        assert_eq!(deck(koki[1]).clearance, Some("狭小（トンネル）も通れる"));
+        assert_eq!(
+            (deck(koki[2]).loaded_height_m, deck(koki[2]).clearance),
+            (None, None)
+        );
+        let hc_view = v.containers.iter().find(|x| x.id == hc[0]).unwrap();
+        assert_eq!(hc_view.size_label, "40ft 背高");
         check_invariants(&d).unwrap();
     }
 

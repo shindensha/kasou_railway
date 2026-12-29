@@ -364,13 +364,14 @@ pub fn compute(stock: &crate::stock::StockData, net: &Network, input: &RunInput)
             is.iter().map(ToString::to_string).collect::<Vec<_>>().join("。"),
         )
     })?;
+    // 積んだコンテナの高さも含める（FT-307）
+    let compat = crate::containers::consist_compat(stock, &c.consist, &train);
     let steps = via_steps(
         net,
         &line_steps(net, input.line_id, input.reverse)?,
         &input.via,
-        &train.compat(),
+        &compat,
     )?;
-    let compat = train.compat();
     let restrictions = restrictions(net, &steps, &compat);
     let mut path = steps_path(net, &steps)?;
     if input.propelling {

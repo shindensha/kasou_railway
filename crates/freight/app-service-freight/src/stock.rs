@@ -742,6 +742,9 @@ pub struct ConsistView {
     pub rules: Vec<RuleIssue>,
     /// 換算両数（FT-304）
     pub conversion: f64,
+    /// 外形の高さ（積んだコンテナを含む）[m] と、通れる線路の建築限界（FT-307）
+    pub height_m: Option<f64>,
+    pub clearance: Option<&'static str>,
 }
 
 /// 品目の既定のカタログ（危険物の区分を引く。上書きは危険物の区分を変えない）。
@@ -874,7 +877,12 @@ pub fn view_of(d: &StockData) -> StockView {
                     }
                 })
                 .collect::<Vec<SlotView>>();
-            let (summary, issues) = match TrainDyn::new(&c.consist, &stock) {
+            let dynm = TrainDyn::new(&c.consist, &stock);
+            let height_m = dynm
+                .as_ref()
+                .ok()
+                .map(|t| crate::containers::consist_compat(d, &c.consist, t).height_m);
+            let (summary, issues) = match dynm {
                 Ok(t) => (Some(t.summary()), vec![]),
                 Err(is) => (None, is.iter().map(ToString::to_string).collect()),
             };
@@ -898,6 +906,8 @@ pub fn view_of(d: &StockData) -> StockView {
                 summary,
                 issues,
                 conversion: crate::timetable::conversion_of(d, id),
+                height_m,
+                clearance: height_m.map(crate::containers::clearance_for),
                 rules,
             }
         })
