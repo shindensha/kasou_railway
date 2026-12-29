@@ -3542,7 +3542,8 @@ pub(crate) mod tests {
         add_samples(&mut st).unwrap();
         let cid = *st.consists.keys().next().unwrap();
         let w = crate::Writer::spawn();
-        w.new_project(dir.path().join("noauto.krf"), "t".into(), None).unwrap();
+        w.new_project(dir.path().join("noauto.krf"), "t".into(), None)
+            .unwrap();
         let line = *n.lines.keys().next().unwrap();
         w.call(move |s| {
             let db = s.store.as_mut().unwrap();

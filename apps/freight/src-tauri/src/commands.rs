@@ -124,7 +124,9 @@ pub async fn project_new(
             "同じ名前のファイルが既にあります。別の名前を指定してください。",
         ));
     }
-    let res = on_writer(&st, move |w| w.new_project(path, name, None)).await.map(Some);
+    let res = on_writer(&st, move |w| w.new_project(path, name, None))
+        .await
+        .map(Some);
     if res.is_ok() {
         app_service_freight::proposal::run_reject(&st.adjust_ctl, None);
     }
