@@ -27,7 +27,7 @@ pub mod switch;
 
 pub use capability::{CapInput, Capability, CrossCap, End, OvertakeCap};
 pub use model::{PlatformFace, Side, Station, StationKind, TrackRole, TrackUse};
-pub use platform::{check_stop, default_effective_len, EndKind, StopError, STOP_MARGIN_M};
+pub use platform::{check_stop, default_effective_len, fouling_m, EndKind, StopError, STOP_MARGIN_M};
 pub use priority::default_route_priority;
 pub use schematic::{layout, SchematicInput, SchematicLayout, SchematicSeg, SchematicSwitch};
 pub use switch::{lead_len_m, Hand, SwitchInfo};

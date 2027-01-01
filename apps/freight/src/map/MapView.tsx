@@ -63,6 +63,8 @@ export interface MapViewProps {
   areas?: AreasGeoJson;
   /** 信号機・軌道回路の継目（T-207・T-208） */
   signals?: SignalsGeoJson;
+  /** 貨物駅の荷役区間・コンテナホームと集配圏（FT-401） */
+  facilities?: FacilitiesGeoJson;
   /** 拠点（工場・倉庫・消費地、FT-206） */
   sites?: SitesGeoJson;
   /** 拠点を押したとき（onMapClick がないときだけ） */
@@ -145,6 +147,18 @@ export interface SignalsGeoJson {
     type: "Feature";
     properties: { id: number; kind: string; selected: boolean; name: string };
     geometry: { type: "Point"; coordinates: [number, number] };
+  }[];
+}
+
+/** 荷役区間・コンテナホームの線と、集配圏の円（FT-401） */
+export interface FacilitiesGeoJson {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: { kind: "spot" | "dock" | "catchment"; name: string };
+    geometry:
+      | { type: "LineString"; coordinates: [number, number][] }
+      | { type: "Polygon"; coordinates: [number, number][][] };
   }[];
 }
 
@@ -334,6 +348,27 @@ function addOverlayLayers(m: MlMap) {
       "line-width": ["case", ["get", "selected"], 6, ["get", "parallel"], 2, 3],
     },
   });
+  // 貨物駅の荷役区間・コンテナホーム（線路に重ねる太い帯）と、集配圏（FT-401）
+  m.addSource("fac", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "fac-catchment",
+    type: "fill",
+    source: "fac",
+    filter: ["==", ["get", "kind"], "catchment"],
+    paint: { "fill-color": "#16a085", "fill-opacity": 0.08, "fill-outline-color": "#16a085" },
+  });
+  m.addLayer({
+    id: "fac-line",
+    type: "line",
+    source: "fac",
+    filter: ["!=", ["get", "kind"], "catchment"],
+    layout: { "line-cap": "butt" },
+    paint: {
+      "line-color": ["case", ["==", ["get", "kind"], "spot"], "#e67e22", "#16a085"],
+      "line-width": 10,
+      "line-opacity": 0.45,
+    },
+  });
   // 信号機・継目（T-207・T-208。線路網の上、分岐器の印の下に描く）
   m.addSource("sig", { type: "geojson", data: empty });
   m.addLayer({
@@ -470,6 +505,7 @@ export function MapView({
   nodes,
   areas,
   signals,
+  facilities,
   sites,
   onSiteClick,
   ports,
@@ -677,6 +713,10 @@ export function MapView({
     const src = ready ? (map.current?.getSource("sig") as GeoJSONSource | undefined) : undefined;
     src?.setData(signals ?? { type: "FeatureCollection", features: [] });
   }, [ready, signals]);
+  useEffect(() => {
+    const src = ready ? (map.current?.getSource("fac") as GeoJSONSource | undefined) : undefined;
+    src?.setData(facilities ?? { type: "FeatureCollection", features: [] });
+  }, [ready, facilities]);
   useEffect(() => {
     const src = ready ? (map.current?.getSource("site") as GeoJSONSource | undefined) : undefined;
     src?.setData((sites ?? { type: "FeatureCollection", features: [] }) as never);

@@ -24,7 +24,7 @@ pub enum EndKind {
     Open,
 }
 
-fn fouling_m(e: EndKind) -> f64 {
+pub fn fouling_m(e: EndKind) -> f64 {
     match e {
         EndKind::Switch(n) => FOULING_SPACING_M * f64::from(n),
         EndKind::Buffer | EndKind::Open => 0.0,

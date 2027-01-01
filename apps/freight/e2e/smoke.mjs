@@ -1140,6 +1140,110 @@ try {
     "架空火力発電所",
   ].filter((n) => pageText.includes(n));
   check(leaked.length === 0, `下絵・候補に社名が出ない（${leaked.join("・") || "なし"}）`);
+
+  // 貨物駅の構内（FT-401）：B駅に引き込み線とコンテナホームを足す → 両方の区画・荷役区間・ホームが出る → 開き直しても残る
+  {
+    const setVal = async (label, text) => {
+      const el = await browser.$(`[aria-label="${label}"]`);
+      await el.waitForExist({ timeout: 10000 });
+      await browser.execute(
+        (e, t) => {
+          const list = e instanceof HTMLSelectElement;
+          const v = list ? ([...e.options].find((x) => x.textContent.includes(t))?.value ?? "") : t;
+          const proto = list ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, "value").set.call(e, v);
+          e.dispatchEvent(new Event(list ? "change" : "input", { bubbles: true }));
+        },
+        el,
+        text,
+      );
+    };
+    const openB = async () => {
+      await browser.execute(() => {
+        window.location.hash = "#/ws/station";
+      });
+      await setVal("駅を選ぶ", "B駅");
+      await (
+        await browser.$('section[aria-label="貨物駅の構内"]')
+      ).waitForExist({ timeout: 10000 });
+    };
+    const has = (...words) =>
+      browser
+        .waitUntil(
+          async () => {
+            const z = await browser.$('ul[aria-label="構内の区画"]');
+            if (!(await z.isExisting())) return false;
+            const t = await browser.execute((e) => e.textContent, z);
+            return words.every((w) => t.includes(w));
+          },
+          { timeout: 15000 },
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+    const put = async () => {
+      const b = await browser.$("button=区画を置く");
+      await browser.waitUntil(async () => b.isEnabled(), { timeout: 10000 });
+      await jsClick(b);
+    };
+    await openB();
+    // 引き込み線は1番線の空いている側へ。ホーム（330 m〜）にかかる範囲は断られる
+    await jsClick(await browser.$("summary=区画を足す"));
+    await setVal("足す区画", "引き込み線");
+    await put();
+    const refused = await browser
+      .waitUntil(async () => (await body.getText()).includes("と重なります"), { timeout: 10000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(refused, "ほかの線路やホームと重なる区画は、理由を出して断る");
+    await setVal("区画の始まり", "30");
+    await setVal("区画の終わり", "310");
+    await put();
+    const siding = await has("引き込み線：1 本");
+    // コンテナホームは待避線（2番線）の外側へ
+    await setVal("足す区画", "コンテナホーム");
+    await setVal("分岐元の線路", "2番線");
+    await setVal("区画の始まり", "80");
+    await setVal("区画の終わり", "360");
+    await setVal("区画のつなぎ方", "始まりの側だけ");
+    await put();
+    const both = await has("引き込み線：1 本", "コンテナホーム：2 本");
+    check(siding && both, "1つの駅に引き込み線とコンテナホームの両方を置ける");
+    const bands = async () => [
+      (await browser.$$('[data-testid^="facility-spot-"]')).length,
+      (await browser.$$('[data-testid^="facility-dock-"]')).length,
+    ];
+    const drawn = await browser
+      .waitUntil(async () => (await bands()).every((n) => n > 0), { timeout: 10000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(drawn, `配線図に荷役区間とコンテナホームの帯が出る（${(await bands()).join("・")} 本）`);
+    await browser.execute(() => {
+      document
+        .querySelector('section[aria-label="貨物駅の構内"]')
+        ?.scrollIntoView({ block: "start" });
+    });
+    await browser.pause(800);
+    await browser.saveScreenshot(resolve(shots, "13l-facility.png"));
+    // トップから開き直す（保存したファイルから読み直す）
+    await browser.execute(() => {
+      window.location.hash = "#/";
+    });
+    await (await browser.$("button=開く…")).click();
+    await browser.waitUntil(async () => (await body.getText()).includes("E2E 試験線"), {
+      timeout: 20000,
+    });
+    await openB();
+    check(
+      await has("引き込み線：1 本", "コンテナホーム：2 本"),
+      "開き直しても、引き込み線とコンテナホームが線路として残る",
+    );
+  }
 } catch (e) {
   if (browser) await browser.saveScreenshot(resolve(shots, "99-failed.png")).catch(() => undefined);
   console.error("スモークの実行に失敗:", e);

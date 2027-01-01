@@ -251,7 +251,21 @@ pub fn split_with_geometry(
             ),
         ));
     }
+    if let Some((what, t)) =
+        (net.facilities.on(s).into_iter()).find(|(_, t)| t.from_m < o - 1e-6 && t.to_m > o + 1e-6)
+    {
+        return Err(crate::station::err(
+            404,
+            format!(
+                "線路 {} の {o:.0}m は{what}（{:.0}〜{:.0}m）の途中なので分けられません",
+                s.raw(),
+                t.from_m,
+                t.to_m
+            ),
+        ));
+    }
     let (n, rest) = net.graph.split_segment(s, o, pos).map_err(track_err)?;
+    net.facilities.split(s, rest, o);
     for f in net.platforms.values_mut() {
         if f.segment == s && f.from_m >= o - 1e-6 {
             f.segment = rest;
@@ -289,6 +303,8 @@ pub fn split_with_geometry(
             loc.at_m = loc.at_m.clamp(0.0, l2);
         }
     }
+    net.facilities.clamp(s, l1);
+    net.facilities.clamp(rest, l2);
     // 分割で線路が短くなったぶん、ホームの範囲と有効長が新しい線路長を超えないよう収める
     for f in net.platforms.values_mut() {
         let limit = if f.segment == s {
@@ -1041,6 +1057,7 @@ pub fn delete(net: &mut Network, s: SegmentId) -> ApiResult<String> {
         net.speeds.remove(x);
         net.roles.remove(x);
         net.platforms.retain(|_, f| f.segment != *x);
+        net.facilities.remove_track(*x);
         net.joints.retain(|_, j| j.loc.seg != *x);
         net.signals.retain(|_, g| g.loc.seg != *x);
         net.block_cfg.remove(x);

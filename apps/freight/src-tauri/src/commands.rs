@@ -951,6 +951,82 @@ pub async fn station_add_track(st: State<'_, AppState>, input: stn::AddTrackInpu
     on_writer(&st, move |w| net_edit(w, move |n| stn::add_track(n, &input))).await
 }
 
+// ---- 貨物駅の構内（FT-401） ----
+
+/// 駅の区画（操車場・引き込み線・コンテナホーム）と、荷役区間・コンテナホーム・集配圏。
+#[tauri::command]
+pub async fn facility_view(
+    st: State<'_, AppState>,
+    station: i64,
+) -> ApiResult<app_service_freight::facility::FacilityView> {
+    on_writer(&st, move |w| app_service_freight::facility::get_view(w, station)).await
+}
+
+/// 地図に描く荷役区間・コンテナホーム（すべての駅）。
+#[tauri::command]
+pub async fn facility_map(
+    st: State<'_, AppState>,
+) -> ApiResult<Vec<app_service_freight::facility::FacilityLine>> {
+    on_writer(&st, |w| {
+        app_service_freight::facility::map_lines(&app_service_freight::network::current(w)?)
+    })
+    .await
+}
+
+/// 区画を足す（番線・用途・荷役区間かコンテナホームまでを1つの操作で）。返り値は作った番線。
+#[tauri::command]
+pub async fn facility_zone_add(
+    st: State<'_, AppState>,
+    input: app_service_freight::facility::ZoneInput,
+) -> ApiResult<Vec<i64>> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| app_service_freight::facility::add_zone(n, &input))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn facility_spot_save(
+    st: State<'_, AppState>,
+    input: app_service_freight::facility::SpotInput,
+) -> ApiResult<i64> {
+    on_writer(&st, move |w| {
+        app_service_freight::facility::run_save_spot(w, input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn facility_spot_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| {
+            Ok((app_service_freight::facility::delete_spot(n, id)?, ()))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn facility_dock_save(
+    st: State<'_, AppState>,
+    input: app_service_freight::facility::DockInput,
+) -> ApiResult<i64> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| app_service_freight::facility::save_dock(n, &input))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn facility_dock_delete(st: State<'_, AppState>, id: i64) -> ApiResult<()> {
+    on_writer(&st, move |w| {
+        net_edit(w, move |n| {
+            Ok((app_service_freight::facility::delete_dock(n, id)?, ()))
+        })
+    })
+    .await
+}
+
 // ---- 配線テンプレート・配線能力・留置線（M3：T-205・T-206・T-213） ----
 
 /// 配線テンプレートの一覧。

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub type Rows = BTreeMap<(&'static str, Vec<i64>), Map<String, Json>>;
 
 /// 親から子の順の表と、主キーの列
-const TABLES: [(&str, &[&str]); 16] = [
+const TABLES: [(&str, &[&str]); 19] = [
     ("node", &["id"]),
     ("segment", &["id"]),
     ("switch", &["node_id"]),
@@ -39,6 +39,10 @@ const TABLES: [(&str, &[&str]); 16] = [
     ("tvd_joint", &["id"]),
     ("signal", &["id"]),
     ("block_section_cfg", &["segment_id"]),
+    // 貨物の拡張スキーマ（FT-401）
+    ("f_loading_spot", &["id"]),
+    ("f_container_platform", &["id"]),
+    ("f_platform_track", &["platform_id", "seq"]),
 ];
 
 fn obj(v: Json) -> Map<String, Json> {
@@ -161,6 +165,7 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
     load_stations(conn, net)?;
     load_signalling(conn, net)?;
     load_blocks(conn, net)?;
+    load_facilities(conn, net)?;
     {
         let mut st = conn.prepare("SELECT id, color FROM line").map_err(db)?;
         let rows = st
@@ -169,6 +174,78 @@ pub fn load_extras(conn: &Connection, net: &mut Network) -> ApiResult<()> {
         for x in rows {
             let (id, c) = x.map_err(db)?;
             net.line_colors.insert(id, c);
+        }
+    }
+    Ok(())
+}
+
+/// 貨物駅の荷役区間・コンテナホームを読み込む（貨物拡張スキーマ v7）。
+fn load_facilities(conn: &Connection, net: &mut Network) -> ApiResult<()> {
+    use crate::facility::{ContainerPlatform, LoadingSpot, TrackSpan};
+    let mut st = conn
+        .prepare("SELECT id, station_id, name, segment_id, from_m, to_m, site_id FROM f_loading_spot")
+        .map_err(db)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                LoadingSpot {
+                    station: r.get(1)?,
+                    name: r.get(2)?,
+                    span: TrackSpan {
+                        segment: r.get(3)?,
+                        from_m: r.get(4)?,
+                        to_m: r.get(5)?,
+                    },
+                    site: r.get(6)?,
+                },
+            ))
+        })
+        .map_err(db)?;
+    for x in rows {
+        let (id, s) = x.map_err(db)?;
+        net.facilities.spots.insert(id, s);
+    }
+    let mut st = conn
+        .prepare("SELECT id, station_id, name FROM f_container_platform")
+        .map_err(db)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                ContainerPlatform {
+                    station: r.get(1)?,
+                    name: r.get(2)?,
+                    tracks: Vec::new(),
+                },
+            ))
+        })
+        .map_err(db)?;
+    for x in rows {
+        let (id, d) = x.map_err(db)?;
+        net.facilities.docks.insert(id, d);
+    }
+    let mut st = conn
+        .prepare(
+            "SELECT platform_id, segment_id, from_m, to_m FROM f_platform_track ORDER BY platform_id, seq",
+        )
+        .map_err(db)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                TrackSpan {
+                    segment: r.get(1)?,
+                    from_m: r.get(2)?,
+                    to_m: r.get(3)?,
+                },
+            ))
+        })
+        .map_err(db)?;
+    for x in rows {
+        let (id, t) = x.map_err(db)?;
+        if let Some(d) = net.facilities.docks.get_mut(&id) {
+            d.tracks.push(t);
         }
     }
     Ok(())
@@ -531,6 +608,30 @@ pub fn to_rows(net: &Network) -> Rows {
                 "platform_group": f.group, "effective_len_m": f.effective_len_m,
             })),
         );
+    }
+    for (id, s) in &net.facilities.spots {
+        out.insert(
+            ("f_loading_spot", vec![*id]),
+            obj(json!({
+                "id": id, "station_id": s.station, "name": s.name, "segment_id": s.span.segment,
+                "from_m": s.span.from_m, "to_m": s.span.to_m, "site_id": s.site,
+            })),
+        );
+    }
+    for (id, d) in &net.facilities.docks {
+        out.insert(
+            ("f_container_platform", vec![*id]),
+            obj(json!({"id": id, "station_id": d.station, "name": d.name})),
+        );
+        for (k, t) in d.tracks.iter().enumerate() {
+            out.insert(
+                ("f_platform_track", vec![*id, k as i64]),
+                obj(json!({
+                    "platform_id": id, "seq": k as i64, "segment_id": t.segment,
+                    "from_m": t.from_m, "to_m": t.to_m,
+                })),
+            );
+        }
     }
     out
 }

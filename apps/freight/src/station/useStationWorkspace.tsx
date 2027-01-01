@@ -3,13 +3,16 @@
 // 右に駅の一覧・作成、テンプレート・配線能力・留置計画と、選んだものの属性。下ドックに駅の線路の一覧。
 // 信号・軌道回路（T-207・T-208）：右に自動配置・検査、配線図に継目・信号機、地図に信号機の点。
 // 進路・連動（T-209・T-210）：下に進路表、右に進路の詳細・競合と、連動で設定してみる・自己点検。
+// 貨物駅の構内（FT-401）：右に操車場・引き込み線・コンテナホームの区画と、荷役区間・集配圏。
 // 駅間の閉塞（T-211）：右にこの駅につながる駅間区間と閉塞方式。
-// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208, T-209, T-210, T-211
+// trace: T-201, T-202, T-203, T-204, FT-003, T-205, T-206, T-213, T-207, T-208, T-209, T-210, T-211, FT-401
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatApiError, toast, type ApiError } from "@kasou/ui-core";
 import {
   api,
   type CapabilityView,
+  type FacilityLine,
+  type FacilityView,
   type RoutesView,
   type RunaroundView,
   type SectionView,
@@ -29,6 +32,8 @@ import {
 } from "./CapabilityPanel";
 import type { AreasGeoJson, MapViewProps } from "../map/MapView";
 import { PlatformInspector, SwitchInspector, TrackInspector } from "./Inspector";
+import { FacilityPanel } from "./FacilityPanel";
+import { facilitiesGeoJson } from "./facilityMap";
 import { RunaroundPanel } from "./RunaroundPanel";
 import { STATION_KINDS, classLabel, trackName, useLabel } from "./labels";
 import { BlockPanel } from "./BlockPanel";
@@ -61,6 +66,10 @@ export function useStationWorkspace(
   const [templates, setTemplates] = useState<TemplateView[]>([]);
   const [consists, setConsists] = useState<{ id: number; name: string; length_m: number }[]>([]);
   const [stabling, setStabling] = useState<StablingResult[] | null>(null);
+  // 貨物駅の構内（FT-401）
+  const [facility, setFacility] = useState<FacilityView | null>(null);
+  const [facLines, setFacLines] = useState<FacilityLine[]>([]);
+  const [showCatchment, setShowCatchment] = useState(false);
   // 機回し（FT-009）
   const [runaround, setRunaround] = useState<RunaroundView | null>(null);
   const [runaroundErr, setRunaroundErr] = useState<string | null>(null);
@@ -92,6 +101,9 @@ export function useStationWorkspace(
       setConsists([]);
       setStabling(null);
       setSigView(null);
+      setFacility(null);
+      setFacLines([]);
+      setShowCatchment(false);
       setShowTvd(false);
       setAddingJoint(false);
       setRoutesV(null);
@@ -128,6 +140,29 @@ export function useStationWorkspace(
         if (alive) setDetail(d);
       },
       (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [active, currentId, rev]);
+
+  useEffect(() => {
+    if (!active || currentId === null) {
+      setFacility(null);
+      return;
+    }
+    let alive = true;
+    api.facilityView(currentId).then(
+      (v) => {
+        if (alive) setFacility(v);
+      },
+      (e: ApiError) => toast.error(formatApiError(e)),
+    );
+    api.facilityMap().then(
+      (v) => {
+        if (alive) setFacLines(v);
+      },
+      () => undefined,
     );
     return () => {
       alive = false;
@@ -263,9 +298,15 @@ export function useStationWorkspace(
     return { type: "FeatureCollection", features: fs };
   }, [list, draft, currentId, editArea]);
 
+  const facilities = useMemo(
+    () => facilitiesGeoJson(facLines, current, facility, showCatchment),
+    [facLines, current, facility, showCatchment],
+  );
+
   const map: Partial<MapViewProps> = active
     ? {
         areas,
+        facilities,
         signals: signalsGeoJson(sigView, pick?.kind === "signal" ? pick.id : null),
         ...(draft
           ? {
@@ -314,6 +355,7 @@ export function useStationWorkspace(
                   onSelect={setPick}
                   signalling={sigView}
                   showTvd={showTvd}
+                  facilities={facility}
                   routeMarks={
                     pick?.kind === "route" && routesV ? routeMarks(routesV.routes, pick.id) : null
                   }
@@ -649,6 +691,51 @@ export function useStationWorkspace(
       {tab === "schematic" ? inspector : null}
       {current && !draft ? (
         <>
+          {facility && facility.station === current.id && detail ? (
+            <FacilityPanel
+              key={`fac-${current.id}`}
+              view={facility}
+              track={pick?.kind === "track" ? pick.id : null}
+              main={
+                detail.tracks
+                  .filter((t) => t.class === "main")
+                  .reduce<(typeof detail.tracks)[number] | null>(
+                    (a, t) => (a === null || t.length_m > a.length_m ? t : a),
+                    null,
+                  )?.id ?? null
+              }
+              busy={busy}
+              showCatchment={showCatchment}
+              onShowCatchment={(v) => {
+                setShowCatchment(v);
+                if (v) setTab("map");
+              }}
+              onAddZone={(i) =>
+                void op(async () => {
+                  const ids = await api.facilityZoneAdd(i);
+                  setTab("schematic");
+                  setPick(ids[0] !== undefined ? { kind: "track", id: ids[0] } : null);
+                }, "区画を置きました（地図の線路網にも現れます）")
+              }
+              onSaveSpot={(i) => void op(() => api.facilitySpotSave(i), "荷役区間を保存しました")}
+              onDeleteSpot={(id) =>
+                void op(() => api.facilitySpotDelete(id), "荷役区間を消しました（線路は残ります）")
+              }
+              onSaveDock={(i) =>
+                void op(() => api.facilityDockSave(i), "コンテナホームを保存しました")
+              }
+              onDeleteDock={(id) =>
+                void op(
+                  () => api.facilityDockDelete(id),
+                  "コンテナホームを消しました（線路は残ります）",
+                )
+              }
+              onPickTrack={(id) => {
+                setTab("schematic");
+                setPick({ kind: "track", id });
+              }}
+            />
+          ) : null}
           <TemplatePanel
             templates={templates}
             busy={busy}

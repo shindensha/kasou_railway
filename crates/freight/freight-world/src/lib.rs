@@ -70,6 +70,11 @@ static FREIGHT_MIGRATIONS: &[Migration] = &[
         name: "container",
         sql: include_str!("../migrations/V6__container.sql"),
     },
+    Migration {
+        version: 7,
+        name: "freight_facility",
+        sql: include_str!("../migrations/V7__freight_facility.sql"),
+    },
 ];
 
 /// 創造貨物鉄路のプロジェクトファイル（`.krf`、application_id = `KRF1`）。

@@ -959,6 +959,8 @@ pub fn apply(net: &mut Network, i: &ApplyTemplateInput) -> ApiResult<(String, Ve
         }
     }
     let ids: Vec<i64> = made.iter().map(|m| m.0).collect();
+    // 荷役線・コンテナホームの線路には、荷役区間・ホームも置く（FT-401）
+    crate::facility::equip_template(net, i.station, &ids)?;
     Ok((format!("駅「{}」に「{}」を配置", st.name, t.name), ids))
 }
 

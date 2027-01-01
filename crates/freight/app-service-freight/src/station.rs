@@ -44,8 +44,24 @@ fn not_found(what: &str, id: i64) -> ApiError {
 /// 配線図の1段の線間 [m]（番線を足すときの既定の線間）
 pub const TRACK_SPACING_M: f64 = 4.0;
 
-/// ホームが線路に収まっているか（線形を変えて短くなったときなど）。
+/// ホーム・荷役区間が線路に収まっているか（線形を変えて短くなったときなど）。
 pub(crate) fn check_platforms_fit(net: &Network) -> ApiResult<()> {
+    for seg in net.graph.segments() {
+        if let Some((what, t)) =
+            (net.facilities.on(seg.id).into_iter()).find(|(_, t)| t.to_m > seg.length_m + 0.5)
+        {
+            return Err(err(
+                404,
+                format!(
+                    "線路 {} が {:.0} m になり、{what}（{:.0}〜{:.0} m）がはみ出します。先に{what}を直してください",
+                    seg.id.raw(),
+                    seg.length_m,
+                    t.from_m,
+                    t.to_m
+                ),
+            ));
+        }
+    }
     for f in net.platforms.values() {
         let Some(seg) = net.graph.segment(f.segment) else {
             continue;
@@ -257,6 +273,7 @@ pub fn save_station(net: &mut Network, i: &StationInput) -> ApiResult<(String, i
 pub fn delete_station(net: &mut Network, id: i64) -> ApiResult<String> {
     let st = net.stations.remove(&id).ok_or_else(|| not_found("駅", id))?;
     net.platforms.retain(|_, f| f.station != id);
+    net.facilities.remove_station(id);
     Ok(format!("駅「{}」の削除", st.name))
 }
 

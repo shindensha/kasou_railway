@@ -61,6 +61,8 @@ pub struct Network {
     pub signals: BTreeMap<i64, rail_interlock::Signal>,
     /// 駅間区間の閉塞方式（T-211。区間の目印の線路 → 設定。ないものは既定）
     pub block_cfg: BTreeMap<SegmentId, BlockCfg>,
+    /// 貨物駅の荷役区間・コンテナホーム（FT-401、貨物の表に保存）
+    pub facilities: crate::facility::Facilities,
 }
 
 impl Network {
