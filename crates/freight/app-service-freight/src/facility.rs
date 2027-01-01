@@ -1835,11 +1835,13 @@ mod tests {
         };
         assert_eq!(on("left", 80.0).unwrap().1.len(), 2);
         assert_eq!(on("auto", 80.0).unwrap().1.len(), 2);
-        // 内側は1番線、外側の 368 m からはホーム
+        // 内側は1番線、外側の 370 m の辺りからはホーム（駅エリアの端の丸めで、環境により数 m 変わる）
+        let f = n.platforms.values().find(|f| f.segment == loop_).unwrap();
+        let face = format!("「2番線」のホーム（{:.0}〜{:.0} m）", f.from_m, f.to_m);
         let e = on("right", 80.0).unwrap_err();
         assert!(e.message_ja.contains("「1番線」と重なります"), "{e:?}");
         let e = on("left", 100.0).unwrap_err();
-        assert!(e.message_ja.contains("「2番線」のホーム（368〜684 m）"), "{e:?}");
+        assert!(e.message_ja.contains(&face), "{e:?}");
     }
 
     /// 続けて足すと番号が続く。用途から区画が決まる

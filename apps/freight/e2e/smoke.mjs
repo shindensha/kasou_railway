@@ -1230,14 +1230,15 @@ try {
     });
     await browser.pause(800);
     await browser.saveScreenshot(resolve(shots, "13l-facility.png"));
-    // トップから開き直す（保存したファイルから読み直す）
+    // トップから開き直す（保存したファイルから読み直す）。開き終わると作業画面へ移るので、それを待つ
     await browser.execute(() => {
       window.location.hash = "#/";
     });
     await (await browser.$("button=開く…")).click();
-    await browser.waitUntil(async () => (await body.getText()).includes("E2E 試験線"), {
-      timeout: 20000,
-    });
+    await browser.waitUntil(
+      async () => (await browser.execute(() => window.location.hash)).startsWith("#/ws"),
+      { timeout: 20000 },
+    );
     await openB();
     check(
       await has("引き込み線：1 本", "コンテナホーム：2 本"),
