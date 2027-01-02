@@ -5,7 +5,14 @@
 // 選んだ進路（T-209）は太線、過走余裕は破線、競合する進路は半透明の赤で重ねる（STN-011）。
 // trace: T-201, T-202, T-203, T-207, T-208, T-209
 import type { MouseEvent } from "react";
-import type { PlatformView, SchematicSeg, SignallingView, StationDetail } from "../ipc";
+import type {
+  PlatformView,
+  SchematicSeg,
+  SignallingView,
+  StationDetail,
+  FacilityView,
+  TrackSpan,
+} from "../ipc";
 import { trackName } from "./labels";
 import type { RouteMarks } from "./RoutePanel";
 import { SIGNAL_COLOR } from "./SignalPanel";
@@ -19,6 +26,8 @@ export type Pick =
   | { kind: "route"; id: number };
 
 type Props = {
+  /** 荷役区間・コンテナホーム（FT-401） */
+  facilities?: FacilityView | null;
   detail: StationDetail;
   selected: Pick | null;
   onSelect: (p: Pick | null) => void;
@@ -125,6 +134,7 @@ export function Schematic({
   showTvd,
   onAddJoint,
   routeMarks,
+  facilities,
 }: Props) {
   const L = detail.layout;
   const span = Math.max(L.x_max - L.x_min, 1);
@@ -167,6 +177,26 @@ export function Schematic({
     }
     return e.clientX;
   };
+
+  /** 荷役区間（橙）・コンテナホーム（緑）の帯（FT-401） */
+  const bands = (facilities?.spots ?? [])
+    .map((x) => ({
+      kind: "spot",
+      id: x.id,
+      title: `荷役区間「${x.name}」`,
+      spans: [x as TrackSpan],
+    }))
+    .concat(
+      (facilities?.docks ?? []).map((x) => ({
+        kind: "dock",
+        id: x.id,
+        title: `コンテナホーム「${x.name}」`,
+        spans: x.tracks,
+      })),
+    )
+    .flatMap((b) =>
+      b.spans.map((t, k) => ({ ...b, key: k, points: spanPoints(t.segment, t.from_m, t.to_m) })),
+    );
 
   /** ホームの位置：線路の a 端からの距離を、配線図の横位置に直す（線路の両端の間で比例） */
   const platformRect = (p: PlatformView) => {
@@ -221,6 +251,21 @@ export function Schematic({
           </g>
         );
       })}
+      {bands.map((b) =>
+        b.points ? (
+          <polyline
+            key={`f${b.kind}${b.id}-${b.key}`}
+            data-testid={`facility-${b.kind}-${b.id}`}
+            points={b.points}
+            fill="none"
+            stroke={b.kind === "spot" ? "#e67e22" : "#16a085"}
+            strokeOpacity={0.4}
+            strokeWidth={16}
+          >
+            <title>{b.title}</title>
+          </polyline>
+        ) : null,
+      )}
       {L.segs.map((s) => {
         const t = trackById.get(s.id);
         const pts = s.points.map(([x, l]) => `${sx(x)},${sy(l)}`).join(" ");

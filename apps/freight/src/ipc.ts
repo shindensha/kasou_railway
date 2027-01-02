@@ -686,6 +686,14 @@ export const api = {
   stationSwitchSpeed: (node: number, speed: number | null) =>
     call<void>(inv, "station_switch_speed", { node, speed }),
   stationAddTrack: (input: AddTrackInput) => call<number>(inv, "station_add_track", { input }),
+  // 貨物駅の構内（FT-401）
+  facilityView: (station: number) => call<FacilityView>(inv, "facility_view", { station }),
+  facilityMap: () => call<FacilityLine[]>(inv, "facility_map"),
+  facilityZoneAdd: (input: ZoneInput) => call<number[]>(inv, "facility_zone_add", { input }),
+  facilitySpotSave: (input: SpotInput) => call<number>(inv, "facility_spot_save", { input }),
+  facilitySpotDelete: (id: number) => call<null>(inv, "facility_spot_delete", { id }),
+  facilityDockSave: (input: DockInput) => call<number>(inv, "facility_dock_save", { input }),
+  facilityDockDelete: (id: number) => call<null>(inv, "facility_dock_delete", { id }),
   // 配線テンプレート・配線能力・留置線（M3：T-205・T-206・T-213）
   stationTemplates: () => call<TemplateView[]>(inv, "station_templates"),
   stationApplyTemplate: (station: number, template: string) =>
@@ -1438,6 +1446,105 @@ export interface StationDetail {
   tracks: TrackView[];
   switches: SwitchView[];
   platforms: PlatformView[];
+}
+
+/** 貨物駅の区画（FT-401） */
+export type ZoneKind = "yard" | "siding" | "container";
+
+/** 線路の上の範囲（a 端からの距離） */
+export interface TrackSpan {
+  segment: number;
+  from_m: number;
+  to_m: number;
+}
+
+export interface SiteLink {
+  id: number;
+  name: string;
+  recipe_name: string;
+  distance_m: number;
+}
+
+export interface SpotView extends TrackSpan {
+  id: number;
+  name: string;
+  track: string;
+  /** 選んだ拠点（自動なら null） */
+  chosen: number | null;
+  site: SiteLink | null;
+  near: SiteLink[];
+  issues: string[];
+}
+
+export interface DockView {
+  id: number;
+  name: string;
+  tracks: TrackSpan[];
+  track_names: string[];
+  es: boolean;
+  issues: string[];
+}
+
+export interface FacilityView {
+  station: number;
+  zones: {
+    kind: ZoneKind;
+    label: string;
+    count: number;
+    cars: number;
+    tracks: {
+      segment: number;
+      number: string;
+      uses: string[];
+      length_m: number;
+      effective_len_m: number;
+      reachable: boolean;
+    }[];
+  }[];
+  spots: SpotView[];
+  docks: DockView[];
+  /** 荷役区間・ホームを置ける線路 */
+  tracks: {
+    segment: number;
+    name: string;
+    length_m: number;
+    outside: boolean;
+    usable: TrackSpan | null;
+  }[];
+  catchment: SiteLink[];
+  catchment_total: number;
+  catchment_km: number;
+}
+
+export interface FacilityLine {
+  kind: "spot" | "dock";
+  id: number;
+  station: number;
+  name: string;
+  coords: [number, number][];
+}
+
+export interface ZoneInput extends TrackSpan {
+  station: number;
+  kind: ZoneKind;
+  side: "auto" | "left" | "right";
+  tracks: number;
+  ends: "both" | "start" | "end";
+  prefix: string;
+}
+
+export interface SpotInput extends TrackSpan {
+  id: number | null;
+  station: number;
+  name: string;
+  site: number | null;
+}
+
+export interface DockInput {
+  id: number | null;
+  station: number;
+  name: string;
+  tracks: TrackSpan[];
 }
 
 export interface StationInput {
