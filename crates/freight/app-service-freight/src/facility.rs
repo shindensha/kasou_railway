@@ -429,7 +429,7 @@ fn overlap(
             |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])],
         )
     };
-    // 新しい線路の、分岐の曲線を過ぎた部分の点と、両端の分岐の部分
+    // 新しい線路の、分岐の曲線を過ぎた部分の折れ線と、両端の分岐の部分
     let (mut body, mut leads) = (Vec::new(), Vec::new());
     for s in &fresh {
         let seg = match net.graph.segment(*s) {
@@ -449,7 +449,7 @@ fn overlap(
         let (la, lb) = (lead(seg.a, true), lead(seg.b, false));
         let all = whole(*s);
         if la + lb < seg.length_m {
-            body.extend(plane(&TrackSpan {
+            body.push(plane(&TrackSpan {
                 from_m: la,
                 to_m: seg.length_m - lb,
                 ..all
@@ -471,6 +471,7 @@ fn overlap(
     let hull = bbox(
         &body
             .iter()
+            .flatten()
             .chain(leads.iter().flat_map(|l| &l.1))
             .copied()
             .collect::<Vec<_>>(),
@@ -481,14 +482,15 @@ fn overlap(
     };
     let hits = |line: &[[f64; 2]], skip: &[NodeId]| {
         let near = |p: &[f64; 2]| line.windows(2).any(|w| seg_dist(*p, w[0], w[1]) < OVERLAP_M);
-        body.iter().any(near)
+        let hit_line = |l: &[[f64; 2]]| {
+            l.windows(2)
+                .any(|a| line.windows(2).any(|b| crosses([a[0], a[1]], [b[0], b[1]])))
+        };
+        body.iter().any(|b| b.iter().any(near) || hit_line(b))
             || leads
                 .iter()
                 .filter(|(n, _)| !n.iter().any(|x| skip.contains(x)))
-                .any(|(_, l)| {
-                    l.windows(2)
-                        .any(|a| line.windows(2).any(|b| crosses([a[0], a[1]], [b[0], b[1]])))
-                })
+                .any(|(_, l)| hit_line(l))
     };
     for seg in net.graph.segments() {
         if is_new(seg.id) {
@@ -527,6 +529,26 @@ fn overlap(
                 faces.get(id).unwrap_or(f).from_m,
                 faces.get(id).unwrap_or(f).to_m
             )));
+        }
+    }
+    // 2本の荷役線にはさまれたコンテナホームの本体との重なりも検査する
+    for d in net.facilities.docks.values() {
+        if d.tracks.len() != 2 {
+            continue;
+        }
+        let (l0, l1) = (plane(&d.tracks[0])?, plane(&d.tracks[1])?);
+        let mid: Vec<[f64; 2]> = l0
+            .iter()
+            .filter_map(|p| {
+                let (q, dist) = l1
+                    .windows(2)
+                    .map(|w| seg_nearest(*p, w[0], w[1]))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))?;
+                (dist <= DOCK_SPACING_M + 5.0).then_some([(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5])
+            })
+            .collect();
+        if mid.len() >= 2 && !far(&mid) && hits(&mid, &[]) {
+            return Ok(Some(format!("コンテナホーム「{}」", d.name)));
         }
     }
     Ok(None)
@@ -600,8 +622,8 @@ pub(crate) fn equip_template(net: &mut Network, station: i64, made: &[i64]) -> A
     let sidings = pick(net, TrackUse::Loading);
     equip(net, station, ZoneKind::Siding, &sidings)?;
     let docks = pick(net, TrackUse::ContainerPlatform);
-    if !docks.is_empty() {
-        equip(net, station, ZoneKind::Container, &docks)?;
+    for chunk in docks.chunks(2) {
+        equip(net, station, ZoneKind::Container, chunk)?;
     }
     Ok(())
 }
@@ -983,8 +1005,8 @@ fn span_points(net: &Network, t: &TrackSpan) -> ApiResult<Vec<[f64; 2]>> {
         .collect())
 }
 
-/// 点と線分の距離。
-fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+/// 点から線分への最近点と距離。
+fn seg_nearest(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> ([f64; 2], f64) {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
     let t = if l2 > 0.0 {
@@ -992,7 +1014,13 @@ fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     } else {
         0.0
     };
-    (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
+    let q = [a[0] + d[0] * t, a[1] + d[1] * t];
+    (q, (p[0] - q[0]).hypot(p[1] - q[1]))
+}
+
+/// 点と線分の距離。
+fn seg_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    seg_nearest(p, a, b).1
 }
 
 /// 拠点の敷地と、線路の上の点の並びの距離 [m]（敷地の中なら 0）。形のない拠点は、面積の等しい円とみなす。
@@ -1233,7 +1261,7 @@ pub fn view(net: &Network, c: &Catalog, sites: &Sites, id: i64) -> ApiResult<Fac
         })
         .collect();
     let mut catchment = Vec::new();
-    if !docks.is_empty() {
+    if !docks.is_empty() && !st.area.is_empty() {
         let n = st.area.len().max(1) as f64;
         let (lon, lat) = st
             .area
@@ -1685,6 +1713,49 @@ mod tests {
         let mut n = n0.clone();
         crate::station::delete_station(&mut n, st).unwrap();
         assert_eq!(n.facilities, Facilities::default());
+        // 線路の微小な短縮（0.5 m 以内）では荷役区間が線路長に収まり、再保存できる
+        let mut n = n0.clone();
+        let sp = n.facilities.spots[&1].clone();
+        let s = sp.span.seg();
+        let len = seg_len(&n, s);
+        let at_end = SpotInput {
+            id: Some(1),
+            station: st,
+            name: sp.name.clone(),
+            span: TrackSpan {
+                from_m: 100.0,
+                to_m: len,
+                ..sp.span
+            },
+            site: None,
+        };
+        save_spot(&mut n, &Sites::default(), &at_end).unwrap();
+        let mut ips = crate::network::to_input(&n.ips_of(s).unwrap());
+        let h = crate::network::solve_ips(&n.ips_of(s).unwrap()).unwrap();
+        let (x, y, _) = h.pose_at(h.total_len - 0.3);
+        let q = h.enu.to_lonlat(x, y);
+        if let Some(last) = ips.last_mut() {
+            (last.lon, last.lat) = (q.lon, q.lat);
+        }
+        let u = serde_json::from_value(serde_json::json!({
+            "segment": s.raw(), "ips": ips, "class": "siding", "vips": [
+                {"s_m": 0.0, "z_m": 10.0, "rv_m": null},
+                {"s_m": len - 1.0, "z_m": 10.0, "rv_m": null}
+            ],
+        }))
+        .unwrap();
+        crate::netedit::update(&mut n, &u).unwrap();
+        let clamped = n.facilities.spots[&1].span;
+        assert!(clamped.to_m <= seg_len(&n, s) + 1e-6);
+        save_spot(
+            &mut n,
+            &Sites::default(),
+            &SpotInput {
+                span: clamped,
+                ..at_end
+            },
+        )
+        .unwrap();
     }
 
     /// 置けない区画は、何も変えずに理由を出す
@@ -1871,5 +1942,58 @@ mod tests {
         let v = view(&n, &cat, &Sites::default(), st).unwrap();
         assert!(v.docks.len() == 1 && v.docks[0].es, "{:?}", v.docks);
         assert!(templated("flat_yard_small").0.facilities.spots.is_empty());
+    }
+
+    /// 2本の荷役線にはさまれたコンテナホームの本体には新しい区画を重ねられない
+    #[test]
+    fn zone_cannot_overlap_container_platform_body() {
+        let (mut n, st) = line_with_station(3000.0, 1, 800.0, 2200.0);
+        let z = zone(&n, st, ZoneKind::Container, (100.0, 1200.0), "left", 2, "both");
+        let made = add_zone(&mut n, &z).unwrap().1;
+        // ホームの手前（120 m）から分岐できるよう、ホーム範囲を 200〜450 m にそろえる
+        save_dock(
+            &mut n,
+            &DockInput {
+                id: Some(1),
+                station: st,
+                name: "ホーム1".into(),
+                tracks: vec![
+                    TrackSpan {
+                        segment: made[0],
+                        from_m: 200.0,
+                        to_m: 450.0,
+                    },
+                    TrackSpan {
+                        segment: made[1],
+                        from_m: 200.0,
+                        to_m: 450.0,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        // 1本目（コンテナ1）の左側は2本目（コンテナ2）との間のホーム本体 → 重なりで拒否
+        let inner = ZoneInput {
+            station: st,
+            kind: ZoneKind::Siding,
+            segment: made[0],
+            from_m: 120.0,
+            to_m: 450.0,
+            side: "left".into(),
+            tracks: 1,
+            ends: "start".into(),
+            prefix: String::new(),
+        };
+        let e = add_zone(&mut n.clone(), &inner).unwrap_err();
+        assert!(
+            e.code == "E-STN-421" && e.message_ja.contains("コンテナホーム「ホーム1」"),
+            "{e:?}"
+        );
+        // 2本目（コンテナ2）の外側（左）には置ける
+        let outer = ZoneInput {
+            segment: made[1],
+            ..inner
+        };
+        assert_eq!(add_zone(&mut n, &outer).unwrap().1.len(), 1);
     }
 }

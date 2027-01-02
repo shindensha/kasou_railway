@@ -7,6 +7,15 @@ import type { DockInput, FacilityView, SpotInput, TrackSpan, ZoneInput, ZoneKind
 const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
 const r0 = (x: number) => String(Math.round(x));
 const km = (m: number) => `${(m / 1000).toFixed(1)} km`;
+const afterSave = (r: void | Promise<boolean>, close: () => void) => {
+  if (r && typeof r.then === "function") {
+    void r.then((ok) => {
+      if (ok !== false) close();
+    });
+  } else {
+    close();
+  }
+};
 
 const KINDS: [ZoneKind, string, string][] = [
   ["yard", "操車場（仕訳線）", "貨車を行先別に集める線を並べます"],
@@ -29,10 +38,10 @@ type Props = {
   showCatchment: boolean;
   onShowCatchment: (on: boolean) => void;
   onAddZone: (i: ZoneInput) => void;
-  onSaveSpot: (i: SpotInput) => void;
-  onDeleteSpot: (id: number) => void;
-  onSaveDock: (i: DockInput) => void;
-  onDeleteDock: (id: number) => void;
+  onSaveSpot: (i: SpotInput) => void | Promise<boolean>;
+  onDeleteSpot: (id: number) => void | Promise<boolean>;
+  onSaveDock: (i: DockInput) => void | Promise<boolean>;
+  onDeleteDock: (id: number) => void | Promise<boolean>;
   onPickTrack: (segment: number) => void;
 };
 
@@ -104,14 +113,8 @@ export function FacilityPanel(p: Props) {
           id={spotOf ? spotOf.id : null}
           track={p.track}
           busy={p.busy}
-          onSave={(i) => {
-            p.onSaveSpot(i);
-            setSpot(null);
-          }}
-          onDelete={(id) => {
-            p.onDeleteSpot(id);
-            setSpot(null);
-          }}
+          onSave={(i) => afterSave(p.onSaveSpot(i), () => setSpot(null))}
+          onDelete={(id) => afterSave(p.onDeleteSpot(id), () => setSpot(null))}
           onClose={() => setSpot(null)}
         />
       )}
@@ -127,7 +130,7 @@ export function FacilityPanel(p: Props) {
             >
               {d.name}
             </button>
-            （{d.track_names.join("・")}、{r0(Math.max(...d.tracks.map((t) => t.to_m - t.from_m)))}{" "}
+            （{d.track_names.join("・")}、{r0(Math.max(0, ...d.tracks.map((t) => t.to_m - t.from_m)))}{" "}
             m）
             {d.es ? <span className="kr-tag">着発線に面する</span> : null}{" "}
             <button
@@ -156,14 +159,8 @@ export function FacilityPanel(p: Props) {
           id={dockOf ? dockOf.id : null}
           track={p.track}
           busy={p.busy}
-          onSave={(i) => {
-            p.onSaveDock(i);
-            setDock(null);
-          }}
-          onDelete={(id) => {
-            p.onDeleteDock(id);
-            setDock(null);
-          }}
+          onSave={(i) => afterSave(p.onSaveDock(i), () => setDock(null))}
+          onDelete={(id) => afterSave(p.onDeleteDock(id), () => setDock(null))}
           onClose={() => setDock(null)}
         />
       )}
@@ -424,7 +421,9 @@ function SpotForm(p: FormProps<SpotInput>) {
   const s = p.view.spots.find((x) => x.id === p.id);
   const [name, setName] = useState(s?.name ?? `荷役区間${p.view.spots.length + 1}`);
   const [f, setF] = useState(s ? fieldsOf(s) : defaults(p.view, p.track ?? 0));
-  const [site, setSite] = useState(s?.chosen ?? 0);
+  // 選んだ拠点が 200 m 以内になくなった場合は「自動」に合わせる（表示と送信値の不一致を防ぐ）
+  const validChosen = s?.chosen != null && s.near.some((x) => x.id === s.chosen) ? s.chosen : 0;
+  const [site, setSite] = useState(validChosen);
   return (
     <div className="kr-draw" role="group" aria-label="荷役区間の設定">
       <div className="kr-form">

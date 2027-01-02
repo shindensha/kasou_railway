@@ -1,5 +1,5 @@
 // trace: FT-401
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FacilityView, StationDetail } from "../ipc";
 import { FacilityPanel } from "./FacilityPanel";
@@ -279,5 +279,39 @@ describe("貨物駅の構内（FT-401）", () => {
     // 半径は直線で 50 ÷ 1.3 km
     const top = Math.max(...circle([139.71, 35.6], 50 / 1.3).map((p) => p[1]));
     expect((top - 35.6) * 110.94).toBeCloseTo(38.46, 1);
+  });
+
+  it("保存失敗時はフォームを閉じず、圏外になった拠点選択は自動として送る", async () => {
+    const staleView: FacilityView = {
+      ...view,
+      spots: [{ ...view.spots[0]!, chosen: 999 }],
+    };
+    const onSaveSpot = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(
+      <FacilityPanel
+        view={staleView}
+        track={10}
+        main={10}
+        busy={false}
+        showCatchment={false}
+        onShowCatchment={vi.fn()}
+        onAddZone={vi.fn()}
+        onSaveSpot={onSaveSpot}
+        onDeleteSpot={vi.fn()}
+        onSaveDock={vi.fn()}
+        onDeleteDock={vi.fn()}
+        onPickTrack={vi.fn()}
+      />,
+    );
+    click("荷役区間 荷役1 を直す");
+    change("荷役区間の名前", "北工場");
+    click("荷役区間を保存");
+    await waitFor(() =>
+      expect(onSaveSpot).toHaveBeenCalledWith(expect.objectContaining({ name: "北工場", site: null })),
+    );
+    // 失敗（false）なのでフォームは開いたまま入力値が残る
+    expect((screen.getByLabelText("荷役区間の名前") as HTMLInputElement).value).toBe("北工場");
+    click("荷役区間を保存");
+    await waitFor(() => expect(screen.queryByRole("group", { name: "荷役区間の設定" })).toBeNull());
   });
 });

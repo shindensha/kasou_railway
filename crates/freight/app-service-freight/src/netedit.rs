@@ -1033,6 +1033,7 @@ pub fn update(net: &mut Network, u: &UpdateInput) -> ApiResult<String> {
         );
     }
     crate::station::check_platforms_fit(net)?;
+    net.facilities.clamp(s, h.total_len);
     Ok(format!("線路 {} の変更", u.segment))
 }
 

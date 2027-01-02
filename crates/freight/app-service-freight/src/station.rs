@@ -47,9 +47,10 @@ pub const TRACK_SPACING_M: f64 = 4.0;
 /// ホーム・荷役区間が線路に収まっているか（線形を変えて短くなったときなど）。
 pub(crate) fn check_platforms_fit(net: &Network) -> ApiResult<()> {
     for seg in net.graph.segments() {
-        if let Some((what, t)) =
-            (net.facilities.on(seg.id).into_iter()).find(|(_, t)| t.to_m > seg.length_m + 0.5)
-        {
+        if let Some((what, t)) = (net.facilities.on(seg.id).into_iter()).find(|(_, t)| {
+            t.to_m > seg.length_m + 0.5
+                || t.to_m.min(seg.length_m) - t.from_m < crate::facility::MIN_SPAN_M - 1e-6
+        }) {
             return Err(err(
                 404,
                 format!(

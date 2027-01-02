@@ -149,6 +149,7 @@ export function useStationWorkspace(
   useEffect(() => {
     if (!active || currentId === null) {
       setFacility(null);
+      setFacLines([]);
       return;
     }
     let alive = true;
@@ -298,9 +299,10 @@ export function useStationWorkspace(
     return { type: "FeatureCollection", features: fs };
   }, [list, draft, currentId, editArea]);
 
+  const curFacility = facility && current && facility.station === current.id ? facility : null;
   const facilities = useMemo(
-    () => facilitiesGeoJson(facLines, current, facility, showCatchment),
-    [facLines, current, facility, showCatchment],
+    () => facilitiesGeoJson(facLines, current, curFacility, showCatchment),
+    [facLines, current, curFacility, showCatchment],
   );
 
   const map: Partial<MapViewProps> = active
@@ -717,18 +719,29 @@ export function useStationWorkspace(
                   setPick(ids[0] !== undefined ? { kind: "track", id: ids[0] } : null);
                 }, "区画を置きました（地図の線路網にも現れます）")
               }
-              onSaveSpot={(i) => void op(() => api.facilitySpotSave(i), "荷役区間を保存しました")}
+              onSaveSpot={(i) =>
+                op(
+                  () => api.facilitySpotSave(i).then(() => true),
+                  "荷役区間を保存しました",
+                ).then((r) => r === true)
+              }
               onDeleteSpot={(id) =>
-                void op(() => api.facilitySpotDelete(id), "荷役区間を消しました（線路は残ります）")
+                op(
+                  () => api.facilitySpotDelete(id).then(() => true),
+                  "荷役区間を消しました（線路は残ります）",
+                ).then((r) => r === true)
               }
               onSaveDock={(i) =>
-                void op(() => api.facilityDockSave(i), "コンテナホームを保存しました")
+                op(
+                  () => api.facilityDockSave(i).then(() => true),
+                  "コンテナホームを保存しました",
+                ).then((r) => r === true)
               }
               onDeleteDock={(id) =>
-                void op(
-                  () => api.facilityDockDelete(id),
+                op(
+                  () => api.facilityDockDelete(id).then(() => true),
                   "コンテナホームを消しました（線路は残ります）",
-                )
+                ).then((r) => r === true)
               }
               onPickTrack={(id) => {
                 setTab("schematic");
